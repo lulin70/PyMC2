@@ -29,6 +29,14 @@ _DIFFUSE_RE = re.compile(r"^\*MATERIAL_DIFFUSE\s+(\S+)\s+(\S+)\s+(\S+)")
 _TIMEVALUE_RE = re.compile(r"^\s*\*TIMEVALUE\s+(\d+)", re.MULTILINE)
 _MESH_OPEN_RE = re.compile(r"^\*MESH\s*\{")
 
+# W5 动画轨迹：*CONTROL_POS_TRACK / *CONTROL_ROT_TRACK 块 + 样本行（axis-angle）。
+_TRACK_OPEN_RE = re.compile(r"\*CONTROL_(POS|ROT)_TRACK\s*\{")
+_TRACK_SAMPLE_RES: dict[str, re.Pattern[str]] = {
+    "pos": re.compile(r"\*CONTROL_POS_SAMPLE\s+(-?\d+)\s+(\S+)\s+(\S+)\s+(\S+)"),
+    "rot": re.compile(r"\*CONTROL_ROT_SAMPLE\s+(-?\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)"),
+}
+_NODE_NAME_RE = re.compile(r'\*NODE_NAME\s+"([^"]+)"')
+
 
 class AseParseError(Exception):
     """解析结构性失败（缺导出头 / 无可渲染网格）。"""
@@ -56,12 +64,41 @@ class AseMeshNode:
 
 
 @dataclass(frozen=True)
+class AseTrackSample:
+    """轨迹样本：tick + 数值（POS: (x, y, z)；ROT: 轴角 (x, y, z, angle_rad)）。"""
+
+    tick: int
+    value: tuple[float, ...]
+
+
+@dataclass(frozen=True)
+class AseAnimTrack:
+    """单节点单类轨迹：归属 *NODE_NAME + 样本序列（tick 升序）。"""
+
+    node_name: str
+    kind: str  # "pos" | "rot"
+    samples: tuple[AseTrackSample, ...]
+
+
+@dataclass(frozen=True)
+class AseAnimation:
+    """场景动画：轨迹清单 + 全场景 tick 跨度（W5 行走动画烘焙输入）。"""
+
+    tracks: tuple[AseAnimTrack, ...]
+    first_tick: int
+    last_tick: int
+
+
+@dataclass(frozen=True)
 class AseScene:
-    """解析结果：网格节点清单（仅含网格节点）+ 材质 diffuse 色 + 帧数统计。"""
+    """解析结果：网格节点清单（仅含网格节点）+ 材质 diffuse 色 + 帧数统计。
+
+    animation：CONTROL 轨迹（无轨迹场景恒 None——MadCat.ase 等静态文件零改动）。"""
 
     nodes: tuple[AseMeshNode, ...]
     material_diffuses: tuple[tuple[float, float, float], ...]
     frame_count: int
+    animation: AseAnimation | None = None
 
 
 def _parse_face_line(stripped: str) -> AseFace | None:
@@ -155,8 +192,59 @@ def _first_mesh_block(block: str) -> _MeshBlock | None:
 
 
 def _node_name(block: str) -> str:
-    match = re.search(r'\*NODE_NAME\s+"([^"]+)"', block)
+    match = _NODE_NAME_RE.search(block)
     return match.group(1) if match is not None else ""
+
+
+def _track_block(text: str, body_start: int) -> str:
+    """轨迹块开括号后文本 → 花括号配平的块体（嵌套子块正确消化；失配截到尾）。"""
+    depth = 1
+    for match in re.finditer(r"[{}]", text[body_start:]):
+        depth += 1 if match.group() == "{" else -1
+        if depth == 0:
+            return text[body_start : body_start + match.start()]
+    return text[body_start:]
+
+
+def _parse_track(block: str, node_name: str, kind: str) -> AseAnimTrack | None:
+    """轨迹块体 → AseAnimTrack（坏样本行逐条跳过；零有效样本 → None）。
+
+    样本按 tick 升序排序输出（官方文件升序，fixture 乱序容忍）。"""
+    pattern = _TRACK_SAMPLE_RES[kind]
+    samples: list[AseTrackSample] = []
+    for line in block.splitlines():
+        match = pattern.search(line.strip())
+        if match is None:
+            continue
+        try:
+            value = tuple(float(match.group(i)) for i in range(2, len(match.groups()) + 1))
+        except ValueError:  # 非数值样本行（损坏）→ 丢弃该样本
+            continue
+        samples.append(AseTrackSample(tick=int(match.group(1)), value=value))
+    if not samples:
+        return None
+    samples.sort(key=lambda s: s.tick)
+    return AseAnimTrack(node_name=node_name, kind=kind, samples=tuple(samples))
+
+
+def _parse_animation(text: str) -> AseAnimation | None:
+    """全文本 → AseAnimation（无 CONTROL 轨迹 / 全部轨迹损坏 → None）。
+
+    轨迹归属节点 = 块位置之前最近的 *NODE_NAME（轨迹内嵌于 GEOMOBJECT/HELPEROBJECT
+    块，节点名先于动画段）。"""
+    tracks: list[AseAnimTrack] = []
+    for match in _TRACK_OPEN_RE.finditer(text):
+        node = ""
+        last = _NODE_NAME_RE.search(text, 0, match.start())
+        if last is not None:
+            node = last.group(1)
+        track = _parse_track(_track_block(text, match.end()), node, match.group(1).lower())
+        if track is not None:
+            tracks.append(track)
+    if not tracks:
+        return None
+    ticks = [s.tick for track in tracks for s in track.samples]
+    return AseAnimation(tracks=tuple(tracks), first_tick=min(ticks), last_tick=max(ticks))
 
 
 def parse_ase(path: Path) -> AseScene:
@@ -184,4 +272,9 @@ def parse_ase(path: Path) -> AseScene:
     if not nodes:
         raise AseParseError(f"no renderable mesh nodes: {path}")
     frame_count = len(set(_TIMEVALUE_RE.findall(text)))
-    return AseScene(nodes=tuple(nodes), material_diffuses=material_diffuses, frame_count=max(frame_count, 1))
+    return AseScene(
+        nodes=tuple(nodes),
+        material_diffuses=material_diffuses,
+        frame_count=max(frame_count, 1),
+        animation=_parse_animation(text),
+    )

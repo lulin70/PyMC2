@@ -121,3 +121,74 @@ def write_two_frame_ase(path: Path) -> None:
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="ascii")
+
+
+# W5 行走动画 fixture：动画节点（POS+ROT 双轨迹）+ 静态节点（无轨迹）。
+# POS 轨迹 tick 0/160/320/480 → z 平移 0/2/4/−2；ROT 轨迹同 tick → 绕 z 角 0/.3/.6/−.3
+# （四组样本值互异 → bake 相位组 [0,0,1,1,1,2,2,3] 恰 4 个可辨相位，FR-2.3 ≥4 可预算）。
+WALK_TRACK_TICKS = (0, 160, 320, 480)
+WALK_POS_Z = (0.0, 2.0, 4.0, -2.0)
+WALK_ROT_ANGLE = (0.0, 0.3, 0.6, -0.3)
+
+
+def write_walk_ase(path: Path) -> None:
+    """行走动画 fixture：tm_arrow（双轨迹动画）+ tm_static（无轨迹恒等）双节点。"""
+    pos_samples = "".join(
+        f"\t\t\t*CONTROL_POS_SAMPLE {tick}\t0.0000\t0.0000\t{z:.4f}\n"
+        for tick, z in zip(WALK_TRACK_TICKS, WALK_POS_Z, strict=True)
+    )
+    rot_samples = "".join(
+        f"\t\t\t*CONTROL_ROT_SAMPLE {tick}\t0.0000\t0.0000\t1.0000\t{angle:.4f}\n"
+        for tick, angle in zip(WALK_TRACK_TICKS, WALK_ROT_ANGLE, strict=True)
+    )
+    text = (
+        "*3DSMAX_ASCIIEXPORT\t200\n"
+        '*COMMENT "Synthetic fixture walk anim (not real MC2 data)"\n'
+        "*MATERIAL_LIST {\n\t*MATERIAL_COUNT 0\n}\n"
+        "*GEOMOBJECT {\n"
+        '\t*NODE_NAME "tm_arrow"\n'
+        "\t*NODE_TM {\n"
+        '\t\t*NODE_NAME "tm_arrow"\n'
+        "\t\t*TM_POS 0.0000\t0.0000\t0.0000\n"
+        "\t}\n"
+        "\t*MESH {\n"
+        "\t\t*TIMEVALUE 0\n"
+        "\t\t*MESH_NUMVERTEX 4\n\t\t*MESH_NUMFACES 2\n"
+        "\t\t*MESH_VERTEX_LIST {\n"
+        "\t\t\t*MESH_VERTEX 0\t-8.0000\t-12.0000\t0.0000\n"
+        "\t\t\t*MESH_VERTEX 1\t8.0000\t-12.0000\t0.0000\n"
+        "\t\t\t*MESH_VERTEX 2\t0.0000\t16.0000\t0.0000\n"
+        "\t\t\t*MESH_VERTEX 3\t0.0000\t0.0000\t2.0000\n"
+        "\t\t}\n"
+        "\t\t*MESH_FACE_LIST {\n"
+        "\t\t\t*MESH_FACE    0:    A:    0 B:    1 C:    2 AB:    1 BC:    0 CA:    1\t*MESH_MTLID 0\n"
+        "\t\t\t*MESH_FACE    1:    A:    0 B:    2 C:    3 AB:    0 BC:    1 CA:    1\t*MESH_MTLID 1\n"
+        "\t\t}\n"
+        "\t}\n"
+        "\t*TM_ANIMATION {\n"
+        "\t\t*CONTROL_POS_TRACK {\n"
+        f"{pos_samples}"
+        "\t\t}\n"
+        "\t\t*CONTROL_ROT_TRACK {\n"
+        f"{rot_samples}"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+        "*GEOMOBJECT {\n"
+        '\t*NODE_NAME "tm_static"\n'
+        "\t*MESH {\n"
+        "\t\t*TIMEVALUE 0\n"
+        "\t\t*MESH_NUMVERTEX 3\n\t\t*MESH_NUMFACES 1\n"
+        "\t\t*MESH_VERTEX_LIST {\n"
+        "\t\t\t*MESH_VERTEX 0\t1.0000\t2.0000\t3.0000\n"
+        "\t\t\t*MESH_VERTEX 1\t4.0000\t5.0000\t6.0000\n"
+        "\t\t\t*MESH_VERTEX 2\t7.0000\t8.0000\t9.0000\n"
+        "\t\t}\n"
+        "\t\t*MESH_FACE_LIST {\n"
+        "\t\t\t*MESH_FACE    0:    A:    0 B:    1 C:    2 AB:    1 BC:    1 CA:    1\t*MESH_MTLID 0\n"
+        "\t\t}\n"
+        "\t}\n"
+        "}\n"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="ascii")

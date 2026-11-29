@@ -22,7 +22,7 @@ import pygame
 import pytest
 from PIL import Image
 
-from helpers.ase_fixture import write_arrow_ase, write_arrow_texture
+from helpers.ase_fixture import write_arrow_ase, write_arrow_texture, write_walk_ase
 from pymc2.infrastructure.mc2_assets import (
     ASSETS_ENV_VAR,
     MC2AssetPack,
@@ -745,3 +745,86 @@ class TestGroundFamilyPools:
         assert pack.has_ground_assets
         assert pack.resolve_mech_sprite("px-01") is None
         assert pack.resolve_ground("grass", 5) is not None
+
+
+class TestMechWalkFrames:
+    """W5 行走动画：scaled_mech_walk_sprite（bake 相位缓存 + 负缓存 + 回退链，
+    U17-U22）——真 .ase 零入库，fixture 用 helpers.ase_fixture 合成。"""
+
+    @pytest.fixture()
+    def walk_root(self, tmp_path: Path) -> Path:
+        root = tmp_path / "mc2-walk"
+        write_walk_ase(root / "Data" / "TGL" / "MadcatWalk.ase")
+        write_arrow_ase(root / "Data" / "TGL" / "MadCat.ase")
+        write_arrow_texture(root / "Data" / "TGL" / "128" / "MadcatRGB.tga")
+        return root
+
+    def test_u17_walk_frame_cached_same_object(self, walk_root: Path, pygame_context: None) -> None:
+        pack = MC2AssetPack.load(walk_root)
+        first = pack.scaled_mech_walk_sprite("px-01", 0, 0, 32)
+        assert first is not None
+        assert pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is first
+
+    def test_u18_negative_cache_no_rescan(
+        self, tmp_path: Path, pygame_context: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """解析失败 stem 负缓存：二次调用不再触文件系统（monkeypatch 计数=1）。"""
+        root = tmp_path / "mc2-walk-broken"
+        ase_path = root / "Data" / "TGL" / "MadcatWalk.ase"
+        ase_path.parent.mkdir(parents=True)
+        ase_path.write_text("garbage", encoding="ascii")
+        write_tga(root / "Data" / "TGL" / "128" / "MadCat.tga", MADCAT_COLOR)  # 静态卡：pack 可加载
+        pack = MC2AssetPack.load(root)
+        calls = {"n": 0}
+        real_find = pack._find_ase
+
+        def counting_find(stem: str) -> Path | None:
+            calls["n"] += 1
+            return real_find(stem)
+
+        monkeypatch.setattr(pack, "_find_ase", counting_find)
+        assert pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is None
+        assert pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is None
+        assert calls["n"] == 1  # 第二次走负缓存
+
+    def test_u19_static_only_ase_walk_none_heading_hit(self, tmp_path: Path, pygame_context: None) -> None:
+        """仅静态 .ase（无 Walk 文件）→ walk None，heading 帧仍命中（FR-5.1）。"""
+        root = tmp_path / "mc2-static-only"
+        write_arrow_ase(root / "Data" / "TGL" / "MadCat.ase")
+        write_arrow_texture(root / "Data" / "TGL" / "128" / "MadcatRGB.tga")
+        pack = MC2AssetPack.load(root)
+        assert pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is None
+        assert pack.scaled_mech_heading_sprite("px-01", 0, 32) is not None
+
+    def test_u20_no_pack_returns_none(self, pygame_context: None, tmp_path: Path) -> None:
+        """空资产目录（无 TGL）→ walk 恒 None（FR-5.3）。"""
+        root = tmp_path / "mc2-empty"
+        (root / "Data").mkdir(parents=True)
+        pack = MC2AssetPack.load(root)
+        assert pack is None or pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is None
+
+    def test_u21_stem_limit_blocks_second(
+        self, tmp_path: Path, pygame_context: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """超 stem 上限（ASE_WALK_MAX_STEMS=1 压测）：第二 stem None（D7）。"""
+
+        monkeypatch.setattr("pymc2.infrastructure.mc2_assets.ASE_WALK_MAX_STEMS", 1)
+        root = tmp_path / "mc2-two-stems"
+        write_walk_ase(root / "Data" / "TGL" / "MadcatWalk.ase")
+        # 第二 stem：同一 walk 文件按另一候选名命中（"zz-XX" 原样透传 stem + walk）
+        write_walk_ase(root / "Data" / "TGL" / "zzunitwalk.ase")
+        write_arrow_ase(root / "Data" / "TGL" / "zzunit.ase")
+        write_arrow_texture(root / "Data" / "TGL" / "128" / "zzunitRGB.tga")
+        pack = MC2AssetPack.load(root)
+        assert pack is not None
+        assert pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is not None  # madcatwalk 烘焙
+        assert pack.scaled_mech_walk_sprite("zz-01", 0, 0, 32) is None  # 超限
+        assert len(pack._walk_stems_baked) == 1
+
+    def test_u22_walk_frame_size_matches_canvas(self, walk_root: Path, pygame_context: None) -> None:
+        """命中帧尺寸 == 请求 size_px，与 heading 帧同 canvas 规格（FR-4.2/D6）。"""
+        pack = MC2AssetPack.load(walk_root)
+        walk = pack.scaled_mech_walk_sprite("px-01", 0, 0, 48)
+        heading = pack.scaled_mech_heading_sprite("px-01", 0, 48)
+        assert walk is not None and heading is not None
+        assert walk.get_size() == (48, 48) == heading.get_size()

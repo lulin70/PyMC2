@@ -5,12 +5,17 @@ from __future__ import annotations
 import pygame
 
 from pymc2.domain.entities.mech import HEADING_STEPS
-from pymc2.infrastructure.ase_parser import AseFace, AseMeshNode, AseScene
+from pymc2.infrastructure.ase_parser import AseFace, AseMeshNode, AseScene, parse_ase
 from pymc2.infrastructure.mesh_render import (
     SHADOW_ALPHA,
     SUPERSAMPLE,
+    WALK_PHASE_COUNT,
+    _apply,
+    bake_walk_mesh_phases,
     mech_shadow_surface,
+    node_matrix,
     render_heading_frames,
+    sample_track,
 )
 
 CANVAS = 64
@@ -138,3 +143,92 @@ class TestMechShadowSurface:
         assert center.a == SHADOW_ALPHA
         assert (center.r, center.g, center.b) == (12, 16, 20)
         pygame.quit()
+
+
+class TestWalkTrackSampling:
+    """W5 FR-2.4 / D2-D3：轨迹最近样本采样与轴角矩阵（U9-U13，纯函数）。"""
+
+    @staticmethod
+    def make_track(ticks: tuple[int, ...], values: tuple[tuple[float, ...], ...]):
+        from pymc2.infrastructure.ase_parser import AseAnimTrack, AseTrackSample
+
+        return AseAnimTrack(
+            node_name="tm_arrow",
+            kind="pos",
+            samples=tuple(AseTrackSample(t, v) for t, v in zip(ticks, values, strict=True)),
+        )
+
+    def test_u9_before_first_returns_first(self) -> None:
+        track = self.make_track((100, 200), ((1.0,), (2.0,)))
+        assert sample_track(track, 50).tick == 100
+
+    def test_u10_after_last_returns_last(self) -> None:
+        track = self.make_track((100, 200), ((1.0,), (2.0,)))
+        assert sample_track(track, 999).tick == 200
+
+    def test_u11_middle_nearest_and_tie_left(self) -> None:
+        track = self.make_track((100, 200, 300), ((1.0,), (2.0,), (3.0,)))
+        assert sample_track(track, 160).tick == 200  # 近 200
+        assert sample_track(track, 140).tick == 100  # 近 100
+        assert sample_track(track, 150).tick == 100  # 等距取左
+
+    def test_u12_node_matrix_translation(self) -> None:
+        m = node_matrix((1.0, 2.0, 3.0), (0.0, 0.0, 1.0, 0.0))  # 零角 → 恒等旋转
+        assert (m[0][3], m[1][3], m[2][3]) == (1.0, 2.0, 3.0)
+        assert _apply(m, (5.0, 5.0, 5.0)) == (6.0, 7.0, 8.0)
+
+    def test_u13_node_matrix_rotation_orthogonal(self) -> None:
+        import math
+
+        angle = 0.7
+        m = node_matrix((0.0, 0.0, 0.0), (0.0, 0.0, 1.0, angle))
+        # 绕 z 轴旋转：x 轴基向量 → (cos, sin, 0)
+        x, y = m[0][0], m[1][0]
+        assert abs(x - math.cos(angle)) < 1e-9
+        assert abs(y - math.sin(angle)) < 1e-9
+        # 正交性：R·Rᵀ = I
+        r = tuple(row[:3] for row in m[:3])
+        for i in range(3):
+            for j in range(3):
+                dot = sum(r[i][k] * r[j][k] for k in range(3))
+                assert abs(dot - (1.0 if i == j else 0.0)) < 1e-9
+
+
+class TestBakeWalkMeshPhases:
+    """W5 FR-2.3 / FR-5.1 / FR-6.5：相位网格烘焙（U14-U16）。"""
+
+    def test_u14_static_scene_returns_none(self, tmp_path) -> None:
+        from helpers.ase_fixture import write_arrow_ase
+
+        path = tmp_path / "TestMech.ase"
+        write_arrow_ase(path)
+        scene = parse_ase(path)
+        assert bake_walk_mesh_phases(scene) is None
+
+    def test_u15_phase_meshes_distinguishable(self, tmp_path) -> None:
+        """8 相位中 ≥4 组顶点两两可辨（FR-2.3 可测化，fixture 可预算恰 4 组）。"""
+        from helpers.ase_fixture import write_walk_ase
+
+        path = tmp_path / "TestMechWalk.ase"
+        write_walk_ase(path)
+        groups = bake_walk_mesh_phases(parse_ase(path))
+        assert groups is not None and len(groups) == WALK_PHASE_COUNT
+        arrow = [next(n for n in g if n.name == "tm_arrow").vertices for g in groups]
+        distinct = len({tuple(map(tuple, verts)) for verts in arrow})
+        assert distinct >= 4
+
+    def test_u16_trackless_node_identity(self, tmp_path) -> None:
+        """无轨迹节点 8 相位顶点逐值恒等，面/UV/节点名不变（FR-6.5）。"""
+        from helpers.ase_fixture import write_walk_ase
+
+        path = tmp_path / "TestMechWalk.ase"
+        write_walk_ase(path)
+        groups = bake_walk_mesh_phases(parse_ase(path))
+        assert groups is not None
+        static = [next(n for n in g if n.name == "tm_static") for g in groups]
+        first = static[0]
+        for node in static[1:]:
+            assert node.vertices == first.vertices
+            assert node.faces == first.faces
+            assert node.uvs == first.uvs
+            assert node.name == first.name

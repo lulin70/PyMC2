@@ -44,7 +44,7 @@ from pymc2.domain.entities.unit import Unit
 from pymc2.domain.scripting.objective import ObjectiveSet, ObjectiveStatus, ObjectiveType  # W1 HUD
 from pymc2.domain.systems.ballistic import Projectile
 from pymc2.infrastructure.mc2_assets import MC2AssetPack
-from pymc2.infrastructure.mesh_render import mech_shadow_surface
+from pymc2.infrastructure.mesh_render import WALK_PHASE_COUNT, mech_shadow_surface
 from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak 纹理映射数据源
 from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.projection import (
@@ -67,6 +67,8 @@ _ROAD_ROW = 10
 _ROAD_COL = 25
 
 _MECH_SIZE_PX = 24
+# W5 行走动画相位时钟：1 秒步态周期（官方 4800 ticks @30FPS）÷ 相位数 → 125ms/相位。
+WALK_PHASE_MS = 1000 // WALK_PHASE_COUNT
 _HEALTH_BAR_WIDTH = 28
 _HEALTH_BAR_HEIGHT = 4
 
@@ -790,10 +792,19 @@ class Renderer:
 
         P4 朝向帧：机甲优先取 .ase 预渲染朝向帧（scaled_mech_heading_sprite，按
         unit.heading 选帧）；未命中回退静态卡链（受损变体口径仅在静态卡路径生效，
-        docs/P4_DESIGN_20261121.md §8 偏离 2）。"""
+        docs/P4_DESIGN_20261121.md §8 偏离 2）。
+        W5 行走动画：机甲移动中（move_target 非 None，领域既有字段只读）优先取
+        预烘焙行走帧（相位 = 全局时钟推导，表现层状态不入领域/存档）；未命中
+        回退朝向帧——静止路径不进入本分支（逐字节回归钉，FR-2.3/6.1）。"""
         if self._assets is None:
             return None
         if isinstance(unit, Mech):
+            if unit.move_target is not None:
+                walk_sprite = self._assets.scaled_mech_walk_sprite(
+                    unit.id, unit.heading, self._walk_phase(), TILE_SIZE_PX
+                )
+                if walk_sprite is not None:
+                    return walk_sprite
             heading_sprite = self._assets.scaled_mech_heading_sprite(unit.id, unit.heading, TILE_SIZE_PX)
             if heading_sprite is not None:
                 return heading_sprite
@@ -802,10 +813,23 @@ class Renderer:
         damaged = unit.alive and unit.hull_ratio <= MECH_DAMAGED_HULL_RATIO
         return self._assets.scaled_unit_sprite(unit.sprite_kind, TILE_SIZE_PX, damaged=damaged)
 
+    def _walk_phase(self) -> int:
+        """W5 行走相位：全局时钟 → 相位索引（时间驱动，帧率无关，FR-2.4）。"""
+        return (pygame.time.get_ticks() // WALK_PHASE_MS) % WALK_PHASE_COUNT
+
     def _heading_frames_active(self, unit: Mech) -> bool:
-        """机甲当前是否使用 .ase 朝向帧（脚影铺设条件；缓存命中零开销）。"""
+        """机甲当前是否使用 .ase 帧链（脚影铺设条件；缓存命中零开销）。
+
+        W5：移动中行走帧命中同样铺设脚影（FR-4.2 脚影与帧链一致）；判定含
+        walk 查询仅发生在移动中——静止路径输出与 W4 收口版逐字节一致。"""
         if self._assets is None:
             return False
+        if (
+            unit.move_target is not None
+            and self._assets.scaled_mech_walk_sprite(unit.id, unit.heading, self._walk_phase(), TILE_SIZE_PX)
+            is not None
+        ):
+            return True
         return self._assets.scaled_mech_heading_sprite(unit.id, unit.heading, TILE_SIZE_PX) is not None
 
     def _draw_decorations(self, cam_x: float, cam_y: float) -> None:

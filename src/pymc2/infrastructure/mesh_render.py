@@ -16,11 +16,12 @@
 
 from __future__ import annotations
 
+import bisect
 import math
 
 import pygame
 
-from pymc2.infrastructure.ase_parser import AseMeshNode, AseScene
+from pymc2.infrastructure.ase_parser import AseAnimTrack, AseMeshNode, AseScene, AseTrackSample
 
 # 朝向桶数（与 domain/entities/mech.py 的 HEADING_STEPS/heading_bucket 同口径：
 # 0=北顺时针 45°/步，8 桶朝向 ↔ 8 张帧；跨层不 import，一致性由测试锁定）。
@@ -210,3 +211,104 @@ def mech_shadow_surface(size_px: int) -> pygame.Surface:
     surface = pygame.Surface((size_px, height), pygame.SRCALPHA)
     pygame.draw.ellipse(surface, (*SHADOW_COLOR, SHADOW_ALPHA), surface.get_rect())
     return surface
+
+
+# ── W5 行走动画：轨迹采样 + 相位网格烘焙（纯函数，无 pygame 依赖）──────────────
+
+WALK_PHASE_COUNT = 8  # 每步态周期烘焙相位数（需求 FR-2.3 ≥4；D1：2 的幂取模零除法）
+
+
+def sample_track(track: AseAnimTrack, tick: int) -> AseTrackSample:
+    """最近样本采样（二分查找）：首前取首、尾后取尾、等距取左。纯函数。
+
+    预烘焙离散帧语义（设计 D2）：相位 tick 取最近样本，运行时零插值。"""
+    samples = track.samples
+    ticks = [s.tick for s in samples]
+    index = bisect.bisect_left(ticks, tick)
+    if index == 0:
+        return samples[0]
+    if index == len(samples):
+        return samples[-1]
+    before, after = samples[index - 1], samples[index]
+    if tick - before.tick <= after.tick - tick:
+        return before
+    return after
+
+
+def node_matrix(pos: tuple[float, ...], rot: tuple[float, ...]) -> tuple[tuple[float, ...], ...]:
+    """平移 + 轴角（axis x,y,z + 弧度角，Rodrigues）→ 4×4 齐次变换矩阵。纯函数。
+
+    零轴（退化）按恒等旋转处理（官方文件静止关节可能出 0 0 0 0 样本）。"""
+    ax, ay, az, angle = rot[0], rot[1], rot[2], rot[3]
+    length = math.sqrt(ax * ax + ay * ay + az * az)
+    if length <= 1e-9:
+        return ((1.0, 0.0, 0.0, pos[0]), (0.0, 1.0, 0.0, pos[1]), (0.0, 0.0, 1.0, pos[2]), (0.0, 0.0, 0.0, 1.0))
+    ux, uy, uz = ax / length, ay / length, az / length
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    t = 1.0 - cos_a
+    return (
+        (t * ux * ux + cos_a, t * ux * uy - sin_a * uz, t * ux * uz + sin_a * uy, pos[0]),
+        (t * ux * uy + sin_a * uz, t * uy * uy + cos_a, t * uy * uz - sin_a * ux, pos[1]),
+        (t * ux * uz - sin_a * uy, t * uy * uz + sin_a * ux, t * uz * uz + cos_a, pos[2]),
+        (0.0, 0.0, 0.0, 1.0),
+    )
+
+
+def _rigid_inverse(m: tuple[tuple[float, ...], ...]) -> tuple[tuple[float, ...], ...]:
+    """刚体变换逆（旋转正交 → 转置 + −Rᵀt；node_matrix 产出恒满足前提）。"""
+    tx, ty, tz = m[0][3], m[1][3], m[2][3]
+    return (
+        (m[0][0], m[1][0], m[2][0], -(m[0][0] * tx + m[1][0] * ty + m[2][0] * tz)),
+        (m[0][1], m[1][1], m[2][1], -(m[0][1] * tx + m[1][1] * ty + m[2][1] * tz)),
+        (m[0][2], m[1][2], m[2][2], -(m[0][2] * tx + m[1][2] * ty + m[2][2] * tz)),
+        (0.0, 0.0, 0.0, 1.0),
+    )
+
+
+def _mat_mul(a: tuple[tuple[float, ...], ...], b: tuple[tuple[float, ...], ...]) -> tuple[tuple[float, ...], ...]:
+    """4×4 矩阵乘 a·b。"""
+    return tuple(tuple(sum(a[i][k] * b[k][j] for k in range(4)) for j in range(4)) for i in range(4))
+
+
+def _apply(m: tuple[tuple[float, ...], ...], v: tuple[float, float, float]) -> tuple[float, float, float]:
+    """矩阵变换顶点（齐次 w=1，取 xyz）。"""
+    return (
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2] + m[0][3],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2] + m[1][3],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2] + m[2][3],
+    )
+
+
+def bake_walk_mesh_phases(
+    scene: AseScene, phases: int = WALK_PHASE_COUNT
+) -> tuple[tuple[AseMeshNode, ...], ...] | None:
+    """AseScene → phases 组相位网格（delta 变换 v' = M(t)·M(0)⁻¹·v，设计 D3）。
+
+    - scene.animation 为 None 或零跨度（静态场景/损坏）→ None（回退静态帧）；
+    - 网格节点动画条件：同节点名同时具有 pos + rot 轨迹（世界坐标轨迹 ↔ 世界坐标
+      顶点，逐节点独立刚体运动；单轨迹节点层级耦合缺失，恒等处理保守回退）；
+    - 相位 tick = first + span·p/phases（p=0..phases-1），最近样本采样；
+    - 输出复用 AseMeshNode（顶点替换，面/UV/节点名不变）——直接喂 render_heading_frames。"""
+    animation = scene.animation
+    if animation is None or animation.last_tick <= animation.first_tick:
+        return None
+    tracks_by_node: dict[str, dict[str, AseAnimTrack]] = {}
+    for track in animation.tracks:
+        tracks_by_node.setdefault(track.node_name, {})[track.kind] = track
+    first, span = animation.first_tick, animation.last_tick - animation.first_tick
+    phase_groups: list[tuple[AseMeshNode, ...]] = []
+    for phase in range(phases):
+        tick = first + span * phase // phases
+        nodes: list[AseMeshNode] = []
+        for node in scene.nodes:
+            pair = tracks_by_node.get(node.name)
+            if pair is None or "pos" not in pair or "rot" not in pair:
+                nodes.append(node)  # 无轨迹 / 单轨迹：恒等（FR-6.5 排序与静态件不动）
+                continue
+            base = node_matrix(sample_track(pair["pos"], first).value, sample_track(pair["rot"], first).value)
+            current = node_matrix(sample_track(pair["pos"], tick).value, sample_track(pair["rot"], tick).value)
+            delta = _mat_mul(current, _rigid_inverse(base))
+            vertices = tuple(_apply(delta, v) for v in node.vertices)
+            nodes.append(AseMeshNode(node.name, vertices, node.faces, node.uvs, node.face_uvs))
+        phase_groups.append(tuple(nodes))
+    return tuple(phase_groups)
