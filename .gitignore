@@ -16,3 +16,5 @@ tests/visual_regression/.diff/
 *.log
 tmp/
 .DS_Store
+.tmp_w4_saves/
+.tmp_loadouts/
