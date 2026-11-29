@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from pymc2.domain.entities.mech import WeaponType
 from pymc2.domain.entities.mech_chassis import MechLocation, roll_location
@@ -41,11 +41,18 @@ SKILL_MULTIPLIER_MAX = 1.2
 
 
 class ShotRng(Protocol):
-    """开火判定所需的随机源协议（random.Random 天然满足）。"""
+    """开火判定所需的随机源协议（random.Random 天然满足）。
+
+    W4：getstate/setstate 入协议——存档快照捕获随机序列位置（读档后弹着序列连续）。
+    """
 
     def random(self) -> float: ...
 
     def uniform(self, a: float, b: float) -> float: ...
+
+    def getstate(self) -> Any: ...
+
+    def setstate(self, state: Any) -> None: ...
 
 
 @dataclass(frozen=True)

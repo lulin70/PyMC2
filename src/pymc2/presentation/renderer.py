@@ -46,6 +46,7 @@ from pymc2.domain.systems.ballistic import Projectile
 from pymc2.infrastructure.mc2_assets import MC2AssetPack
 from pymc2.infrastructure.mesh_render import mech_shadow_surface
 from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak 纹理映射数据源
+from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.projection import (
     ISO_Y_SCALE,
     PROJECTION_ISO,
@@ -89,6 +90,11 @@ _TINT_PER_LEVEL = 16  # 顶面每级提亮增量（BLEND_RGB_ADD，暗部抬升/
 _RIM_COLOR = (246, 246, 228)  # 顶面北缘亮脚线（等高线语义）
 _SIDE_SHADE_WIDTH = 3  # 东/西邻更低时顶面侧缘暗条宽度
 _CLIFF_COLOR = (40, 34, 28)
+# W4 崖壁阴影（FR-2.2）：南壁按相邻高差 BLEND_SUB 加深（每级减量，封顶 30/级差）。
+_CLIFF_SHADE_PER_LEVEL = 10
+_CLIFF_SHADE_MAX = 30
+# W4 脚影方向偏移（FR-2.1）：与 LIGHT_DIR 反向（光西北来 → 影东南偏，观感校准点）。
+SHADOW_OFFSET_PX = (6, 6)
 
 
 def panel_base_offset(screen_size: tuple[int, int]) -> tuple[int, int]:
@@ -241,14 +247,7 @@ class Renderer:
         self._mission_terrain = mission_terrain
         # W1 任务 2：HUD 目标面板（objectives 提供三分类目标状态）
         self._objectives = objectives
-        if self._iso:
-            # W3 isometric：地形整面纵向缩放（smoothscale 仅 __init__ 一次，NFR 性能）。
-            # 丘陵 terrace 烘焙偏移随整面同比压缩 → 与实体 _elev_offset 压缩系数一致（§3 推导）。
-            base, offset = self._build_terrain()
-            self._terrain = pygame.transform.smoothscale(base, (MAP_SIZE_PX, int(MAP_SIZE_PX * ISO_Y_SCALE)))
-            self._terrain_y_offset = int(offset * ISO_Y_SCALE)
-        else:
-            self._terrain, self._terrain_y_offset = self._build_terrain()
+        self._apply_terrain_surface(*self._build_terrain())
         self._decorations: tuple[Decoration, ...] = ()
         self._font: pygame.font.Font | None = None
         self._font_bold: pygame.font.Font | None = None
@@ -330,6 +329,22 @@ class Renderer:
                     (top_rect.x, top_rect.y - shift + offset),
                     top_rect,
                 )
+                # W4 方向光（FR-1.1）：顶面逐 tile 叠加光照增量（向阳提亮/背光压暗）。
+                # flat 网格 light_add 恒 0 → 零 fill，逐字节回归钉（FR-1.3）。
+                # 负增量走 BLEND_SUB（ADD 颜色分量必须非负）。
+                light_add = tile_light_add(grid, (tile_x, tile_y))
+                if light_add > 0:
+                    surface.fill(
+                        (light_add, light_add, light_add),
+                        pygame.Rect(top_rect.x, top_rect.y - shift + offset, TILE_SIZE_PX, TILE_SIZE_PX),
+                        special_flags=pygame.BLEND_RGB_ADD,
+                    )
+                elif light_add < 0:
+                    surface.fill(
+                        (-light_add, -light_add, -light_add),
+                        pygame.Rect(top_rect.x, top_rect.y - shift + offset, TILE_SIZE_PX, TILE_SIZE_PX),
+                        special_flags=pygame.BLEND_RGB_SUB,
+                    )
                 if grid.elevation_at((tile_x, tile_y - 1)) < e:
                     surface.fill(
                         _RIM_COLOR,
@@ -353,6 +368,7 @@ class Renderer:
                 e_south = grid.elevation_at((tile_x, tile_y + 1))
                 if e_south < e:
                     band_top = tile_y * TILE_SIZE_PX + TILE_SIZE_PX - shift + offset
+                    shade = min(_CLIFF_SHADE_MAX, _CLIFF_SHADE_PER_LEVEL * (e - e_south))
                     surface.fill(
                         _CLIFF_COLOR,
                         pygame.Rect(
@@ -361,6 +377,17 @@ class Renderer:
                             TILE_SIZE_PX,
                             (e - e_south) * ELEVATION_STEP_PX,
                         ),
+                    )
+                    # W4 崖壁阴影（FR-2.2）：高差越大南壁越暗（BLEND_SUB 加深）。
+                    surface.fill(
+                        (shade, shade, shade),
+                        pygame.Rect(
+                            tile_x * TILE_SIZE_PX,
+                            band_top,
+                            TILE_SIZE_PX,
+                            (e - e_south) * ELEVATION_STEP_PX,
+                        ),
+                        special_flags=pygame.BLEND_RGB_SUB,
                     )
         return surface
 
@@ -496,6 +523,19 @@ class Renderer:
     def is_isometric(self) -> bool:
         """W3：当前投影是否 isometric（main.update_camera 相机钳制分支用）。"""
         return self._iso
+
+    def _apply_terrain_surface(self, base: pygame.Surface, offset: int) -> None:
+        """地形表面落位（W3/W4 共用）：isometric 整面纵向缩放（W4 读档重建同路径）。"""
+        if self._iso:
+            self._terrain = pygame.transform.smoothscale(base, (MAP_SIZE_PX, int(MAP_SIZE_PX * ISO_Y_SCALE)))
+            self._terrain_y_offset = int(offset * ISO_Y_SCALE)
+        else:
+            self._terrain, self._terrain_y_offset = base, offset
+
+    def rebuild_terrain(self, elevation: ElevationGrid) -> None:
+        """W4 读档：替换高程数据源并重烘焙地形表面（含 terrace/方向光，一次性开销）。"""
+        self._elevation = elevation
+        self._apply_terrain_surface(*self._build_terrain())
 
     def terrain_screen_height(self) -> int:
         """地形（含 terrace 顶部预留）的有效屏幕高度（isometric 相机钳制边界）。
@@ -708,7 +748,16 @@ class Renderer:
         if unit.alive and sprite is not None:
             if isinstance(unit, Mech) and self._heading_frames_active(unit):
                 shadow = mech_shadow_surface(sprite.get_width())
-                self.screen.blit(shadow, shadow.get_rect(center=(sx, sy + sprite.get_height() // 4)))
+                # W4 脚影方向偏移（FR-2.1）：影随光照反方向（东南）偏移。
+                self.screen.blit(
+                    shadow,
+                    shadow.get_rect(
+                        center=(
+                            sx + SHADOW_OFFSET_PX[0],
+                            sy + sprite.get_height() // 4 + SHADOW_OFFSET_PX[1],
+                        )
+                    ),
+                )
             # MC2 资产命中：精灵按格子尺寸缩放绘制；阵营描边/选中框/血条仍程序化。
             sprite_rect = sprite.get_rect(center=(sx, sy))
             self.screen.blit(sprite, sprite_rect)
@@ -716,6 +765,10 @@ class Renderer:
             if selected:
                 pygame.draw.rect(self.screen, _SELECTION_COLOR, sprite_rect.inflate(8, 8), 2)
         elif unit.alive:
+            # W4 程序化脚影（FR-2.1 无资产生效）：椭圆影随光照反方向偏移，先影后体。
+            shadow = mech_shadow_surface(_MECH_SIZE_PX)
+            shadow_rect = shadow.get_rect(center=(sx + SHADOW_OFFSET_PX[0], sy + half // 2 + SHADOW_OFFSET_PX[1]))
+            self.screen.blit(shadow, shadow_rect)
             if isinstance(unit, Turret):
                 pygame.draw.circle(self.screen, _FACTION_COLORS[unit.faction], (sx, sy), half)
             else:

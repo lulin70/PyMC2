@@ -12,8 +12,11 @@ import pytest
 from pymc2.domain.elevation import ELEVATION_MAX, ElevationGrid
 from pymc2.domain.entities.mech import MAP_SIZE_PX, MAP_TILES, TILE_SIZE_PX, Faction, Mech
 from pymc2.main import _apply_terrain, parse_args
+from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.renderer import (
     _CLIFF_COLOR,
+    _CLIFF_SHADE_MAX,
+    _CLIFF_SHADE_PER_LEVEL,
     _RIM_COLOR,
     _SIDE_SHADE_WIDTH,
     _TINT_PER_LEVEL,
@@ -34,6 +37,17 @@ def _tinted(color: tuple[int, int, int], level: int) -> tuple[int, int, int]:
     lift = _TINT_PER_LEVEL * level
     probe.fill((lift, lift, lift), special_flags=pygame.BLEND_RGB_ADD)
     return probe.get_at((0, 0))[:3]
+
+
+def _lit(color: tuple[int, int, int], add: int) -> tuple[int, int, int]:
+    """W4 方向光修正复刻：ADD/SUB 饱和语义（与 renderer 逐 tile fill 同口径）。"""
+    return tuple(max(0, min(255, c + add)) for c in color)
+
+
+def _cliff_shaded(color: tuple[int, int, int], delta_levels: int) -> tuple[int, int, int]:
+    """W4 崖壁阴影复刻：BLEND_SUB 加深（每级 _CLIFF_SHADE_PER_LEVEL，封顶 MAX）。"""
+    shade = min(_CLIFF_SHADE_MAX, _CLIFF_SHADE_PER_LEVEL * delta_levels)
+    return tuple(max(0, c - shade) for c in color)
 
 
 def _grid(elev: dict[tuple[int, int], int]) -> ElevationGrid:
@@ -170,36 +184,41 @@ class TestTerraceBake:
         assert renderer._terrain.get_at((strip_x, top_surface_y))[:3] == _CLIFF_COLOR
 
     def test_south_cliff_band_drawn_when_south_lower(self, screen: pygame.Surface) -> None:
-        """南邻更低 → 顶面下缘与南邻顶面上缘之间填深色崖壁（高差×STEP）。"""
+        """南邻更低 → 顶面下缘与南邻顶面上缘之间填深色崖壁（高差×STEP）+ W4 阴影加深。"""
         hx, hy = _distinct_color_tile()
-        renderer = Renderer(screen, elevation=_grid({(hx, hy): 2}))
+        grid = _grid({(hx, hy): 2})
+        renderer = Renderer(screen, elevation=grid)
         band_surface_y = hy * TILE_SIZE_PX + 32 - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 5  # 崖壁条带中部
-        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, band_surface_y))[:3] == _CLIFF_COLOR
+        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, band_surface_y))[:3] == _cliff_shaded(_CLIFF_COLOR, 2)
 
     def test_no_band_when_south_same_elevation(self, screen: pygame.Surface) -> None:
-        """南邻同高 → 无崖壁：条带区被南邻上移顶面覆盖（颜色 = 南邻纹理×tint(2)）。"""
+        """南邻同高 → 无崖壁：条带区被南邻上移顶面覆盖（颜色 = 南邻纹理×tint×W4 光照）。"""
         hx, hy = _distinct_color_tile()
-        renderer = Renderer(screen, elevation=_grid({(hx, hy): 2, (hx, hy + 1): 2}))
+        grid = _grid({(hx, hy): 2, (hx, hy + 1): 2})
+        renderer = Renderer(screen, elevation=grid)
         band_surface_y = hy * TILE_SIZE_PX + 32 - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 5
-        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, band_surface_y))[:3] == _tinted(
-            _tile_color(hx, hy + 1), 2
+        expected_tile = (hx, hy + 1)
+        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, band_surface_y))[:3] == _lit(
+            _tinted(_tile_color(*expected_tile), 2), tile_light_add(grid, expected_tile)
         )
 
     def test_no_band_when_south_higher(self, screen: pygame.Surface) -> None:
         """南邻更高 → 无崖壁：残条带被南邻（抬得更高）顶面覆盖。"""
         hx, hy = _distinct_color_tile()
-        renderer = Renderer(screen, elevation=_grid({(hx, hy): 1, (hx, hy + 1): 3}))
+        grid = _grid({(hx, hy): 1, (hx, hy + 1): 3})
+        renderer = Renderer(screen, elevation=grid)
         # 南邻（e=3）顶面版面区间 [(hy+1)*32-3*STEP+TOP_OFFSET, +32)：取条带内中点
         strip_surface_y = (hy + 1) * TILE_SIZE_PX - 3 * ELEVATION_STEP_PX + TOP_OFFSET + 8
-        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, strip_surface_y))[:3] == _tinted(
-            _tile_color(hx, hy + 1), 3
+        expected_tile = (hx, hy + 1)
+        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, strip_surface_y))[:3] == _lit(
+            _tinted(_tile_color(*expected_tile), 3), tile_light_add(grid, expected_tile)
         )
 
     def test_map_south_edge_counts_as_ground(self, screen: pygame.Surface) -> None:
-        """地图南缘（越界视为 0）→ 边缘崖壁照画。"""
+        """地图南缘（越界视为 0）→ 边缘崖壁照画 + W4 阴影加深。"""
         renderer = Renderer(screen, elevation=_grid({(7, MAP_TILES - 1): 2}))
         band_surface_y = (MAP_TILES - 1) * TILE_SIZE_PX + 32 - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 5
-        assert renderer._terrain.get_at((7 * TILE_SIZE_PX + 16, band_surface_y))[:3] == _CLIFF_COLOR
+        assert renderer._terrain.get_at((7 * TILE_SIZE_PX + 16, band_surface_y))[:3] == _cliff_shaded(_CLIFF_COLOR, 2)
 
 
 class TestMechYSortAndOffset:

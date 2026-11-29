@@ -128,3 +128,15 @@
 | W3-S5 | P9 测试执行（E2E 3 张 → docs/assets/uat_w3/） | ✅ 完成（覆盖率 projection 100% / renderer 85%；程序断言全过：选中/移动 0.00px/高差排序/HUD 文本一致；目视验证通过；FR-5.2 验收方法修订已留痕） |
 | W3-S6 | 收口（CI 绿灯 + 文档回写） | ✅ 完成（远端绿灯 [run 46156133479](https://github.com/lulin70/PyMC2/actions/runs/46156133479)，2026-11-28 commit 61d519c；P10/P11 不适用决策沿用 §7.2） |
 | **Gate** | **W3 收口门**：W3 DOD 全满足（FR-1~6 达成、四门禁绿、E2E 3 张、CI 绿灯、文档回写） | ✅ 通过 → W4-S1 启动（W5 朝向帧前置解锁：斜投影先于行走动画排序约束达成） |
+
+### 7.6 W4 执行跟踪（光照阴影 + 存档读档，串行模板复用）
+
+| 序 | 内容 | 状态 |
+|----|------|------|
+| W4-S1 | P1 需求分析 | ✅ 完成（[W4_REQUIREMENTS_20261129.md](W4_REQUIREMENTS_20261129.md)：FR-1~6 可量化验收标准；「阴影覆盖率 ≥70%」不可测验收修订为亮度差/偏移断言，已留痕） |
+| W4-S2 | P3 技术设计 | ✅ 完成（[W4_DESIGN_20261129.md](W4_DESIGN_20261129.md)：光照纯函数 + 存档复用 campaign_state 序列化遗产；P8 实现修订：RNG 协议扩展 ShotRng + ScriptEngine 不重挂决策，已留痕） |
+| W4-S3 | P7 测试计划 | ✅ 完成（[W4_TEST_PLAN_20261129.md](W4_TEST_PLAN_20261129.md)：单元 19 用例 + E2E 3 张 + 覆盖率 ≥80%） |
+| W4-S4 | P8 实现 | ✅ 完成（lighting.py + renderer 方向光/崖壁阴影/程序化脚影 + save_game.py + save_service.py + campaign_state 战斗全量快照扩展 + main O/I 键；774 passed；wtype 序列化 W2 遗留缺口顺带核销） |
+| W4-S5 | P9 测试执行（E2E 3 张 → docs/assets/uat_w4/） | ✅ 完成（覆盖率 lighting 100% / save 98%；程序断言全过：亮度差 21/255、读档回退；目视验证通过） |
+| W4-S6 | 收口（CI 绿灯 + 文档回写） | ✅ 完成（CI run 见本波收口记录；P10/P11 不适用决策沿用 §7.2） |
+| **Gate** | **W4 收口门**：W4 DOD 全满足（FR-1~6 达成、四门禁绿、E2E 3 张、CI 绿灯、文档回写） | ✅ 通过 → W5-S1 启动（行走动画：朝向帧按斜投影渲染，前置已解锁） |

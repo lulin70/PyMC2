@@ -41,6 +41,7 @@ from pymc2.domain.elevation import ElevationGrid, generate_hills
 from pymc2.domain.entities.mech import MAP_SIZE_PX, MAP_TILES, TILE_SIZE_PX, Faction, FireMode, Mech
 from pymc2.domain.loadout import LoadoutConfig
 from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType, TacticalOrder
+from pymc2.domain.save_game import build_save, restore_battle
 from pymc2.domain.scripting.mission_script import (
     ScriptContext,
     ScriptEngine,
@@ -56,6 +57,11 @@ from pymc2.services.mission_chain import MissionChain, MissionResult
 from pymc2.services.mission_pak_builder import MissionPakBuildError, build_battle_from_mission_pak
 from pymc2.services.order_dispatcher import OrderDispatcher
 from pymc2.services.refit_service import HIRE_COST_RP, RefitService
+from pymc2.services.save_service import SaveError, SaveService
+
+SAVE_KEY = pygame.K_o  # W4 快存（交互模式专属，--demo 忽略）
+LOAD_KEY = pygame.K_i  # W4 快读
+_SAVE_SERVICE = SaveService()
 
 FIRE_MODE_KEY = pygame.K_f
 AUTO_COMMAND_KEY = pygame.K_q  # 托管开关（用户反馈：Q 键，A 回归左移；交互模式专属；--demo 双侧 AI 已就位，无效）
@@ -172,6 +178,8 @@ class Game:
     # 战局状态不变）。
     screen_state: str = "battle"  # "battle" | "mech_lab"
     mech_lab: MechLabState | None = None
+    # W4 存档：战役状态引用（存档需 RP/名册/任务指针；读档后整体替换）。
+    campaign: CampaignState | None = None
 
 
 def create_game(
@@ -363,6 +371,36 @@ def _dispatch_formation_move(service: BattleService, dispatcher: OrderDispatcher
     return dispatched
 
 
+def _quicksave(game: Game) -> None:
+    """W4 快存（FR-4）：战局全量 + 战役状态 + RNG 序列位置 → ~/.pymc2/saves/quicksave.json。"""
+    if game.campaign is None:
+        return
+    save = build_save(game.service, game.campaign, game.service._rng)
+    try:
+        path = _SAVE_SERVICE.save(save)
+        print(f"[PyMC2] 战局已保存：{path}")
+    except OSError as exc:
+        print(f"[PyMC2] 存档失败：{exc}")
+
+
+def _quickload(game: Game) -> None:
+    """W4 快读（FR-4/5）：重建 BattleService/战役状态/高程渲染；ScriptEngine 上下文
+    不重挂（设计 §5 实现修订留痕：读档后脚本一次性事件不再触发，比「重触发」更保守，
+    胜负判定走单位状态不受影响）。"""
+    try:
+        save = _SAVE_SERVICE.load()
+    except SaveError as exc:
+        print(f"[PyMC2] 读档失败（{exc.code}）：{exc.detail}")
+        return
+    game.service = restore_battle(save, game.service._rng)
+    game.campaign = CampaignState.from_dict(save.campaign)
+    game.requisition_points = game.campaign.requisition_points
+    game.mech_lab = None  # lab 状态闭包引用旧 service 单位，重置防悬空
+    game.renderer.rebuild_terrain(game.service.elevation)
+    update_camera(game)
+    print("[PyMC2] 战局已读取")
+
+
 def handle_event(game: Game, event: pygame.event.Event) -> None:
     """处理单个输入事件（世界坐标 = 屏幕坐标 + 相机偏移）。
 
@@ -408,6 +446,10 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
     if event.type == pygame.KEYDOWN:
         if event.key == pygame.K_l:
             _toggle_mech_lab(game)  # W2 装配编辑器（FR-4.1）
+        elif event.key == SAVE_KEY and not game.demo_mode:
+            _quicksave(game)  # W4 存档（FR-4.1）
+        elif event.key == LOAD_KEY and not game.demo_mode:
+            _quickload(game)  # W4 读档（FR-4.1）
         elif event.key == FIRE_MODE_KEY:
             _cycle_fire_mode(game)
         elif event.key == AUTO_COMMAND_KEY:
@@ -670,6 +712,7 @@ def main(argv: Sequence[str] = ()) -> int:
             game = create_game(
                 screen, service=battle, asset_pack=asset_pack, demo_mode=args.demo, projection=args.projection
             )
+            game.campaign = state  # W4 存档引用（RP/名册/任务指针）
             game.mission_id = mission.mission_id  # V3 面板任务名槽位
             while (
                 game.running

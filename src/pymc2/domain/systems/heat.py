@@ -54,3 +54,8 @@ class HeatSystem:
     def shutdown_remaining(self) -> float:
         """剩余关机时间（秒）。"""
         return self._shutdown_remaining
+
+    def restore(self, heat: float, shutdown_remaining: float) -> None:
+        """W4 存档恢复：快照值回填（钳制口径与 add_heat/tick 一致）。"""
+        self.heat = min(MAX_HEAT, max(0.0, heat))
+        self._shutdown_remaining = max(0.0, shutdown_remaining)

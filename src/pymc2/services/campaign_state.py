@@ -14,9 +14,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from pymc2.domain.entities.mech import Faction, Mech, Weapon
+from pymc2.domain.entities.mech import Faction, FireMode, Mech, Weapon, WeaponType
 from pymc2.domain.entities.mech_chassis import BodyPart, MechChassis, MechLocation
 from pymc2.domain.entities.pilot import Pilot
+from pymc2.domain.entities.turret import TURRET_DEFAULT_HP, Turret
+from pymc2.domain.entities.unit import Unit
+from pymc2.domain.entities.vehicle import VEHICLE_DEFAULT_HP, Vehicle
 
 CAMPAIGN_ID_DEMO = "demo"
 STARTING_REQUISITION_POINTS = 30
@@ -53,7 +56,7 @@ def chassis_from_dict(data: dict[str, Any]) -> MechChassis:
 
 
 def weapon_to_dict(weapon: Weapon) -> dict[str, Any]:
-    """武器静态参数快照（冷却余量为战斗内状态，不入档）。"""
+    """武器静态参数快照（W4 增补 wtype；冷却余量由战斗快照单独携带）。"""
     return {
         "name": weapon.name,
         "damage": weapon.damage,
@@ -61,11 +64,12 @@ def weapon_to_dict(weapon: Weapon) -> dict[str, Any]:
         "cooldown_s": weapon.cooldown_s,
         "mounted_location": weapon.mounted_location.value,
         "heat_per_shot": weapon.heat_per_shot,
+        "wtype": weapon.wtype.value,
     }
 
 
 def weapon_from_dict(data: dict[str, Any]) -> Weapon:
-    """从快照重建武器（挂载部位缺省 CT）。"""
+    """从快照重建武器（挂载部位缺省 CT；wtype 缺省 BALLISTIC 兼容旧档）。"""
     return Weapon(
         name=str(data["name"]),
         damage=int(data["damage"]),
@@ -73,6 +77,7 @@ def weapon_from_dict(data: dict[str, Any]) -> Weapon:
         cooldown_s=float(data["cooldown_s"]),
         mounted_location=MechLocation(str(data.get("mounted_location", MechLocation.CT.value))),
         heat_per_shot=float(data.get("heat_per_shot", 5.0)),
+        wtype=WeaponType(str(data.get("wtype", WeaponType.BALLISTIC.value))),
     )
 
 
@@ -103,6 +108,145 @@ def mech_from_dict(data: dict[str, Any]) -> Mech:
     )
     mech.max_hull = int(data["max_hull"])
     return mech
+
+
+# ------------------------------------------------------------------ 战斗全量快照（W4 存档）
+
+
+def _command_fields(unit: Unit) -> dict[str, Any]:
+    """Unit 协议共用指令状态快照。"""
+    return {
+        "move_target": list(unit.move_target) if unit.move_target is not None else None,
+        "fire_mode": unit.fire_mode.value,
+        "guarding": unit.guarding,
+        "attack_target_id": unit.attack_target_id,
+    }
+
+
+def _restore_command(unit: Unit, data: dict[str, Any]) -> None:
+    """指令状态回填（缺省 = 出厂值，旧档兼容）。"""
+    move = data.get("move_target")
+    unit.move_target = (float(move[0]), float(move[1])) if move is not None else None
+    unit.fire_mode = FireMode(str(data.get("fire_mode", FireMode.FREE.value)))
+    unit.guarding = bool(data.get("guarding", False))
+    attack = data.get("attack_target_id")
+    unit.attack_target_id = str(attack) if attack is not None else None
+
+
+def unit_battle_to_dict(unit: Unit) -> dict[str, Any]:
+    """战斗全量快照（W4）：整备档（mech_to_dict）+ 动态字段 + 多武器槽逐武器 CD。
+
+    kind 分派：mech / vehicle / turret（turret 与 vehicle 同构，kind 区分重建类）。
+    """
+    if isinstance(unit, Mech):
+        data: dict[str, Any] = mech_to_dict(unit)
+        data["kind"] = "mech"
+        data["heat"] = unit.heat.heat
+        data["shutdown_remaining"] = unit.heat.shutdown_remaining
+        data["heading"] = unit.heading
+        data["weapon_cd"] = unit.weapon.cd_remaining
+        # 多武器槽（W2）：逐武器全量（含 wtype 与 cd），重建时清空后重挂。
+        data["slots"] = {
+            location.value: [{**weapon_to_dict(w), "cd": w.cd_remaining} for w in unit.chassis.slots[location]]
+            for location in MechLocation
+            if unit.chassis.slots[location]
+        }
+        data.update(_command_fields(unit))
+        return data
+    # Vehicle / Turret 同构（Turret 继承 Vehicle，仅缺省 HP 与可动性不同）。
+    if not isinstance(unit, Vehicle):
+        raise TypeError(f"unsupported unit type for battle snapshot: {type(unit).__name__}")
+    data = {
+        "kind": "turret" if isinstance(unit, Turret) else "vehicle",
+        "id": unit.id,
+        "faction": unit.faction.value,
+        "x": unit.x,
+        "y": unit.y,
+        "hp": int(unit.hp),
+        "weapon": {**weapon_to_dict(unit.weapon), "cd": unit.weapon.cd_remaining},
+    }
+    data.update(_command_fields(unit))
+    return data
+
+
+def unit_battle_from_dict(data: dict[str, Any]) -> Unit:
+    """从战斗全量快照重建 Unit（动态字段缺省出厂值，旧档/部分缺档兼容）。"""
+    kind = str(data.get("kind", "mech"))
+    if kind == "mech":
+        mech = mech_from_dict(data)
+        mech.heat.restore(float(data.get("heat", 0.0)), float(data.get("shutdown_remaining", 0.0)))
+        mech.heading = int(data.get("heading", 0))
+        mech.weapon.cd_remaining = float(data.get("weapon_cd", 0.0))
+        # 多武器槽重建：清空构造期挂载，按快照逐武器重挂（含独立 CD）。
+        if "slots" in data:
+            for location in MechLocation:
+                mech.chassis.slots[location].clear()
+            for location_value, weapons in dict(data["slots"]).items():
+                for entry in weapons:
+                    weapon = weapon_from_dict(dict(entry))
+                    weapon.cd_remaining = float(entry.get("cd", 0.0))
+                    mech.chassis.slots[MechLocation(location_value)].append(weapon)
+        _restore_command(mech, data)
+        return mech
+    weapon_data = dict(data["weapon"])
+    weapon = weapon_from_dict(weapon_data)
+    weapon.cd_remaining = float(weapon_data.get("cd", 0.0))
+    if kind == "turret":
+        unit: Unit = Turret(
+            str(data["id"]),
+            Faction(str(data["faction"])),
+            float(data["x"]),
+            float(data["y"]),
+            hp=int(data.get("hp", TURRET_DEFAULT_HP)),
+            weapon=weapon,
+        )
+    else:
+        unit = Vehicle(
+            str(data["id"]),
+            Faction(str(data["faction"])),
+            float(data["x"]),
+            float(data["y"]),
+            hp=int(data.get("hp", VEHICLE_DEFAULT_HP)),
+            weapon=weapon,
+        )
+    _restore_command(unit, data)
+    return unit
+
+
+def projectile_to_dict(p: Any) -> dict[str, Any]:
+    """飞行中弹丸快照（W4 tester 评审项：弹丸飞行中存档时序）。"""
+    return {
+        "attacker_id": p.attacker_id,
+        "target_id": p.target_id,
+        "x": p.x,
+        "y": p.y,
+        "impact_x": p.impact_x,
+        "impact_y": p.impact_y,
+        "damage": p.damage,
+        "will_hit": p.will_hit,
+        "location": p.location.value,
+        "speed_px_s": p.speed_px_s,
+        "wtype": p.wtype.value,
+    }
+
+
+def projectile_from_dict(data: dict[str, Any]) -> Any:
+    """从快照重建弹丸（延迟 import 防循环依赖：ballistic 不依赖 services）。"""
+    from pymc2.domain.systems.ballistic import DEFAULT_PROJECTILE_SPEED_PX_S, Projectile
+
+    return Projectile(
+        attacker_id=str(data["attacker_id"]),
+        target_id=str(data["target_id"]),
+        x=float(data["x"]),
+        y=float(data["y"]),
+        impact_x=float(data["impact_x"]),
+        impact_y=float(data["impact_y"]),
+        damage=int(data["damage"]),
+        will_hit=bool(data["will_hit"]),
+        location=MechLocation(str(data.get("location", MechLocation.CT.value))),
+        speed_px_s=float(data.get("speed_px_s", DEFAULT_PROJECTILE_SPEED_PX_S)),
+        wtype=WeaponType(str(data.get("wtype", WeaponType.BALLISTIC.value))),
+    )
 
 
 # ------------------------------------------------------------------ 战役状态

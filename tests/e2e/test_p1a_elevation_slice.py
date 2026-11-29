@@ -19,8 +19,11 @@ import pymc2.main as main_module
 from pymc2.domain.elevation import ELEVATION_MAX, ElevationGrid, generate_hills
 from pymc2.domain.entities.mech import TILE_SIZE_PX
 from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType, TacticalOrder
+from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.renderer import (
     _CLIFF_COLOR,
+    _CLIFF_SHADE_MAX,
+    _CLIFF_SHADE_PER_LEVEL,
     _ROAD_COLOR,
     _TINT_PER_LEVEL,
     ELEVATION_STEP_PX,
@@ -126,11 +129,15 @@ def test_hills_terrain_slice(hills_game: main_module.Game) -> None:
     # 顶面内避开脚线（屏幕 y 可能被视口上缘裁剪 → 钳制），证顶面上移
     top_face_y = max(2, cliff_y * TILE_SIZE_PX - cliff_e * ELEVATION_STEP_PX + 8)
     lift = _TINT_PER_LEVEL * cliff_e  # V1.2：顶面按级提亮（ADD）
-    expected_top = tuple(min(255, c + lift) for c in _tile_color(cliff_x, cliff_y))
+    light = tile_light_add(grid, (cliff_x, cliff_y))  # W4：方向光增量（ADD/SUB）
+    expected_top = tuple(min(255, max(0, c + lift + light)) for c in _tile_color(cliff_x, cliff_y))
     assert game.screen.get_at((cliff_x * TILE_SIZE_PX + 16, top_face_y))[:3] == expected_top
     e_south = grid.elevation_at((cliff_x, cliff_y + 1))
     band_y = cliff_y * TILE_SIZE_PX + TILE_SIZE_PX - ((cliff_e + e_south) * ELEVATION_STEP_PX) // 2  # 崖壁条带中部
-    assert game.screen.get_at((cliff_x * TILE_SIZE_PX + 16, band_y))[:3] == _CLIFF_COLOR
+    shade = min(_CLIFF_SHADE_MAX, _CLIFF_SHADE_PER_LEVEL * (cliff_e - e_south))  # W4：崖壁阴影加深
+    assert game.screen.get_at((cliff_x * TILE_SIZE_PX + 16, band_y))[:3] == tuple(
+        max(0, c - shade) for c in _CLIFF_COLOR
+    )
     saved.append(save_screenshot(game.screen, "01_hills_opening.png"))
 
     # --- 步骤 1：爬 1 级 tile 落位（Δ+1 放行；上坡减速帧不拦截到达）---
