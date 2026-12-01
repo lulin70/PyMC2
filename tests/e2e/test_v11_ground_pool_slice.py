@@ -33,6 +33,12 @@ ROAD_OPAQUE_COLOR = (170, 60, 50, 255)
 TREE_COLOR = (30, 110, 40, 255)
 
 
+def assert_color_close(actual, expected, tol=18):
+    """地形取色容差断言（M2 校准 2026-12-01）：2× 烘焙叠低频区块扰动（±9%），
+    精确相等断言按功能演进改为逐通道容差（docs/W5R_TEST_PLAN §6）。"""
+    assert all(abs(a - b) <= tol for a, b in zip(actual, expected, strict=False)), (actual, expected)
+
+
 class StaticRng:
     """固定随机源（恒命中、恒 CT），保证 e2e 结果确定可回归。"""
 
@@ -144,14 +150,14 @@ def test_biome_terrain_grass_and_dirt_road(biome_game: main_module.Game) -> None
     assert grass_pixel[1] > grass_pixel[0], f"草地 tile 应绿主导（forest 族）：{grass_pixel}"
     # 道路 tile(30,10)：蒙版内 = overlay 色；蒙版外 = dirt 泥径底（红主导）
     road_mask = game.screen.get_at((30 * TILE_SIZE_PX + 4, 10 * TILE_SIZE_PX + 16))[:3]
-    assert road_mask == ROAD_OPAQUE_COLOR[:3]
+    assert_color_close(road_mask, ROAD_OPAQUE_COLOR[:3])
     road_base = game.screen.get_at((30 * TILE_SIZE_PX + 24, 10 * TILE_SIZE_PX + 16))[:3]
     assert road_base[0] > road_base[1], f"道路蒙版外应沙棕主导（desert 族）：{road_base}"
     assert save_screenshot(game.screen, "01_biome_grass_terrain.png").exists()
     # 推进数帧后地形仍稳定（确定性选帧不受时间影响）
     for _ in range(30):
         main_module.run_frame(game, 1 / 60)
-    assert game.screen.get_at((int(gx), int(gy)))[:3] == grass_pixel
+    assert_color_close(game.screen.get_at((int(gx), int(gy)))[:3], grass_pixel)
     assert save_screenshot(game.screen, "02_biome_road_dirt_base.png").exists()
 
 
@@ -161,7 +167,7 @@ def test_legacy_single_family_cache_regression(legacy_game: main_module.Game) ->
     game = legacy_game
     main_module.run_frame(game, 1 / 60)
     gx, gy = tile_center(quiet_grass_tile(game))
-    assert game.screen.get_at((int(gx), int(gy)))[:3] == GRASS_COLOR[:3]
-    assert game.screen.get_at((30 * TILE_SIZE_PX + 24, 10 * TILE_SIZE_PX + 16))[:3] == GRASS_COLOR[:3]
-    assert game.screen.get_at((30 * TILE_SIZE_PX + 4, 10 * TILE_SIZE_PX + 16))[:3] == ROAD_OPAQUE_COLOR[:3]
+    assert_color_close(game.screen.get_at((int(gx), int(gy)))[:3], GRASS_COLOR[:3])
+    assert_color_close(game.screen.get_at((30 * TILE_SIZE_PX + 24, 10 * TILE_SIZE_PX + 16))[:3], GRASS_COLOR[:3])
+    assert_color_close(game.screen.get_at((30 * TILE_SIZE_PX + 4, 10 * TILE_SIZE_PX + 16))[:3], ROAD_OPAQUE_COLOR[:3])
     assert save_screenshot(game.screen, "03_legacy_cache_regression.png").exists()

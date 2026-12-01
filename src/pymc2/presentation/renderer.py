@@ -69,8 +69,9 @@ _ROAD_ROW = 10
 _ROAD_COL = 25
 
 _MECH_SIZE_PX = 24
-# W5R 机甲渲染基准（FR-2.1）：48px ≈ 1.5 tile（MC2 占屏比观感），再乘深度缩放。
-MECH_SPRITE_PX = 48
+# W5R 机甲渲染基准：64px = 2 tile（对照官方截图二轮校准：MC2 近景机甲约占屏高
+# 17-18% → 1280×720 下近景 128px = 64×南缘 scale 2.0+）；再乘深度缩放。
+MECH_SPRITE_PX = 64
 # W5 行走动画相位时钟：1 秒步态周期（官方 4800 ticks @30FPS）÷ 相位数 → 125ms/相位。
 WALK_PHASE_MS = 1000 // WALK_PHASE_COUNT
 _HEALTH_BAR_WIDTH = 28
@@ -215,19 +216,43 @@ def _build_terrain_surface() -> pygame.Surface:
     return surface
 
 
-def _fill_road_dashes(surface: pygame.Surface, tile_x: int, tile_y: int) -> None:
+def _apply_region_tint(surface: pygame.Surface, patch_px: int) -> None:
+    """低频明暗区块（M2 对照官方截图校准 2026-12-01）：每 patch_px（缺省 4 tile）
+    一块确定性 ±8% 亮度扰动，双线性放大成平滑渐变后 BLEND_MULT 叠加——打破逐 tile
+    纹理重复观感（官方地形为大区块连续明暗，非均匀平铺）。一次性烘焙成本。"""
+    count = surface.get_width() // patch_px + 1
+    small = pygame.Surface((count, count))
+    for j in range(count):
+        for i in range(count):
+            digest = hashlib.md5(f"tint:{i}:{j}".encode()).digest()[0]
+            value = 255 - (digest % 35)  # BLEND_MULT 中性 = 255；扰动 0..-13% 亮度（三轮校准加强）
+            small.set_at((i, j), (value, value, value))
+    patch = pygame.transform.smoothscale(small, surface.get_size())
+    surface.blit(patch, (0, 0), special_flags=pygame.BLEND_MULT)
+
+
+def _fill_road_dashes(
+    surface: pygame.Surface, tile_x: int, tile_y: int, origin: tuple[int, int] = (0, 0), ss: int = 1
+) -> None:
     """程序化道路虚线（逐 tile 版，rect 均落在本 tile 内）：与 _build_terrain_surface
-    的整幅虚线逐像素等价（行虚线 tile_x 偶数、列虚线 tile_y 偶数）。"""
-    if tile_y == _ROAD_ROW and tile_x % 2 == 0:
-        surface.fill(
-            _ROAD_DASH_COLOR,
-            pygame.Rect(tile_x * TILE_SIZE_PX + 8, _ROAD_ROW * TILE_SIZE_PX + 14, 16, 4),
-        )
-    if tile_x == _ROAD_COL and tile_y % 2 == 0:
-        surface.fill(
-            _ROAD_DASH_COLOR,
-            pygame.Rect(_ROAD_COL * TILE_SIZE_PX + 14, tile_y * TILE_SIZE_PX + 8, 4, 16),
-        )
+    的整幅虚线逐像素等价（行虚线 tile_x 偶数、列虚线 tile_y 偶数）。
+
+    ss>1（M2 2× 烘焙）：虚线画在 1× 临时 tile 上整块放大贴制（保比例与柔化一致）。"""
+    if ss == 1:
+        if tile_y == _ROAD_ROW and tile_x % 2 == 0:
+            surface.fill(
+                _ROAD_DASH_COLOR,
+                pygame.Rect(tile_x * TILE_SIZE_PX + 8, _ROAD_ROW * TILE_SIZE_PX + 14, 16, 4),
+            )
+        if tile_x == _ROAD_COL and tile_y % 2 == 0:
+            surface.fill(
+                _ROAD_DASH_COLOR,
+                pygame.Rect(_ROAD_COL * TILE_SIZE_PX + 14, tile_y * TILE_SIZE_PX + 8, 4, 16),
+            )
+        return
+    temp = pygame.Surface((TILE_SIZE_PX, TILE_SIZE_PX))
+    _fill_road_dashes(temp, tile_x, tile_y)
+    surface.blit(pygame.transform.smoothscale(temp, (TILE_SIZE_PX * ss, TILE_SIZE_PX * ss)), origin)
 
 
 class Renderer:
@@ -404,17 +429,27 @@ class Renderer:
         """MC2 纹理地形（Wave V1）：非道路 tile 铺 grass 族纹理（V11 Forest 派生帧，
         旧缓存 detail 系列；tile 哈希确定性选张），道路 tile 以 dirt 族泥径为底叠
         2lanedirt overlay（接缝优先选帧）。单 tile 解析失败逐格回退程序化色块/虚线
-        （部分资产包优雅降级）。"""
-        surface = pygame.Surface((MAP_SIZE_PX, MAP_SIZE_PX))
+        （部分资产包优雅降级）。
+
+        M2 对照校准（2026-12-01）：2× 超采样烘焙（纹理 smoothscale 32→64 贴制，
+        整面缩回 1×）——双线性柔化消除 tile 拼贴感（官方截图地形纹理平滑无缝）。"""
+        ss = 2  # 超采样倍率（一次性烘焙成本，行带渲染逐帧缩放前先柔化）
+        surface = pygame.Surface((MAP_SIZE_PX * ss, MAP_SIZE_PX * ss))
         for tile_y in range(MAP_TILES):
             for tile_x in range(MAP_TILES):
-                rect = pygame.Rect(tile_x * TILE_SIZE_PX, tile_y * TILE_SIZE_PX, TILE_SIZE_PX, TILE_SIZE_PX)
+                rect = pygame.Rect(
+                    tile_x * TILE_SIZE_PX * ss,
+                    tile_y * TILE_SIZE_PX * ss,
+                    TILE_SIZE_PX * ss,
+                    TILE_SIZE_PX * ss,
+                )
                 digest = hashlib.md5(f"{tile_x}:{tile_y}".encode()).digest()
                 if tile_y == _ROAD_ROW or tile_x == _ROAD_COL:
-                    self._fill_road_tile(surface, assets, rect, tile_x, tile_y, digest[1])
+                    self._fill_road_tile(surface, assets, rect, tile_x, tile_y, digest[1], ss)
                 else:
-                    self._fill_grass_tile(surface, assets, rect, tile_x, tile_y, digest[1])
-        return surface
+                    self._fill_grass_tile(surface, assets, rect, tile_x, tile_y, digest[1], ss)
+        _apply_region_tint(surface, 4 * TILE_SIZE_PX * ss)  # 低频明暗区块（破 tile 重复感）
+        return pygame.transform.smoothscale(surface, (MAP_SIZE_PX, MAP_SIZE_PX))
 
     def _fill_grass_tile(
         self,
@@ -424,6 +459,7 @@ class Renderer:
         tile_x: int,
         tile_y: int,
         seed: int,
+        ss: int = 1,
     ) -> None:
         """草地 tile：W1 任务 1 pak 纹理优先 → V11 族池 grass 纹理回退。
 
@@ -434,6 +470,7 @@ class Renderer:
             4. dirt 池空 → 程序化哈希草色
         """
         # W1 任务 1：pak 纹理查表优先（需要将 (tile_x, tile_y) → (row, col) MC2 坐标系）
+        px = TILE_SIZE_PX * ss  # M2 校准：ss=2 时纹理 2× 贴制（烘焙末整面缩回柔化）
         texture = None
         if self._mission_terrain is not None:
             # tile_y = row（北→南行增），tile_x = col（西→东列增）
@@ -444,25 +481,31 @@ class Renderer:
                     # pak texture_id → TGA 查表（索引命中才启用，W1 §1.4.1 门控；
                     # 未命中回退 JPG 池——Day-1 实测 textureData 为打包 RGBA 颜色，
                     # 索引假设证伪，盲目查表会全图命中 undefined.tga 品红占位）
-                    # ground_tile_by_index 已处理缩放（返回 64×64 px），直接缩放到 TILE_SIZE_PX
+                    # ground_tile_by_index 已处理缩放（返回 64×64 px），按 px 取用
                     indexed_texture = assets.ground_tile_by_index(
                         tile_data.texture_id,
                         tile_data.terrain_type or 0,
                         fallback_kind="grass",
                     )
                     if indexed_texture is not None:
-                        # ground_tile_by_index 返回 64×64 px，缩放到 TILE_SIZE_PX
-                        if indexed_texture.get_size() != (TILE_SIZE_PX, TILE_SIZE_PX):
-                            texture = pygame.transform.scale(indexed_texture, (TILE_SIZE_PX, TILE_SIZE_PX))
+                        if indexed_texture.get_size() != (px, px):
+                            texture = pygame.transform.scale(indexed_texture, (px, px))
                         else:
                             texture = indexed_texture
 
         # 回退路径：V11 JPG 池草地纹理（Forest 派生帧，旧缓存回退 detail 系列）
         if texture is None:
-            texture = assets.scaled_ground_tile("grass", seed, TILE_SIZE_PX)
+            texture = assets.scaled_ground_tile("grass", seed, px)
         if texture is None:
-            texture = assets.scaled_ground_tile("dirt", seed, TILE_SIZE_PX)
+            texture = assets.scaled_ground_tile("dirt", seed, px)
         if texture is not None:
+            # M2 三轮校准：按 tile 哈希镜像翻转（4 变体）——纯色贴图重复排列的
+            # 拼贴感破除（官方地形为大区块连续纹理，无逐 tile 重复观感）。
+            variant = seed % 4
+            if variant in (1, 3):
+                texture = pygame.transform.flip(texture, True, False)
+            if variant in (2, 3):
+                texture = pygame.transform.flip(texture, False, True)
             surface.blit(texture, rect.topleft)
         else:
             surface.fill(_grass_color(tile_x, tile_y), rect)
@@ -475,6 +518,7 @@ class Renderer:
         tile_x: int,
         tile_y: int,
         seed: int,
+        ss: int = 1,
     ) -> None:
         """道路 tile：W1 任务 1 pak 纹理优先底色 → V11 dirt 族泥径回退 + 2lanedirt overlay。
 
@@ -485,6 +529,7 @@ class Renderer:
             4. overlay：2lanedirt 序列（tile 坐标确定性选帧）→ 程序化虚线
         """
         # W1 任务 1：pak 纹理查表优先（底色）
+        px = TILE_SIZE_PX * ss
         base = None
         if self._mission_terrain is not None:
             terrain = self._mission_terrain.terrain
@@ -498,16 +543,16 @@ class Renderer:
                         fallback_kind="dirt",  # 道路用 dirt 族回退
                     )
                     if indexed_texture is not None:
-                        if indexed_texture.get_size() != (TILE_SIZE_PX, TILE_SIZE_PX):
-                            base = pygame.transform.scale(indexed_texture, (TILE_SIZE_PX, TILE_SIZE_PX))
+                        if indexed_texture.get_size() != (px, px):
+                            base = pygame.transform.scale(indexed_texture, (px, px))
                         else:
                             base = indexed_texture
 
         # 回退路径：V11 dirt 族泥径底色
         if base is None:
-            base = assets.scaled_ground_tile("dirt", seed, TILE_SIZE_PX)
+            base = assets.scaled_ground_tile("dirt", seed, px)
         if base is None:
-            base = assets.scaled_ground_tile("grass", seed, TILE_SIZE_PX)
+            base = assets.scaled_ground_tile("grass", seed, px)
         if base is not None:
             surface.blit(base, rect.topleft)
         else:
@@ -516,13 +561,13 @@ class Renderer:
         # overlay：2lanedirt 道路覆盖（tile 坐标确定性选帧）
         overlaid = False
         for frame_index in _road_frame_indices(tile_x, tile_y):
-            overlay = assets.scaled_ground_tile("road", frame_index, TILE_SIZE_PX)
+            overlay = assets.scaled_ground_tile("road", frame_index, px)
             if overlay is not None:
                 overlaid = True
                 surface.blit(overlay, rect.topleft)
         if not overlaid:
             surface.fill(_ROAD_COLOR, rect)
-            _fill_road_dashes(surface, tile_x, tile_y)
+            _fill_road_dashes(surface, tile_x, tile_y, rect.topleft, ss)
 
     def set_decorations(self, decorations: tuple[Decoration, ...]) -> None:
         """注入环境点缀（create_game 按确定性 seed 撒点后传入；渲染层纯 blit 不影响玩法）。"""
@@ -564,6 +609,9 @@ class Renderer:
         cam_cx, cam_cy = self._cam_center(cam_x, cam_y)
         base = self._terrain
         off = self._terrain_y_offset
+        # 背景 fill 取地形北缘主色（地图以北的「远景延续」；top 模式整面覆盖不可见，
+        # 字节钉不受影响）。
+        self.screen.fill(base.get_at((base.get_width() // 2, min(off + 1, base.get_height() - 1))) or _GRASS_BASE)
         row_h = TILE_SIZE_PX
         quant = int(cam_cy // 32)
         if quant != self._strip_cam_quant:
@@ -602,8 +650,11 @@ class Renderer:
         cam_cx, cam_cy = self._cam_center(cam_x, cam_y)
         approx_y = cam_cy + (sy - ISO_ANCHOR_Y) / GROUND_K
         base_row = int(approx_y // TILE_SIZE_PX)
-        lo = max(base_row - ELEVATION_MAX - 1, 0)
-        hi = min(base_row + ELEVATION_MAX + 1, MAP_TILES - 1)
+        # 三轮校准（scale 1.2-2.0）：一阶近似误差随之放大，窗口半径放宽到
+        # 2×(ELEVATION_MAX+1)=8 行（逐行代价 O(1)，覆盖全参数域 roundtrip）。
+        _radius = 2 * (ELEVATION_MAX + 1)
+        lo = max(base_row - _radius, 0)
+        hi = min(base_row + _radius, MAP_TILES - 1)
         for row in range(hi, lo - 1, -1):
             y_row = row * TILE_SIZE_PX + TILE_SIZE_PX / 2
             s = scale_at(y_row, cam_cy)
@@ -660,10 +711,10 @@ class Renderer:
         mission_id/requisition_points：V3 面板槽位内容（默认 None → 槽位不画，存量
         调用零改动）。面板可用时槽位化呈现，否则维持现状 HUD（逐字节不变）。
         """
-        self.screen.fill(_GRASS_BASE)
         if self._iso:
             self._draw_terrain_iso(cam_x, cam_y)  # W5R：行带透视缩放（近大远小）
         else:
+            self.screen.fill(_GRASS_BASE)
             self.screen.blit(self._terrain, (-int(cam_x), -int(cam_y) - self._terrain_y_offset))
         self._draw_decorations(cam_x, cam_y)
         for uid in service.selected_ids:

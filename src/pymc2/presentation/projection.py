@@ -27,13 +27,15 @@ import math
 PROJECTION_TOP = "top"
 PROJECTION_ISO = "isometric"
 
-# 相机常量（M2 观感校准点，仅此一处可调；W5R_DESIGN §1）。
+# 相机常量（M2 观感校准点，仅此一处可调；W5R_DESIGN §1；2026-12-01 三轮校准：
+# 对照官方截图实测——地面椭圆纵横比 ≈0.58 → 俯角 35°（GROUND_K≈0.574）；
+# 机甲近景占屏高 17-18% → 焦距 1.6×相机高（锚点 scale 1.6，南缘 2.0 →
+# 64px 机甲近景 128px ≈ 720p 屏高 17.8%，北缘 1.2 全程超覆不露底））。
 PITCH_DEG = 35.0
 _SIN_PITCH = math.sin(math.radians(PITCH_DEG))
-CAM_HEIGHT_PX = 1200.0
-# 焦距 = 1.4×相机高：锚点行 scale 1.4，可视域全程 s≥1.07（地图超覆屏幕，
-# 北缘无露底；南缘 s≈2 机甲贴近 MC2 近景占屏比）。2026-12-01 截图校准。
-FOCAL_PX = 1680.0
+CAM_HEIGHT_PX = 900.0
+# 焦距 = 1.6×相机高（三轮校准，见上）。
+FOCAL_PX = 1440.0
 DEPTH_MIN_PX = 300.0  # depth 下限（防地图极端行 scale 爆炸）
 # 地面纵向收缩系数（俯角把世界 y 压到屏幕的比率）。
 GROUND_K = _SIN_PITCH

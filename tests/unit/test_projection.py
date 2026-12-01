@@ -22,14 +22,14 @@ from pymc2.presentation.projection import (
 
 class TestConstants:
     def test_constants_single_source(self) -> None:
-        """W5R 相机常量单处钉（M2 观感校准点：俯角 35° / 焦距 1.4×相机高）。"""
+        """W5R 相机常量单处钉（三轮校准：俯角 35°（官方地面椭圆比 0.58）/ 焦距 1.6×）。"""
         assert PITCH_DEG == 35.0
         assert math.isclose(GROUND_K, math.sin(math.radians(35.0)), rel_tol=1e-12)
-        assert math.isclose(FOCAL_PX, 1.4 * CAM_HEIGHT_PX, rel_tol=1e-12)
+        assert math.isclose(FOCAL_PX, 1.6 * CAM_HEIGHT_PX, rel_tol=1e-12)
 
     def test_center_scale_covers_screen(self) -> None:
-        """锚点行 scale = 1.4（世界:屏幕 1:1.4）；可视域南北缘 s 均 >1（无露底）。"""
-        assert math.isclose(scale_at(360.0, 360.0), 1.4, rel_tol=1e-12)
+        """锚点行 scale = 1.6（世界:屏幕 1:1.6）；可视域南北缘 s 均 >1（无露底）。"""
+        assert math.isclose(scale_at(360.0, 360.0), 1.6, rel_tol=1e-12)
         assert scale_at(0.0, 360.0) > 1.05  # 北缘（最远可视行）仍超覆屏宽
         assert scale_at(720.0, 360.0) > 1.05  # 南缘（最近可视行）
 

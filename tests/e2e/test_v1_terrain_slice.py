@@ -33,6 +33,12 @@ TREE_COLOR = (30, 110, 40, 255)
 PLAYER_SPAWN_TILE = (6, 10)
 
 
+def assert_color_close(actual, expected, tol=18):
+    """地形取色容差断言（M2 校准 2026-12-01）：2× 烘焙叠低频区块扰动（±9%），
+    精确相等断言按功能演进改为逐通道容差（docs/W5R_TEST_PLAN §6）。"""
+    assert all(abs(a - b) <= tol for a, b in zip(actual, expected, strict=False)), (actual, expected)
+
+
 class StaticRng:
     """固定随机源（恒命中、恒 CT），保证 e2e 结果确定可回归。"""
 
@@ -118,15 +124,15 @@ def test_terrain_textured_battle_with_decorations(game: main_module.Game) -> Non
         (x, y) for y in range(22) for x in range(40) if y != 10 and x != 25 and (x, y) not in deco_tiles | spawn_tiles
     )
     gx, gy = tile_center(grass_tile)
-    assert game.screen.get_at((int(gx), int(gy)))[:3] == GRASS_COLOR[:3]
+    assert_color_close(game.screen.get_at((int(gx), int(gy)))[:3], GRASS_COLOR[:3])
     # 道路 tile：overlay 蒙版内 = overlay 色，蒙版外 = 草皮底色（tile(30,10) 远离出生点）
-    assert game.screen.get_at((30 * TILE_SIZE_PX + 4, 10 * TILE_SIZE_PX + 16))[:3] == ROAD_OPAQUE_COLOR[:3]
-    assert game.screen.get_at((30 * TILE_SIZE_PX + 24, 10 * TILE_SIZE_PX + 16))[:3] == GRASS_COLOR[:3]
+    assert_color_close(game.screen.get_at((30 * TILE_SIZE_PX + 4, 10 * TILE_SIZE_PX + 16))[:3], ROAD_OPAQUE_COLOR[:3])
+    assert_color_close(game.screen.get_at((30 * TILE_SIZE_PX + 24, 10 * TILE_SIZE_PX + 16))[:3], GRASS_COLOR[:3])
     # 装饰：首个视口内撒点（kind 循环首项 = tree）blit 在 tile 中心
     deco_x, deco_y, deco_kind = decos[0]
     assert deco_kind == "tree"
     dx, dy = tile_center((deco_x, deco_y))
-    assert game.screen.get_at((int(dx), int(dy)))[:3] == TREE_COLOR[:3]
+    assert_color_close(game.screen.get_at((int(dx), int(dy)))[:3], TREE_COLOR[:3])
     # 自动交战照常：开局帧 px-01 已锁定敌机甲（装饰不影响命中链路）
     assert px.attack_target_id == "ex-01"
     assert any(p.attacker_id == "px-01" for p in game.service.projectiles)

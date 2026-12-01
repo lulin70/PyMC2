@@ -39,6 +39,12 @@ def screen() -> Iterator[pygame.Surface]:
     pygame.quit()
 
 
+def assert_color_close(actual, expected, tol=18):
+    """地形取色容差断言（M2 校准 2026-12-01）：2× 烘焙叠低频区块扰动（±9%），
+    精确相等断言按功能演进改为逐通道容差（docs/W5R_TEST_PLAN §6）。"""
+    assert all(abs(a - b) <= tol for a, b in zip(actual, expected, strict=False)), (actual, expected)
+
+
 def make_pack(tmp_path: Path) -> MC2AssetPack:
     """mini pack：仅收录 madcat（真资产零入库，PIL 现场生成）。"""
     root = tmp_path / "mc2"
@@ -74,9 +80,9 @@ class TestSpriteHitRender:
         service.selected_ids = ["px-01"]
         renderer = Renderer(screen, asset_pack=make_pack(tmp_path))
         renderer.render(service, 0.0, 0.0)
-        # 精灵 48px（W5R MECH_SPRITE_PX）居中 (300,300) → 选中框为 inflate(8,8) 外框
-        # (272,272)-(328,328)；取左侧边框中点（顶边中点被血条覆盖）
-        assert screen.get_at((272, 300))[:3] == (250, 210, 60)
+        # 精灵 64px（W5R MECH_SPRITE_PX，M2 二轮校准）居中 (300,300) → 选中框为
+        # inflate(8,8) 外框 (264,264)-(336,336)；取左侧边框中点（顶边被血条覆盖）
+        assert screen.get_at((264, 300))[:3] == (250, 210, 60)
 
 
 class TestDegradedRenderEquivalence:
@@ -132,7 +138,7 @@ class TestTexturedTerrainRender:
         service = make_battle_with_unknown_kinds()
         renderer = Renderer(screen, asset_pack=make_terrain_pack(tmp_path, with_overlay=False))
         renderer.render(service, 0.0, 0.0)
-        assert screen.get_at(pick_grass_pixel())[:3] == GRASS_COLOR[:3]
+        assert_color_close(screen.get_at(pick_grass_pixel())[:3], GRASS_COLOR[:3])
 
     def test_road_tile_composites_overlay_on_grass(self, screen: pygame.Surface, tmp_path: Path) -> None:
         """道路 tile：overlay 蒙版内 = overlay 色（不透明段），蒙版外 = 草皮底色。
@@ -141,8 +147,8 @@ class TestTexturedTerrainRender:
         renderer = Renderer(screen, asset_pack=make_terrain_pack(tmp_path))
         renderer.render(service, 0.0, 0.0)
         base_y = 10 * 32 + 16
-        assert screen.get_at((30 * 32 + 4, base_y))[:3] == ROAD_OPAQUE_COLOR[:3]  # 左半幅：overlay 覆盖
-        assert screen.get_at((30 * 32 + 24, base_y))[:3] == GRASS_COLOR[:3]  # 右半幅：草皮底透出
+        assert_color_close(screen.get_at((30 * 32 + 4, base_y))[:3], ROAD_OPAQUE_COLOR[:3])  # 左半幅：overlay 覆盖
+        assert_color_close(screen.get_at((30 * 32 + 24, base_y))[:3], GRASS_COLOR[:3])  # 右半幅：草皮底透出
 
     def test_textured_output_differs_from_procedural(self, screen: pygame.Surface, tmp_path: Path) -> None:
         service = make_battle_with_unknown_kinds()
@@ -171,7 +177,7 @@ class TestDecorationRender:
         renderer = Renderer(screen, asset_pack=make_terrain_pack(tmp_path))
         renderer.set_decorations(((35, 20, "tree"),))
         renderer.render(service, 0.0, 0.0)
-        assert screen.get_at(pick_grass_pixel())[:3] == TREE_COLOR[:3]
+        assert_color_close(screen.get_at(pick_grass_pixel())[:3], TREE_COLOR[:3])
 
     def test_unknown_kind_degrades_to_terrain(self, screen: pygame.Surface, tmp_path: Path) -> None:
         """kind 未命中逐项跳过：该 tile 保持草皮底色（不出错不画块）。"""
@@ -179,7 +185,7 @@ class TestDecorationRender:
         renderer = Renderer(screen, asset_pack=make_terrain_pack(tmp_path))
         renderer.set_decorations(((35, 20, "zzz"),))
         renderer.render(service, 0.0, 0.0)
-        assert screen.get_at(pick_grass_pixel())[:3] == GRASS_COLOR[:3]
+        assert_color_close(screen.get_at(pick_grass_pixel())[:3], GRASS_COLOR[:3])
 
     def test_no_pack_decorations_ignored(self, screen: pygame.Surface) -> None:
         """无资产包时点缀不绘制：输出与纯程序化渲染逐字节一致（现状保持）。"""
