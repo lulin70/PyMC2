@@ -46,10 +46,10 @@ def _lit_pixel(renderer, grid, tile: tuple[int, int], cam) -> tuple[int, int, in
     wx = tile[0] * TILE_SIZE_PX + 16
     wy = tile[1] * TILE_SIZE_PX + 16
     sx, sy = renderer.world_to_screen(wx, wy, cam[0], cam[1])
-    sy -= renderer._elev_offset(tile)
+    sy -= renderer._elev_offset(tile, wy, cam[1])
     return (
         renderer._terrain.get_at((sx, sy))[:3]
-        if hasattr(renderer._terrain, "get_at")
+        if renderer._terrain.get_offset() == (0, 0) and hasattr(renderer._terrain, "get_at")
         else renderer.screen.get_at((sx, sy))[:3]
     )
 

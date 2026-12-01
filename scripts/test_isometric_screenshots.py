@@ -46,9 +46,9 @@ def _click(game, pos: tuple[int, int], button: int) -> None:
 
 
 def _entity_screen_y(game, unit) -> int:
-    """实体屏幕 y（与 _draw_unit 同链：投影 + 高程偏移）。"""
+    """实体屏幕 y（与 _draw_unit 同链：投影 + 高程偏移；W5R 需 y/cam_y 定标深度）。"""
     sx, sy = game.renderer.world_to_screen(unit.x, unit.y, game.camera.x, game.camera.y)
-    return sy - game.renderer._elev_offset(unit.tile)
+    return sy - game.renderer._elev_offset(unit.tile, unit.y, game.camera.y)
 
 
 def main() -> None:
@@ -69,7 +69,7 @@ def main() -> None:
 
     # ① 点击选中（拾取逆变换全链：屏幕坐标 → 世界坐标 → 单选）
     mech_pos = game.renderer.world_to_screen(mech.x, mech.y, game.camera.x, game.camera.y)
-    mech_pos = (mech_pos[0], mech_pos[1] - game.renderer._elev_offset(mech.tile))
+    mech_pos = (mech_pos[0], mech_pos[1] - game.renderer._elev_offset(mech.tile, mech.y, game.camera.y))
     assert 0 <= mech_pos[0] < SCREEN_SIZE[0] and 0 <= mech_pos[1] < SCREEN_SIZE[1], f"mech off-screen: {mech_pos}"
     _click(game, mech_pos, button=1)
     assert game.service.selected is not None and game.service.selected.id == mech.id, (
@@ -131,7 +131,7 @@ def main() -> None:
 
     def _screen_y_at(wx: float, wy: float, ty: int) -> int:
         sx, sy = game.renderer.world_to_screen(wx, wy, game.camera.x, game.camera.y)
-        return sy - game.renderer._elev_offset((int(wx) // TILE_SIZE_PX, ty))
+        return sy - game.renderer._elev_offset((int(wx) // TILE_SIZE_PX, ty), wy, game.camera.y)
 
     sy_north = _screen_y_at(hx, hy_north, hill_tile[1])
     sy_south = _screen_y_at(hx, hy_south, hill_tile[1] + 1)

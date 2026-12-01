@@ -39,13 +39,21 @@
 
 四门禁全绿；存量 top 测试零改动；iso 语义修订逐条留痕 §6。
 
-## 5. 执行记录（S5 回写）
+## 5. 执行记录（S5 回写，2026-12-01）
 
-（待回写）
+| 项 | 结果 |
+|----|------|
+| 单元 12 例 | ✅ test_projection.py 重写（透视语义）+ test_renderer_projection.py 重写（行带/行搜索语义）+ test_main_projection 钳制断言修订 |
+| 集成 6 例 | ✅ I1/I2 由 unit 行带/缩放用例承接；拾取往返（I4）unit+E2 双覆盖；I5 top 钉 = 存量 top 用例零改全过；I6 程序化方块随深度缩放（_draw_unit depth 路径） |
+| E2E 3 张 | ✅ test_w5r_projection_slice.py：E1 行带宽度差 >20% + iso_pak_angled.png；E2 拾取往返 ≤半 tile；E3 40 单位 100 帧 ≤33ms + mass_frame.png → docs/assets/uat_w5r/ |
+| 集成截图（M2 对照） | ✅ docs/assets/uat_m2/ 重拍：官方 pak + isometric + 真实 MadCat + 行走帧，斜视角成立（道路收敛/行带收缩/崖壁立面/机甲 48px+） |
+| 全量回归 | ✅ 812 passed（806 存量 + 6 新增 − iso 语义修订），四门禁全绿 |
 
 ## 6. 缺陷与语义修订记录
 
-（执行中登记）
+1. **S4 缺陷 2 例（当轮修复）**：① 行带 dx 漏锚点项（每条带从屏幕锚点起贴，左半屏露底）→ 修正为 `ISO_ANCHOR_X − (cam_x+ISO_ANCHOR_X)·s`；② 中心 scale=1.0 时北半场收缩后地图窄于屏幕 → 焦距 1200→1680（中心 1.4×，全屏超覆）。
+2. **W3 语义退役**（功能演进）：`ISO_Y_SCALE`/`screen_to_world_iso`/整面 smoothscale 移除；iso 相机钳制跨度 = 底图全跨度；机甲渲染 32→48px（top/iso 一致，FR-2.1）。
+3. **测试修订**：test_projection/test_renderer_projection 重写为新数学；test_mc2_asset_render 选中框坐标 280→272（48px）；test_main_projection 钳制等式改底图跨度式。
 
 ## 7. 变更记录
 

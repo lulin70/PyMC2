@@ -92,11 +92,17 @@ class TestCameraClamp:
         assert game.camera.y == max(0.0, min(mech.y - SCREEN_SIZE[1] / 2, MAP_SIZE_PX - SCREEN_SIZE[1]))
 
     def test_iso_clamp_uses_terrain_screen_height(self, screen: pygame.Surface) -> None:
-        """isometric 相机 y 上界 = terrain_screen_height − 屏高（缩放跨度）。"""
+        """isometric 相机 y 上界 = terrain_screen_height − 屏高。
+
+        W5R 功能演进留痕：行带透视不再整面压缩，iso 钳制跨度 = 底图全跨度
+        （与 top 同式；原「缩放跨度严格小于 top」断言随整面 smoothscale 移除一并
+        退役——W5R_TEST_PLAN §6 语义修订）。"""
         hills = _grid({(5, 5): 2})
         game = _game(screen, "isometric", hills)
         update_camera(game)
         max_y = game.renderer.terrain_screen_height() - SCREEN_SIZE[1]
         assert game.camera.y <= max(0.0, max_y)
-        # 缩放跨度严格小于 top 跨度（纵向压缩生效的程序证明）
-        assert game.renderer.terrain_screen_height() < MAP_SIZE_PX + game.renderer._terrain_y_offset
+        # W5R：iso 跨度 = 底图全跨度（含 terrace 预留），与 top 同式
+        assert game.renderer.terrain_screen_height() == (
+            game.renderer._terrain.get_height() + game.renderer._terrain_y_offset
+        )

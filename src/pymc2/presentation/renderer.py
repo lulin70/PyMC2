@@ -48,10 +48,12 @@ from pymc2.infrastructure.mesh_render import WALK_PHASE_COUNT, mech_shadow_surfa
 from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak 纹理映射数据源
 from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.projection import (
-    ISO_Y_SCALE,
+    GROUND_K,
+    ISO_ANCHOR_X,
+    ISO_ANCHOR_Y,
     PROJECTION_ISO,
     PROJECTION_TOP,
-    screen_to_world_iso,
+    scale_at,
     world_to_screen_iso,
 )
 from pymc2.services.battle_service import BattleService
@@ -67,6 +69,8 @@ _ROAD_ROW = 10
 _ROAD_COL = 25
 
 _MECH_SIZE_PX = 24
+# W5R 机甲渲染基准（FR-2.1）：48px ≈ 1.5 tile（MC2 占屏比观感），再乘深度缩放。
+MECH_SPRITE_PX = 48
 # W5 行走动画相位时钟：1 秒步态周期（官方 4800 ticks @30FPS）÷ 相位数 → 125ms/相位。
 WALK_PHASE_MS = 1000 // WALK_PHASE_COUNT
 _HEALTH_BAR_WIDTH = 28
@@ -242,9 +246,12 @@ class Renderer:
         self._assets = asset_pack
         # P1-A 高程单一数据源（create_game 从 service.elevation 注入）；None = flat 语义。
         self._elevation = elevation
-        # W3 斜投影：top 恒等存量（逐字节回归钉）；isometric 走仿射分支（仅渲染层，
+        # W3 斜投影：top 恒等存量（逐字节回归钉）；isometric 走 W5R 透视分支（仅渲染层，
         # 逻辑层世界坐标不变——设计 §1 依赖方向）。
         self._iso = projection == PROJECTION_ISO
+        # W5R 行带条带缓存（一代：cam_y 32px 量化跨档清空，防每帧 40 次 smoothscale）。
+        self._strip_cache: dict[int, pygame.Surface] = {}
+        self._strip_cam_quant = -1
         # W1 任务 1：pak 纹理映射（mission_terrain.terrain.tiles 提供 texture_id + terrain_type）
         self._mission_terrain = mission_terrain
         # W1 任务 2：HUD 目标面板（objectives 提供三分类目标状态）
@@ -527,12 +534,10 @@ class Renderer:
         return self._iso
 
     def _apply_terrain_surface(self, base: pygame.Surface, offset: int) -> None:
-        """地形表面落位（W3/W4 共用）：isometric 整面纵向缩放（W4 读档重建同路径）。"""
-        if self._iso:
-            self._terrain = pygame.transform.smoothscale(base, (MAP_SIZE_PX, int(MAP_SIZE_PX * ISO_Y_SCALE)))
-            self._terrain_y_offset = int(offset * ISO_Y_SCALE)
-        else:
-            self._terrain, self._terrain_y_offset = base, offset
+        """地形表面落位（W5R）：isometric 不再整面缩放——存原底图，render 时按
+        行带透视缩放（_draw_terrain_iso）；top 恒等存量（逐字节一致）。"""
+        self._terrain, self._terrain_y_offset = base, offset
+        self._strip_cache.clear()  # 底图重建（含 W4 读档）→ 条带缓存失效
 
     def rebuild_terrain(self, elevation: ElevationGrid) -> None:
         """W4 读档：替换高程数据源并重烘焙地形表面（含 terrace/方向光，一次性开销）。"""
@@ -542,34 +547,73 @@ class Renderer:
     def terrain_screen_height(self) -> int:
         """地形（含 terrace 顶部预留）的有效屏幕高度（isometric 相机钳制边界）。
 
-        top 模式不使用（存量钳制 = MAP_SIZE_PX，逐字节不变）；isometric 下地图
-        有效纵向跨度 = 缩放后表面高 + 顶部偏移。"""
+        W5R：isometric 不再整面压缩，钳制近似用底图全跨度（透视非线性边界取
+        直，W3 版钳制语义延续；主用视角内缘不越界即可）。"""
         return self._terrain.get_height() + self._terrain_y_offset
+
+    def _cam_center(self, cam_x: float, cam_y: float) -> tuple[float, float]:
+        """top-left 相机 → 屏幕锚点（窗口中心）世界坐标（W5R 透视 cam 语义换算）。"""
+        return (cam_x + ISO_ANCHOR_X, cam_y + ISO_ANCHOR_Y)
+
+    def _draw_terrain_iso(self, cam_x: float, cam_y: float) -> None:
+        """W5R isometric 地形：底图按行带（tile-row）透视缩放渲染。
+
+        北（远）→ 南（近）逐行绘制，南后画保近处遮挡；行带缩放比 scale_at
+        单调递增（南大北小，FR-1.2 近大远小）。仅缩放可视行（屏外跳过）；
+        条带按 cam_y 32px 量化缓存一代（相机平移跨档重烘，防每帧 40 次缩放）。"""
+        cam_cx, cam_cy = self._cam_center(cam_x, cam_y)
+        base = self._terrain
+        off = self._terrain_y_offset
+        row_h = TILE_SIZE_PX
+        quant = int(cam_cy // 32)
+        if quant != self._strip_cam_quant:
+            self._strip_cam_quant = quant
+            self._strip_cache.clear()
+        for row in range(base.get_height() // row_h):
+            wy = row * row_h + row_h / 2 - off  # 行带代表的世界 y（含烘焙顶部预留回退）
+            s = scale_at(wy, cam_cy)
+            w = max(1, int(base.get_width() * s))
+            h = max(1, int(row_h * s))
+            dy = int(ISO_ANCHOR_Y + (wy - row_h / 2 - cam_cy) * s * GROUND_K)
+            if dy > WINDOW_HEIGHT_PX or dy + h < 0:
+                continue  # 屏外行带跳过（可视裁剪）
+            strip = self._strip_cache.get(row)
+            if strip is None or strip.get_size() != (w, h):
+                src = base.subsurface((0, row * row_h, base.get_width(), row_h))
+                strip = pygame.transform.smoothscale(src, (w, h))
+                self._strip_cache[row] = strip
+            self.screen.blit(strip, (int(ISO_ANCHOR_X - (cam_x + ISO_ANCHOR_X) * s), dy))
 
     def world_to_screen(self, x: float, y: float, cam_x: float, cam_y: float) -> tuple[int, int]:
         if self._iso:
-            return world_to_screen_iso(x, y, cam_x, cam_y)
+            cam_cx, cam_cy = self._cam_center(cam_x, cam_y)
+            return world_to_screen_iso(x, y, cam_cx, cam_cy)
         return (int(x - cam_x), int(y - cam_y))
 
     def screen_to_world(self, sx: float, sy: float, cam_x: float, cam_y: float) -> tuple[float, float]:
         """点击拾取逆变换（W3 单一入口，main._world_pos 委托至此）。
 
-        top：恒等存量 ``_world_pos`` 输出。isometric：小窗口一致行搜索——高程抬升使
-        忽略高程的近似落点偏北 e×STEP 世界 px，近似行号可能落入北邻；自南向北检查
-        ELEVATION_MAX+1 行，取首个「行号 = 落点行号」一致的最高高程行（射线拾取惯例：
-        先命中更高表面），窗口 O(ELEVATION_MAX) 常数（设计 §4）。全不一致 → 近似落点。
-        """
+        top：恒等存量 ``_world_pos`` 输出。isometric（W5R 透视）：南北双向行搜索
+        ——近似落点（一阶 scale≈1）为中心行，向南北各扩 ELEVATION_MAX+1 行；逐行
+        用该行 scale 反解 x、按行高程 z 预测 screen_y，|预测−点击| ≤ 半 tile 即命中
+        （自南向北先命中更高表面，射线拾取惯例延续）。全不一致 → 近似落点。"""
         if not self._iso:
             return (sx + cam_x, sy + cam_y)
-        wx, wy = screen_to_world_iso(sx, sy, cam_x, cam_y)
-        tx = int(wx) // TILE_SIZE_PX
-        base_row = int(wy) // TILE_SIZE_PX
-        for row in range(min(base_row + ELEVATION_MAX, MAP_TILES - 1), base_row - 1, -1):
-            e = self._tile_elevation((tx, row))
-            candidate = wy + e * ELEVATION_STEP_PX
-            if int(candidate) // TILE_SIZE_PX == row:
-                return (wx, candidate)
-        return (wx, wy)
+        cam_cx, cam_cy = self._cam_center(cam_x, cam_y)
+        approx_y = cam_cy + (sy - ISO_ANCHOR_Y) / GROUND_K
+        base_row = int(approx_y // TILE_SIZE_PX)
+        lo = max(base_row - ELEVATION_MAX - 1, 0)
+        hi = min(base_row + ELEVATION_MAX + 1, MAP_TILES - 1)
+        for row in range(hi, lo - 1, -1):
+            y_row = row * TILE_SIZE_PX + TILE_SIZE_PX / 2
+            s = scale_at(y_row, cam_cy)
+            wx = cam_cx + (sx - ISO_ANCHOR_X) / s
+            e = self._tile_elevation((int(wx) // TILE_SIZE_PX, row))
+            predicted = ISO_ANCHOR_Y + (y_row - cam_cy) * s * GROUND_K - e * ELEVATION_STEP_PX * s
+            if abs(predicted - sy) <= TILE_SIZE_PX / 2:
+                return (wx, y_row)
+        s0 = scale_at(approx_y, cam_cy)
+        return (cam_cx + (sx - ISO_ANCHOR_X) / s0, approx_y)
 
     def _tile_elevation(self, tile: tuple[int, int]) -> int:
         """tile 高程（P1-A）：未注入网格视为 0（flat 语义，存量零改动）。"""
@@ -577,12 +621,20 @@ class Renderer:
             return 0
         return self._elevation.elevation_at(tile)
 
-    def _elev_offset(self, tile: tuple[int, int]) -> int:
+    def _elev_offset(self, tile: tuple[int, int], y: float, cam_y: float) -> int:
         """实体按所在 tile 高程的屏幕 y 上移量（P1-A terrace）。
 
-        W3 isometric：偏移同比压缩（与整面缩放的地形烘焙偏移同一压缩系数，§3）。"""
+        W5R isometric：位移随深度缩放（与地形行带缩放同系数，FR-1.3）。"""
         offset = self._tile_elevation(tile) * ELEVATION_STEP_PX
-        return int(offset * ISO_Y_SCALE) if self._iso else offset
+        if not self._iso:
+            return offset
+        return int(offset * scale_at(y, cam_y + ISO_ANCHOR_Y))
+
+    def _unit_depth_scale(self, y: float, cam_y: float) -> float:
+        """实体深度缩放比（iso：scale_at；top：恒 1）。"""
+        if not self._iso:
+            return 1.0
+        return scale_at(y, cam_y + ISO_ANCHOR_Y)
 
     @staticmethod
     def _tile_of_px(x: float, y: float) -> tuple[int, int]:
@@ -609,7 +661,10 @@ class Renderer:
         调用零改动）。面板可用时槽位化呈现，否则维持现状 HUD（逐字节不变）。
         """
         self.screen.fill(_GRASS_BASE)
-        self.screen.blit(self._terrain, (-int(cam_x), -int(cam_y) - self._terrain_y_offset))
+        if self._iso:
+            self._draw_terrain_iso(cam_x, cam_y)  # W5R：行带透视缩放（近大远小）
+        else:
+            self.screen.blit(self._terrain, (-int(cam_x), -int(cam_y) - self._terrain_y_offset))
         self._draw_decorations(cam_x, cam_y)
         for uid in service.selected_ids:
             mech = service.get(uid)
@@ -743,20 +798,21 @@ class Renderer:
         （mesh_render.mech_shadow_surface，与选中框/血条程序化风格一致）；静态卡路径
         不加脚影——存量像素输出不变。"""
         sx, sy = self.world_to_screen(unit.x, unit.y, cam_x, cam_y)
-        sy -= self._elev_offset(unit.tile)  # P1-A：随所在 tile 高程同步上移
-        half = _MECH_SIZE_PX // 2
-        rect = pygame.Rect(sx - half, sy - half, _MECH_SIZE_PX, _MECH_SIZE_PX)
-        sprite = self._unit_sprite(unit) if unit.alive else None
+        depth = self._unit_depth_scale(unit.y, cam_y)  # W5R：近大远小（FR-2.2）
+        sy -= self._elev_offset(unit.tile, unit.y, cam_y)  # P1-A：随所在 tile 高程同步上移
+        half = int(_MECH_SIZE_PX * depth) // 2
+        rect = pygame.Rect(sx - half, sy - half, int(_MECH_SIZE_PX * depth), int(_MECH_SIZE_PX * depth))
+        sprite = self._unit_sprite(unit, depth) if unit.alive else None
         if unit.alive and sprite is not None:
             if isinstance(unit, Mech) and self._heading_frames_active(unit):
                 shadow = mech_shadow_surface(sprite.get_width())
-                # W4 脚影方向偏移（FR-2.1）：影随光照反方向（东南）偏移。
+                # W4 脚影方向偏移（FR-2.1）：影随光照反方向（东南）偏移；W5R 偏移随深度缩放。
                 self.screen.blit(
                     shadow,
                     shadow.get_rect(
                         center=(
-                            sx + SHADOW_OFFSET_PX[0],
-                            sy + sprite.get_height() // 4 + SHADOW_OFFSET_PX[1],
+                            sx + int(SHADOW_OFFSET_PX[0] * depth),
+                            sy + sprite.get_height() // 4 + int(SHADOW_OFFSET_PX[1] * depth),
                         )
                     ),
                 )
@@ -786,32 +842,40 @@ class Renderer:
         self._draw_health_bar(unit, sx, sy - half - 10)
         self._draw_label(unit.id, sx, sy - half - 26)
 
-    def _unit_sprite(self, unit: Unit) -> pygame.Surface | None:
+    @staticmethod
+    def _depth_scaled(sprite: pygame.Surface, depth: float) -> pygame.Surface:
+        """W5R：精灵按深度缩放（2% 死区防抖；top depth=1 恒直通）。"""
+        if abs(depth - 1.0) <= 0.02:
+            return sprite
+        w, h = sprite.get_size()
+        return pygame.transform.smoothscale(sprite, (max(1, int(w * depth)), max(1, int(h * depth))))
+
+    def _unit_sprite(self, unit: Unit, depth: float = 1.0) -> pygame.Surface | None:
         """资产包单位精灵：机甲走存量 id 链（受损变体口径不变），载具/炮塔走
         resolve_unit_sprite（kind → stem 常量）；未注入/未命中 → None。
 
-        P4 朝向帧：机甲优先取 .ase 预渲染朝向帧（scaled_mech_heading_sprite，按
-        unit.heading 选帧）；未命中回退静态卡链（受损变体口径仅在静态卡路径生效，
-        docs/P4_DESIGN_20261121.md §8 偏离 2）。
-        W5 行走动画：机甲移动中（move_target 非 None，领域既有字段只读）优先取
-        预烘焙行走帧（相位 = 全局时钟推导，表现层状态不入领域/存档）；未命中
-        回退朝向帧——静止路径不进入本分支（逐字节回归钉，FR-2.3/6.1）。"""
+        P4 朝向帧：机甲优先取 .ase 预渲染朝向帧（按 unit.heading 选帧）；未命中
+        回退静态卡链（受损变体口径仅在静态卡路径生效，docs/P4_DESIGN_20261121.md
+        §8 偏离 2）。W5 行走动画：机甲移动中优先取预烘焙行走帧，未命中回退朝向帧
+        ——静止路径不进入本分支（逐字节回归钉）。W5R：机甲基准 MECH_SPRITE_PX
+        （48px ≈ 1.5 tile，MC2 占屏比），返回前乘深度缩放（FR-2.2 近大远小）。"""
         if self._assets is None:
             return None
         if isinstance(unit, Mech):
             if unit.move_target is not None:
                 walk_sprite = self._assets.scaled_mech_walk_sprite(
-                    unit.id, unit.heading, self._walk_phase(), TILE_SIZE_PX
+                    unit.id, unit.heading, self._walk_phase(), MECH_SPRITE_PX
                 )
                 if walk_sprite is not None:
-                    return walk_sprite
-            heading_sprite = self._assets.scaled_mech_heading_sprite(unit.id, unit.heading, TILE_SIZE_PX)
+                    return self._depth_scaled(walk_sprite, depth)
+            heading_sprite = self._assets.scaled_mech_heading_sprite(unit.id, unit.heading, MECH_SPRITE_PX)
             if heading_sprite is not None:
-                return heading_sprite
+                return self._depth_scaled(heading_sprite, depth)
             damaged = unit.alive and unit.hull_ratio <= MECH_DAMAGED_HULL_RATIO
-            return self._assets.scaled_mech_sprite(unit.id, TILE_SIZE_PX, damaged=damaged)
+            return self._assets.scaled_mech_sprite(unit.id, MECH_SPRITE_PX, damaged=damaged)
         damaged = unit.alive and unit.hull_ratio <= MECH_DAMAGED_HULL_RATIO
-        return self._assets.scaled_unit_sprite(unit.sprite_kind, TILE_SIZE_PX, damaged=damaged)
+        sprite = self._assets.scaled_unit_sprite(unit.sprite_kind, TILE_SIZE_PX, damaged=damaged)
+        return self._depth_scaled(sprite, depth) if sprite is not None else None
 
     def _walk_phase(self) -> int:
         """W5 行走相位：全局时钟 → 相位索引（时间驱动，帧率无关，FR-2.4）。"""
@@ -821,16 +885,17 @@ class Renderer:
         """机甲当前是否使用 .ase 帧链（脚影铺设条件；缓存命中零开销）。
 
         W5：移动中行走帧命中同样铺设脚影（FR-4.2 脚影与帧链一致）；判定含
-        walk 查询仅发生在移动中——静止路径输出与 W4 收口版逐字节一致。"""
+        walk 查询仅发生在移动中——静止路径输出与收口版逐字节一致。查询尺寸
+        MECH_SPRITE_PX 与 _unit_sprite 同口径（缓存命中）。"""
         if self._assets is None:
             return False
         if (
             unit.move_target is not None
-            and self._assets.scaled_mech_walk_sprite(unit.id, unit.heading, self._walk_phase(), TILE_SIZE_PX)
+            and self._assets.scaled_mech_walk_sprite(unit.id, unit.heading, self._walk_phase(), MECH_SPRITE_PX)
             is not None
         ):
             return True
-        return self._assets.scaled_mech_heading_sprite(unit.id, unit.heading, TILE_SIZE_PX) is not None
+        return self._assets.scaled_mech_heading_sprite(unit.id, unit.heading, MECH_SPRITE_PX) is not None
 
     def _draw_decorations(self, cam_x: float, cam_y: float) -> None:
         """环境点缀（Wave V1）：非道路空 tile 的树/房精灵，画在地形之上、机甲之下。
@@ -847,7 +912,7 @@ class Renderer:
                 cam_x,
                 cam_y,
             )
-            sy -= self._elev_offset((tile_x, tile_y))  # P1-A：丘陵 tile 上的装饰同步上移
+            sy -= self._elev_offset((tile_x, tile_y), tile_y * TILE_SIZE_PX + TILE_SIZE_PX / 2, cam_y)
             self.screen.blit(sprite, sprite.get_rect(center=(sx, sy)))
 
     def _draw_health_bar(self, unit: Unit, center_x: int, top: int) -> None:
@@ -866,7 +931,7 @@ class Renderer:
 
     def _draw_move_marker(self, target: tuple[float, float], cam_x: float, cam_y: float) -> None:
         sx, sy = self.world_to_screen(target[0], target[1], cam_x, cam_y)
-        sy -= self._elev_offset(self._tile_of_px(target[0], target[1]))  # P1-A：目标 tile 高程
+        sy -= self._elev_offset(self._tile_of_px(target[0], target[1]), target[1], cam_y)  # P1-A：目标 tile 高程
         rect = pygame.Rect(sx - 6, sy - 6, 12, 12)
         pygame.draw.rect(self.screen, _MOVE_MARKER_COLOR, rect, 2)
         pygame.draw.line(self.screen, _MOVE_MARKER_COLOR, rect.topleft, rect.bottomright, 2)
@@ -875,7 +940,7 @@ class Renderer:
     def _draw_attack_mark(self, target: Unit, cam_x: float, cam_y: float) -> None:
         """攻击目标高亮：围绕被指定目标画一圈红色外框（M1 几何风格）。"""
         sx, sy = self.world_to_screen(target.x, target.y, cam_x, cam_y)
-        sy -= self._elev_offset(target.tile)  # P1-A：目标所在 tile 高程
+        sy -= self._elev_offset(target.tile, target.y, cam_y)  # P1-A：目标所在 tile 高程
         half = _MECH_SIZE_PX // 2
         rect = pygame.Rect(sx - half, sy - half, _MECH_SIZE_PX, _MECH_SIZE_PX)
         pygame.draw.rect(self.screen, _ATTACK_MARK_COLOR, rect.inflate(12, 12), 2)
@@ -926,7 +991,9 @@ class Renderer:
         """弹丸绘制（P2 按武器三分类分形分色）：BALLISTIC 存量黄色圆点、ENERGY
         青色圆点、MISSILE 橙色方形弹体。"""
         sx, sy = self.world_to_screen(projectile.x, projectile.y, cam_x, cam_y)
-        sy -= self._elev_offset(self._tile_of_px(projectile.x, projectile.y))  # P1-A：所在 tile 高程
+        sy -= self._elev_offset(
+            self._tile_of_px(projectile.x, projectile.y), projectile.y, cam_y
+        )  # P1-A：所在 tile 高程
         if projectile.wtype is WeaponType.MISSILE:
             pygame.draw.rect(self.screen, _MISSILE_PROJECTILE_COLOR, (sx - 2, sy - 2, 4, 4))
         elif projectile.wtype is WeaponType.ENERGY:

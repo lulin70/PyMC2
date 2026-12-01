@@ -74,9 +74,9 @@ class TestSpriteHitRender:
         service.selected_ids = ["px-01"]
         renderer = Renderer(screen, asset_pack=make_pack(tmp_path))
         renderer.render(service, 0.0, 0.0)
-        # 精灵 32px 居中 (300,300) → 选中框为 inflate(8,8) 外框 (280,280)-(320,320)；
-        # 取左侧边框中点（顶边中点被血条覆盖）
-        assert screen.get_at((280, 300))[:3] == (250, 210, 60)
+        # 精灵 48px（W5R MECH_SPRITE_PX）居中 (300,300) → 选中框为 inflate(8,8) 外框
+        # (272,272)-(328,328)；取左侧边框中点（顶边中点被血条覆盖）
+        assert screen.get_at((272, 300))[:3] == (250, 210, 60)
 
 
 class TestDegradedRenderEquivalence:
