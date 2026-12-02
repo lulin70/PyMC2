@@ -125,17 +125,19 @@ def test_hills_terrain_slice(hills_game: main_module.Game) -> None:
     assert game.service.select_at(*_tile_center(PLAYER_SPAWN_TILE))  # 选中：HUD ELEV + 选中框
     main_module.run_frame(game, 1 / 60)
     cliff_x, cliff_y, cliff_e = _cliff_tile_in_view(grid)
+    # M2 五轮：渲染级平滑高程（顶点插值语义）——shift/崖壁高差按平滑值计算
+    re = game.renderer._render_elevation((cliff_x, cliff_y))
+    re_south = game.renderer._render_elevation((cliff_x, cliff_y + 1))
     # 顶面内避开脚线（屏幕 y 可能被视口上缘裁剪 → 钳制），证顶面上移
-    top_face_y = max(2, cliff_y * TILE_SIZE_PX - cliff_e * ELEVATION_STEP_PX + 8)
-    lift = _TINT_PER_LEVEL * cliff_e  # V1.2：顶面按级提亮（ADD）
+    top_face_y = max(2, round(cliff_y * TILE_SIZE_PX - re * ELEVATION_STEP_PX + 8))
+    lift = round(_TINT_PER_LEVEL * re)  # M2 五轮：分数提亮（连续，无档位）
     light = tile_light_add(grid, (cliff_x, cliff_y))  # W4：方向光增量（ADD/SUB）
     expected_top = tuple(min(255, max(0, c + lift + light)) for c in _tile_color(cliff_x, cliff_y))
     assert game.screen.get_at((cliff_x * TILE_SIZE_PX + 16, top_face_y))[:3] == expected_top
-    e_south = grid.elevation_at((cliff_x, cliff_y + 1))
-    band_y = cliff_y * TILE_SIZE_PX + TILE_SIZE_PX - ((cliff_e + e_south) * ELEVATION_STEP_PX) // 2  # 崖壁条带中部
-    shade = min(_CLIFF_SHADE_MAX, _CLIFF_SHADE_PER_LEVEL * (cliff_e - e_south))  # W4：崖壁阴影加深
+    band_y = round(cliff_y * TILE_SIZE_PX + TILE_SIZE_PX - (re + re_south) * ELEVATION_STEP_PX / 2)  # 崖壁条带中部
+    shade = min(_CLIFF_SHADE_MAX, round(_CLIFF_SHADE_PER_LEVEL * (re - re_south)))  # W4：崖壁阴影加深
     # M2 四轮：崖壁 = 本 tile 顶面纹理拉伸压暗（原版斜面语义，非纯色块）；
-    # 拉伸源 tinted[e] 仅含分级提亮（不含 W4 顶面光照 fill）。
+    # 拉伸源 tinted[re] 仅含分级提亮（不含 W4 顶面光照 fill）。
     cliff_base = tuple(min(255, c + lift) for c in _tile_color(cliff_x, cliff_y))
     assert game.screen.get_at((cliff_x * TILE_SIZE_PX + 16, band_y))[:3] == tuple(max(0, c - shade) for c in cliff_base)
     saved.append(save_screenshot(game.screen, "01_hills_opening.png"))
@@ -157,9 +159,10 @@ def test_hills_terrain_slice(hills_game: main_module.Game) -> None:
     assert px.move_target is None
     assert px.position == _tile_center(target)
     assert grid.elevation_at(px.tile) == 1  # 爬 1 级落位
-    # 机甲随 tile 高程同步上移（e=1 → 上移 STEP px，程序化方块阵营色）
+    # 机甲随所在 tile 渲染高程同步上移（M2 五轮：平滑 re×STEP，程序化方块阵营色）
     mx, my = int(px.x), int(px.y)
-    assert game.screen.get_at((mx, my - ELEVATION_STEP_PX))[:3] == PLAYER_BODY_COLOR
+    mech_shift = round(game.renderer._render_elevation(px.tile) * ELEVATION_STEP_PX)
+    assert game.screen.get_at((mx, my - mech_shift))[:3] == PLAYER_BODY_COLOR
     saved.append(save_screenshot(game.screen, "02_climbed_hill.png"))
 
     # --- 步骤 2：爬升 >1 目标被拒（回执 = dispatcher 失败惯例：指令入 order_log）---

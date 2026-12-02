@@ -14,11 +14,8 @@ from pymc2.domain.entities.mech import MAP_SIZE_PX, MAP_TILES, TILE_SIZE_PX, Fac
 from pymc2.main import _apply_terrain, parse_args
 from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.renderer import (
-    _CLIFF_COLOR,
     _CLIFF_SHADE_MAX,
     _CLIFF_SHADE_PER_LEVEL,
-    _RIM_COLOR,
-    _SIDE_SHADE_WIDTH,
     _TINT_PER_LEVEL,
     ELEVATION_STEP_PX,
     Renderer,
@@ -30,11 +27,10 @@ SCREEN_SIZE = (1280, 720)
 TOP_OFFSET = ELEVATION_MAX * ELEVATION_STEP_PX  # terrace 版面顶部预留（48px）
 
 
-def _tinted(color: tuple[int, int, int], level: int) -> tuple[int, int, int]:
-    """顶面分级提亮复刻（与 renderer._terraced_terrain_surface 同款 BLEND_RGB_ADD）。"""
+def _tinted(color: tuple[int, int, int], lift: int) -> tuple[int, int, int]:
+    """顶面分数提亮复刻（M2 五轮：lift = round(_TINT_PER_LEVEL×re)，连续无档位）。"""
     probe = pygame.Surface((1, 1))
     probe.fill(color)
-    lift = _TINT_PER_LEVEL * level
     probe.fill((lift, lift, lift), special_flags=pygame.BLEND_RGB_ADD)
     return probe.get_at((0, 0))[:3]
 
@@ -44,9 +40,8 @@ def _lit(color: tuple[int, int, int], add: int) -> tuple[int, int, int]:
     return tuple(max(0, min(255, c + add)) for c in color)
 
 
-def _cliff_shaded(color: tuple[int, int, int], delta_levels: int) -> tuple[int, int, int]:
-    """W4 崖壁阴影复刻：BLEND_SUB 加深（每级 _CLIFF_SHADE_PER_LEVEL，封顶 MAX）。"""
-    shade = min(_CLIFF_SHADE_MAX, _CLIFF_SHADE_PER_LEVEL * delta_levels)
+def _cliff_shaded(color: tuple[int, int, int], shade: int) -> tuple[int, int, int]:
+    """W4 崖壁阴影复刻：BLEND_SUB 加深（shade 直传，M2 五轮分数高差语义）。"""
     return tuple(max(0, c - shade) for c in color)
 
 
@@ -144,86 +139,104 @@ class TestTerraceBake:
         assert renderer._terrain_y_offset == TOP_OFFSET
 
     def test_top_face_shifts_up_into_north_neighbor(self, screen: pygame.Surface) -> None:
-        """顶面 = tile 纹理上移 e*STEP 并按级提亮：上移区颜色 = 本 tile 纹理 × tint(e)。"""
+        """顶面 = tile 纹理上移 re*STEP 并按圆整档提亮（M2 五轮平滑高程语义）。"""
         hx, hy = _distinct_color_tile()
         renderer = Renderer(screen, elevation=_grid({(hx, hy): 2}))
-        sample_surface_y = hy * TILE_SIZE_PX + 20  # 顶面内（避开北缘脚线 2px）
+        re = renderer._render_elevation((hx, hy))  # 孤丘 2 级 → 平滑 1.0
+        shift = re * ELEVATION_STEP_PX
+        sample_surface_y = round(hy * TILE_SIZE_PX - shift + TOP_OFFSET + 4)  # 顶面内（避开脚线 2px）
         assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, sample_surface_y))[:3] == _tinted(
-            _tile_color(hx, hy), 2
+            _tile_color(hx, hy), round(_TINT_PER_LEVEL * re)
         )
         flat = Renderer(screen)._terrain
+        # 上移覆盖槽位（面顶 − 版面预留）原图 = 北邻纹理（shift 语义对照）
         assert flat.get_at((hx * TILE_SIZE_PX + 16, sample_surface_y - TOP_OFFSET))[:3] == _tile_color(hx, hy - 1)
 
     def test_top_face_brighter_than_untinted(self, screen: pygame.Surface) -> None:
-        """分级提亮可感知：e=2 顶面亮度严格高于原纹理（用户反馈「高度看不出来」回归钉）。"""
+        """分级提亮可感知：丘陵顶面亮度严格高于原纹理（「高度看不出来」回归钉）。"""
         hx, hy = _distinct_color_tile()
         renderer = Renderer(screen, elevation=_grid({(hx, hy): 2}))
-        sample_surface_y = hy * TILE_SIZE_PX + 20
+        re = renderer._render_elevation((hx, hy))
+        sample_surface_y = round(hy * TILE_SIZE_PX - re * ELEVATION_STEP_PX + TOP_OFFSET + 20)
         got = renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, sample_surface_y))[:3]
         raw = _tile_color(hx, hy)
         assert sum(got) > sum(raw)
 
-    def test_north_rim_line_when_north_lower(self, screen: pygame.Surface) -> None:
-        """北邻更低 → 顶面北缘 2px 亮脚线（等高线语义）；北邻同高 → 无脚线。"""
+    def test_single_hill_smoothed_slope(self, screen: pygame.Surface) -> None:
+        """M2 五轮（顶点插值语义）：孤丘中心 re = (4×2+0)/8 = 1.0，邻格 0.25——
+        单丘呈缓坡（分数 shift），不再整块 32px 抬升（棋盘感退役钉）。"""
         hx, hy = _distinct_color_tile()
-        rim_grid = _grid({(hx, hy): 2})  # 北邻缺省 0 < 2 → 画脚线
-        renderer = Renderer(screen, elevation=rim_grid)
-        rim_y = hy * TILE_SIZE_PX - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 1  # 顶面北缘内 1px
-        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, rim_y))[:3] == _RIM_COLOR
-        no_rim_grid = _grid({(hx, hy): 2, (hx, hy - 1): 2})  # 北邻同高 → 不画脚线
-        renderer_no_rim = Renderer(screen, elevation=no_rim_grid)
-        north_y = hy * TILE_SIZE_PX - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 0
-        assert renderer_no_rim._terrain.get_at((hx * TILE_SIZE_PX + 16, north_y))[:3] != _RIM_COLOR
+        renderer = Renderer(screen, elevation=_grid({(hx, hy): 2}))
+        assert renderer._render_elevation((hx, hy)) == 1.0
+        assert renderer._render_elevation((hx, hy + 1)) == 0.25
+        flat_grid = _grid({(hx, hy): 0})
+        flat_renderer = Renderer(screen, elevation=flat_grid)
+        assert flat_renderer._render_elevation((hx, hy)) == 0.0  # 平坦区渲染输出不变
 
-    def test_east_side_shade_when_east_lower(self, screen: pygame.Surface) -> None:
-        """东邻更低 → 顶面东缘 _SIDE_SHADE_WIDTH 暗条（零宽侧面近似）。"""
+    def test_slope_tiles_have_no_edge_markers(self, screen: pygame.Surface) -> None:
+        """M2 五轮（官方观感对齐）：脚线/侧缘暗条退役——坡面 tile 无任何逐 tile
+        边缘标记（平滑坡面表达高度；丘陵密布图上边缘标记成棋盘噪声，退役钉）。"""
         hx, hy = _distinct_color_tile()
-        renderer = Renderer(screen, elevation=_grid({(hx, hy): 2, (hx + 1, hy): 0}))
-        top_surface_y = hy * TILE_SIZE_PX - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 16  # 顶面中部
-        strip_x = hx * TILE_SIZE_PX + TILE_SIZE_PX - _SIDE_SHADE_WIDTH + 1
-        assert renderer._terrain.get_at((strip_x, top_surface_y))[:3] == _CLIFF_COLOR
+        renderer = Renderer(screen, elevation=_grid({(hx, hy): 2, (hx, hy - 1): 0, (hx + 1, hy): 0}))
+        re = renderer._render_elevation((hx, hy))
+        top_y = round(hy * TILE_SIZE_PX - re * ELEVATION_STEP_PX + TOP_OFFSET)
+        # 顶面北缘 2px（原脚线位置）= 本 tile 纹理色（非亮脚线）
+        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, top_y + 1))[:3] == _tinted(
+            _tile_color(hx, hy), round(_TINT_PER_LEVEL * re)
+        )
+        # 东缘（原侧缘暗条位置）= 本 tile 纹理色（非深色条）
+        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + TILE_SIZE_PX - 1, top_y + 16))[:3] == _tinted(
+            _tile_color(hx, hy), round(_TINT_PER_LEVEL * re)
+        )
 
     def test_south_cliff_band_drawn_when_south_lower(self, screen: pygame.Surface) -> None:
-        """南邻更低 → 顶面下缘与南邻顶面上缘之间崖壁 = 本 tile 顶面纹理拉伸 + W4 压暗
-        （M2 四轮原版语义：斜面纹理连续，暗一档；旧纯色黑块退役）。"""
+        """南邻平滑值更低 → 崖壁 = 本 tile 顶面纹理拉伸 + W4 压暗（分数高差，M2 四/五轮语义）。"""
         hx, hy = _distinct_color_tile()
         grid = _grid({(hx, hy): 2})
         renderer = Renderer(screen, elevation=grid)
-        band_surface_y = hy * TILE_SIZE_PX + 32 - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 5  # 崖壁条带中部
+        e = renderer._render_elevation((hx, hy))  # 1.0
+        e_south = renderer._render_elevation((hx, hy + 1))  # 0.25
+        band_top = round(hy * TILE_SIZE_PX + TILE_SIZE_PX - e * ELEVATION_STEP_PX + TOP_OFFSET)
+        band_surface_y = band_top + 5  # 崖壁条带内
         got = renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, band_surface_y))[:3]
-        expected = _cliff_shaded(_tinted(_tile_color(hx, hy), 2), 2)
-        assert got == expected
-        assert got != _CLIFF_COLOR  # 纹理崖壁非纯色块（旧语义退役钉）
+        shade = min(_CLIFF_SHADE_MAX, round(_CLIFF_SHADE_PER_LEVEL * (e - e_south)))
+        expected = _cliff_shaded(_tinted(_tile_color(hx, hy), round(_TINT_PER_LEVEL * e)), shade)
+        assert got == expected  # 纹理崖壁（M2 五轮：仍保留显著落差的崖壁断言）
 
     def test_no_band_when_south_same_elevation(self, screen: pygame.Surface) -> None:
-        """南邻同高 → 无崖壁：条带区被南邻上移顶面覆盖（颜色 = 南邻纹理×tint×W4 光照）。"""
+        """南邻平滑同高 → 无崖壁：条带区被南邻上移顶面覆盖（颜色 = 南邻纹理×tint×W4 光照）。"""
         hx, hy = _distinct_color_tile()
         grid = _grid({(hx, hy): 2, (hx, hy + 1): 2})
         renderer = Renderer(screen, elevation=grid)
-        band_surface_y = hy * TILE_SIZE_PX + 32 - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 5
+        re_south = renderer._render_elevation((hx, hy + 1))  # 1.25
+        band_surface_y = round((hy + 1) * TILE_SIZE_PX - re_south * ELEVATION_STEP_PX + TOP_OFFSET + 5)
         expected_tile = (hx, hy + 1)
         assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, band_surface_y))[:3] == _lit(
-            _tinted(_tile_color(*expected_tile), 2), tile_light_add(grid, expected_tile)
+            _tinted(_tile_color(*expected_tile), round(_TINT_PER_LEVEL * re_south)), tile_light_add(grid, expected_tile)
         )
 
     def test_no_band_when_south_higher(self, screen: pygame.Surface) -> None:
-        """南邻更高 → 无崖壁：残条带被南邻（抬得更高）顶面覆盖。"""
+        """南邻平滑更高 → 无崖壁：残条带被南邻（抬得更高）顶面覆盖。"""
         hx, hy = _distinct_color_tile()
         grid = _grid({(hx, hy): 1, (hx, hy + 1): 3})
         renderer = Renderer(screen, elevation=grid)
-        # 南邻（e=3）顶面版面区间 [(hy+1)*32-3*STEP+TOP_OFFSET, +32)：取条带内中点
-        strip_surface_y = (hy + 1) * TILE_SIZE_PX - 3 * ELEVATION_STEP_PX + TOP_OFFSET + 8
+        re_south = renderer._render_elevation((hx, hy + 1))  # (12+1)/8
+        # 南邻顶面版面区间 [y−re_south×STEP+TOP, +32)：取顶面内中点
+        strip_surface_y = round((hy + 1) * TILE_SIZE_PX - re_south * ELEVATION_STEP_PX + TOP_OFFSET + 8)
         expected_tile = (hx, hy + 1)
         assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, strip_surface_y))[:3] == _lit(
-            _tinted(_tile_color(*expected_tile), 3), tile_light_add(grid, expected_tile)
+            _tinted(_tile_color(*expected_tile), round(_TINT_PER_LEVEL * re_south)), tile_light_add(grid, expected_tile)
         )
 
     def test_map_south_edge_counts_as_ground(self, screen: pygame.Surface) -> None:
-        """地图南缘（越界视为 0）→ 边缘崖壁照画（本 tile 纹理拉伸 + W4 压暗）。"""
+        """地图南缘（越界平滑值 0/低值）→ 边缘崖壁照画（本 tile 纹理拉伸 + W4 压暗）。"""
         renderer = Renderer(screen, elevation=_grid({(7, MAP_TILES - 1): 2}))
-        band_surface_y = (MAP_TILES - 1) * TILE_SIZE_PX + 32 - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 5
+        e = renderer._render_elevation((7, MAP_TILES - 1))
+        e_south = renderer._render_elevation((7, MAP_TILES))  # 越界中心 0 → 邻北 2/8 = 0.25
+        band_surface_y = round((MAP_TILES - 1) * TILE_SIZE_PX + 32 - e * ELEVATION_STEP_PX + TOP_OFFSET + 5)
         got = renderer._terrain.get_at((7 * TILE_SIZE_PX + 16, band_surface_y))[:3]
-        expected = _cliff_shaded(_tinted(_tile_color(7, MAP_TILES - 1), 2), 2)
+        shade = min(_CLIFF_SHADE_MAX, round(_CLIFF_SHADE_PER_LEVEL * (e - e_south)))
+        expected = _cliff_shaded(_tinted(_tile_color(7, MAP_TILES - 1), round(_TINT_PER_LEVEL * e)), shade)
         assert got == expected
 
 
@@ -260,7 +273,7 @@ class TestMechYSortAndOffset:
         assert order == ["north", "south"]
 
     def test_mech_drawn_shifted_up_on_hill(self, screen: pygame.Surface) -> None:
-        """机甲按所在 tile 高程同步上移（e=2 → 上移 20px；血条/标签随锚点联动）。"""
+        """机甲按所在 tile 渲染高程同步上移（M2 五轮：平滑 re=1.0 → 上移 16px）。"""
         renderer = Renderer(screen, elevation=_grid({(6, 5): 2}))
         service = BattleService(elevation=renderer._elevation)
         mech = _mech_at((6, 5))
@@ -268,7 +281,8 @@ class TestMechYSortAndOffset:
         renderer.render(service, 0, 0)
         mx = int(mech.x)
         body_color = (70, 130, 230)  # PLAYER 阵营色（程序化方块填充）
-        assert screen.get_at((mx, int(mech.y) - 2 * ELEVATION_STEP_PX))[:3] == body_color
+        shift = round(renderer._render_elevation((6, 5)) * ELEVATION_STEP_PX)
+        assert screen.get_at((mx, int(mech.y) - shift))[:3] == body_color
         flat_renderer = Renderer(screen)
         flat_renderer.render(service, 0, 0)
         assert screen.get_at((mx, int(mech.y)))[:3] == body_color  # flat 语义落点在原位

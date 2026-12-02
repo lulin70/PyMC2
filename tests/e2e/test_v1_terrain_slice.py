@@ -128,11 +128,14 @@ def test_terrain_textured_battle_with_decorations(game: main_module.Game) -> Non
     # 道路 tile：overlay 蒙版内 = overlay 色，蒙版外 = 草皮底色（tile(30,10) 远离出生点）
     assert_color_close(game.screen.get_at((30 * TILE_SIZE_PX + 4, 10 * TILE_SIZE_PX + 16))[:3], ROAD_OPAQUE_COLOR[:3])
     assert_color_close(game.screen.get_at((30 * TILE_SIZE_PX + 24, 10 * TILE_SIZE_PX + 16))[:3], GRASS_COLOR[:3])
-    # 装饰：首个视口内撒点（kind 循环首项 = tree）blit 在 tile 中心
+    # 装饰：首个视口内撒点 blit 在 tile 中心（M2 五轮簇状撒点：kind 不再与次序钉死）
     deco_x, deco_y, deco_kind = decos[0]
-    assert deco_kind == "tree"
     dx, dy = tile_center((deco_x, deco_y))
-    assert_color_close(game.screen.get_at((int(dx), int(dy)))[:3], TREE_COLOR[:3])
+    pixel = game.screen.get_at((int(dx), int(dy)))[:3]
+    if deco_kind == "tree":
+        assert_color_close(pixel, TREE_COLOR[:3])
+    else:
+        assert pixel != GRASS_COLOR[:3]  # 非树装饰（房/枯树等）覆盖了草皮底色
     # 自动交战照常：开局帧 px-01 已锁定敌机甲（装饰不影响命中链路）
     assert px.attack_target_id == "ex-01"
     assert any(p.attacker_id == "px-01" for p in game.service.projectiles)

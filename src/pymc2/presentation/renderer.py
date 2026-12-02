@@ -49,12 +49,15 @@ from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak
 from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.projection import (
     ELEV_K,
+    FOG_COLOR,
     GROUND_K,
     ISO_ANCHOR_X,
     ISO_ANCHOR_Y,
     MECH_WORLD_HEIGHT_PX,
     PROJECTION_ISO,
     PROJECTION_TOP,
+    depth_at,
+    fog_alpha_at,
     scale_at,
     screen_to_world_iso,
     world_to_screen_iso,
@@ -92,18 +95,18 @@ _PANEL_SLOT_PAD_Y = 6
 _PANEL_LINE_STEP = 15
 _DROPTEAM_SLOT_COUNT = 4  # 原版 4 dropteam：选中机甲最多占 4 个槽位
 
-# P1-A terrace：tile 顶面每 1 级高程的屏幕上移量；侧面（南侧崖壁）深色正面。
-# V1.2（用户反馈「高度看不出来」）：STEP 10→16 + 顶面分级提亮 + 北缘亮脚线 +
-# 东/西缘暗条（纯 Y 投影下零宽侧面用边缘条近似，原 P1-A §5 偏离修订）。
+# P1-A terrace：tile 顶面每 1 级高程的屏幕上移量。
+# V1.2 顶面分级提亮（BLEND_RGB_ADD，暗部抬升/亮部钳制）；M2 五轮：北缘亮脚线、
+# 东/西缘暗条、深色崖壁纯色均退役（平滑坡面表达高度，逐 tile 边缘标记成噪声）。
 ELEVATION_STEP_PX = 16
 _TINT_PER_LEVEL = 16  # 顶面每级提亮增量（BLEND_RGB_ADD，暗部抬升/亮部钳制）
-_RIM_COLOR = (246, 246, 228)  # 顶面北缘亮脚线（等高线语义）
-_SIDE_SHADE_WIDTH = 3  # 东/西邻更低时顶面侧缘暗条宽度
-_CLIFF_COLOR = (40, 34, 28)
-# W4 崖壁阴影（FR-2.2）：南壁按相邻高差 BLEND_SUB 加深（每级减量，封顶 110）
+# W4 崖壁阴影（FR-2.2）：南壁按平滑高差 BLEND_SUB 加深（每级减量，封顶 110）
 # ——M2 四轮校准：官方崖壁观感 = 地面纹理暗约 35%/级（160→115），旧 10/30 过浅废弃。
 _CLIFF_SHADE_PER_LEVEL = 45
 _CLIFF_SHADE_MAX = 110
+# M2 五轮：isometric 行带渲染子带高度（tile 一半）——透视 y 映射平滑度 vs
+# smoothscale 逐帧成本的折中（缓存一代内仍零逐帧缩放成本）。
+_ISO_SUB_BAND_PX = 16
 # W4 脚影方向偏移（FR-2.1）：与 LIGHT_DIR 反向（光西北来 → 影东南偏，观感校准点）。
 SHADOW_OFFSET_PX = (6, 6)
 
@@ -126,7 +129,9 @@ _ROAD_FRAME_HORIZONTAL = 1
 
 # 环境点缀（纯装饰，不阻挡移动不参与命中）：确定性 seed 撒点，摧毁变体 V2 再接。
 Decoration = tuple[int, int, str]  # (tile_x, tile_y, kind)
-_DECORATION_COUNT = 15
+_DECORATION_COUNT = 60  # M2 五轮：密度对齐官方场景（15→60）
+_DECORATION_CLUSTERS = 12  # 簇心数（树丛/岩石簇分布）
+_DECORATION_CLUSTER_SIZE = 5  # 每簇成员数
 _DECORATION_SEED = 20261119
 _DECORATION_KINDS: tuple[str, ...] = ("tree", "jungle_tree", "jungle_tree_b", "dead_tree", "greenhouse")
 _DECORATION_SIZE_PX = TILE_SIZE_PX
@@ -183,7 +188,8 @@ def plan_decorations(
     count: int = _DECORATION_COUNT,
     seed: int = _DECORATION_SEED,
 ) -> tuple[Decoration, ...]:
-    """确定性撒点：非道路 tile 排除已占用格，random.Random(seed) 抽样（同 seed 同结果）。
+    """确定性簇状撒点（M2 五轮）：12 簇心 × 5 成员高斯散布（对齐官方场景的树丛/
+    岩石簇观感），落点过滤非道路/已占用/越界/去重，不足补均匀抽样（同 seed 同结果）。
 
     纯装饰语义：返回 (tile_x, tile_y, kind) 供渲染层 blit——不进战斗逻辑、不阻挡
     移动、不参与命中（机甲可自由穿过，对齐让路协商语义）；kind 按序循环取用。
@@ -196,8 +202,32 @@ def plan_decorations(
         for x in range(MAP_TILES)
         if y != _ROAD_ROW and x != _ROAD_COL and (x, y) not in occupied
     ]
-    picked = rng.sample(candidates, min(count, len(candidates)))
-    return tuple((x, y, _DECORATION_KINDS[i % len(_DECORATION_KINDS)]) for i, (x, y) in enumerate(picked))
+    if not candidates:
+        return ()
+    allowed = set(candidates)
+    picked: list[tuple[int, int]] = []
+    seen: set[tuple[int, int]] = set()
+
+    def try_add(tile: tuple[int, int]) -> None:
+        if tile in allowed and tile not in seen:
+            picked.append(tile)
+            seen.add(tile)
+
+    for center_x, center_y in rng.sample(candidates, min(_DECORATION_CLUSTERS, len(candidates))):
+        while len(picked) < count and len(picked) % _DECORATION_CLUSTER_SIZE != 0:
+            break  # 簇内未满也不跨簇补点（保簇状轮廓）
+        for _ in range(_DECORATION_CLUSTER_SIZE):
+            dx = round(rng.gauss(0.0, 1.2))
+            dy = round(rng.gauss(0.0, 1.2))
+            try_add((center_x + dx, center_y + dy))
+        if len(picked) >= count:
+            break
+    if len(picked) < count:
+        for tile in rng.sample(
+            [c for c in candidates if c not in seen], min(count - len(picked), len(candidates) - len(seen))
+        ):
+            try_add(tile)
+    return tuple((x, y, _DECORATION_KINDS[i % len(_DECORATION_KINDS)]) for i, (x, y) in enumerate(picked[:count]))
 
 
 def _build_terrain_surface() -> pygame.Surface:
@@ -367,74 +397,67 @@ class Renderer:
         offset = ELEVATION_MAX * ELEVATION_STEP_PX
         surface = pygame.Surface((MAP_SIZE_PX, MAP_SIZE_PX + offset))
         surface.blit(base, (0, offset))
-        # 顶面分级提亮：每级一份底图拷贝（一次性构建，ELEVATION_MAX+1 份；ADD 提亮）。
-        tinted: dict[int, pygame.Surface] = {0: base}
-        for level in range(1, ELEVATION_MAX + 1):
-            level_surface = base.copy()
-            lift = _TINT_PER_LEVEL * level
-            level_surface.fill((lift, lift, lift), special_flags=pygame.BLEND_RGB_ADD)
-            tinted[level] = level_surface
         for tile_y in range(MAP_TILES):
             for tile_x in range(MAP_TILES):
-                e = grid.elevation_at((tile_x, tile_y))
+                # M2 五轮：渲染级平滑高程（顶点插值语义）——分数级 shift/高差/提亮，
+                # 单丘成缓坡；提亮 = round(PER_LEVEL×re) 逐 tile 连续（无档位台阶）。
+                e = self._render_elevation((tile_x, tile_y))
                 if e <= 0:
                     continue
                 shift = e * ELEVATION_STEP_PX
                 top_rect = pygame.Rect(tile_x * TILE_SIZE_PX, tile_y * TILE_SIZE_PX, TILE_SIZE_PX, TILE_SIZE_PX)
-                surface.blit(
-                    tinted[e],
-                    (top_rect.x, top_rect.y - shift + offset),
-                    top_rect,
-                )
-                # W4 方向光（FR-1.1）：顶面逐 tile 叠加光照增量（向阳提亮/背光压暗）。
-                # flat 网格 light_add 恒 0 → 零 fill，逐字节回归钉（FR-1.3）。
-                # 负增量走 BLEND_SUB（ADD 颜色分量必须非负）。
-                light_add = tile_light_add(grid, (tile_x, tile_y))
-                if light_add > 0:
+                # 同逻辑层内南邻平滑值更低 → 本面下缘补拉伸条带（连续坡面，消硬接缝）；
+                # 逻辑崖壁（南邻逻辑更低）走崖壁分支，不在此补。
+                south_same_level = grid.elevation_at((tile_x, tile_y + 1)) >= grid.elevation_at((tile_x, tile_y))
+                re_south = self._render_elevation((tile_x, tile_y + 1))
+                face_h = TILE_SIZE_PX + (max(0, round((e - re_south) * ELEVATION_STEP_PX)) if south_same_level else 0)
+                face = base.subsurface((top_rect.x, top_rect.y, TILE_SIZE_PX, TILE_SIZE_PX))
+                if face_h != TILE_SIZE_PX:
+                    face = pygame.transform.scale(face, (TILE_SIZE_PX, face_h))
+                face_y = round(top_rect.y - shift + offset)
+                surface.blit(face, (top_rect.x, face_y))
+                # 亮度合成一次完成：分数提亮（连续）+ W4 方向光（FR-1.1 逻辑语义，
+                # flat 恒 0 → 零 fill 逐字节回归钉延续）；负总量走 BLEND_SUB。
+                e_log = grid.elevation_at((tile_x, tile_y))
+                total_add = round(_TINT_PER_LEVEL * e) + tile_light_add(grid, (tile_x, tile_y))
+                if total_add > 0:
                     surface.fill(
-                        (light_add, light_add, light_add),
-                        pygame.Rect(top_rect.x, top_rect.y - shift + offset, TILE_SIZE_PX, TILE_SIZE_PX),
+                        (total_add, total_add, total_add),
+                        pygame.Rect(top_rect.x, face_y, TILE_SIZE_PX, face_h),
                         special_flags=pygame.BLEND_RGB_ADD,
                     )
-                elif light_add < 0:
+                elif total_add < 0:
                     surface.fill(
-                        (-light_add, -light_add, -light_add),
-                        pygame.Rect(top_rect.x, top_rect.y - shift + offset, TILE_SIZE_PX, TILE_SIZE_PX),
+                        (-total_add, -total_add, -total_add),
+                        pygame.Rect(top_rect.x, face_y, TILE_SIZE_PX, face_h),
                         special_flags=pygame.BLEND_RGB_SUB,
                     )
-                if grid.elevation_at((tile_x, tile_y - 1)) < e:
-                    surface.fill(
-                        _RIM_COLOR,
-                        pygame.Rect(top_rect.x, top_rect.y - shift + offset, TILE_SIZE_PX, 2),
-                    )
-                if grid.elevation_at((tile_x + 1, tile_y)) < e:
-                    surface.fill(
-                        _CLIFF_COLOR,
-                        pygame.Rect(
-                            top_rect.x + TILE_SIZE_PX - _SIDE_SHADE_WIDTH,
-                            top_rect.y - shift + offset,
-                            _SIDE_SHADE_WIDTH,
-                            TILE_SIZE_PX,
-                        ),
-                    )
-                if grid.elevation_at((tile_x - 1, tile_y)) < e:
-                    surface.fill(
-                        _CLIFF_COLOR,
-                        pygame.Rect(top_rect.x, top_rect.y - shift + offset, _SIDE_SHADE_WIDTH, TILE_SIZE_PX),
-                    )
-                e_south = grid.elevation_at((tile_x, tile_y + 1))
-                if e_south < e:
+                # M2 五轮（官方观感对齐）：脚线/侧缘暗条退役——平滑坡面已表达高度，
+                # 逐 tile 边缘标记在丘陵密布图上呈棋盘噪声；崖壁仅保留显著落差
+                # （平滑高差 ≥ 半 tile），阴影量随平滑高差（缓坡浅、陡坡深）。
+                if grid.elevation_at((tile_x, tile_y + 1)) < e_log:
+                    e_south = self._render_elevation((tile_x, tile_y + 1))
+                    band_h = round((e - e_south) * ELEVATION_STEP_PX)
+                    if band_h < 8:
+                        continue  # 平滑高差 < 半 tile：缓坡不画崖壁（官方观感）
                     band_rect = pygame.Rect(
                         tile_x * TILE_SIZE_PX,
-                        tile_y * TILE_SIZE_PX + TILE_SIZE_PX - shift + offset,
+                        round(tile_y * TILE_SIZE_PX + TILE_SIZE_PX - shift + offset),
                         TILE_SIZE_PX,
-                        (e - e_south) * ELEVATION_STEP_PX,
+                        band_h,
                     )
                     # M2 四轮（原版复现）：崖壁 = 本 tile 顶面纹理拉伸 + 压暗
                     # （原版真 3D 斜面纹理连续、光照暗一档；旧纯色黑块观感退役）。
-                    cliff = pygame.transform.scale(tinted[e].subsurface(top_rect), band_rect.size)
+                    cliff = pygame.transform.scale(base.subsurface(top_rect), band_rect.size)
                     surface.blit(cliff, band_rect.topleft)
-                    shade = min(_CLIFF_SHADE_MAX, _CLIFF_SHADE_PER_LEVEL * (e - e_south))
+                    cliff_add = round(_TINT_PER_LEVEL * e)
+                    if cliff_add > 0:
+                        surface.fill(
+                            (cliff_add, cliff_add, cliff_add),
+                            band_rect,
+                            special_flags=pygame.BLEND_RGB_ADD,
+                        )
+                    shade = min(_CLIFF_SHADE_MAX, round(_CLIFF_SHADE_PER_LEVEL * (e - e_south)))
                     surface.fill((shade, shade, shade), band_rect, special_flags=pygame.BLEND_RGB_SUB)
         return surface
 
@@ -633,20 +656,30 @@ class Renderer:
 
         北（远）→ 南（近）逐行绘制，南后画保近处遮挡；行带缩放比 scale_at
         单调递增（南大北小，FR-1.2 近大远小）。仅缩放可视行（屏外跳过）；
-        条带按 cam_y 32px 量化缓存一代（相机平移跨档重烘，防每帧 40 次缩放）。"""
+        条带按 cam_y 32px 量化缓存一代（相机平移跨档重烘，防每帧 40 次缩放）。
+        M2 五轮：距离雾随条带烘焙（深度 → 雾色 alpha，原版 fog 语义；近场零雾，
+        北缘接近全雾——背景延续色同步雾化，衔接无缝）。"""
         cam_cx, cam_cy = self._cam_center(cam_x, cam_y)
         base = self._terrain
         off = self._terrain_y_offset
-        # 背景 fill 取地形北缘主色（地图以北的「远景延续」；top 模式整面覆盖不可见，
-        # 字节钉不受影响）。
-        self.screen.fill(base.get_at((base.get_width() // 2, min(off + 1, base.get_height() - 1))) or _GRASS_BASE)
-        row_h = TILE_SIZE_PX
+        # 背景 fill 取地形北缘主色并按北缘深度雾化（地图以北的「远景延续」；
+        # top 模式整面覆盖不可见，字节钉不受影响）。
+        edge = base.get_at((base.get_width() // 2, min(off + 1, base.get_height() - 1))) or _GRASS_BASE
+        fa = fog_alpha_at(depth_at(-off, cam_cy))
+        self.screen.fill(
+            (
+                round(edge[0] + (FOG_COLOR[0] - edge[0]) * fa),
+                round(edge[1] + (FOG_COLOR[1] - edge[1]) * fa),
+                round(edge[2] + (FOG_COLOR[2] - edge[2]) * fa),
+            )
+        )
+        row_h = _ISO_SUB_BAND_PX  # M2 五轮：16px 子带（tile 一半）——透视 y 映射更平滑
         quant = int(cam_cy // 32)
         if quant != self._strip_cam_quant:
             self._strip_cam_quant = quant
             self._strip_cache.clear()
         for row in range(base.get_height() // row_h):
-            wy = row * row_h + row_h / 2 - off  # 行带代表的世界 y（含烘焙顶部预留回退）
+            wy = row * row_h + row_h / 2 - off  # 子带代表的世界 y（含烘焙顶部预留回退）
             s = scale_at(wy, cam_cy)
             w = max(1, int(base.get_width() * s))
             h = max(1, int(row_h * s))
@@ -657,6 +690,12 @@ class Renderer:
             if strip is None or strip.get_size() != (w, h):
                 src = base.subsurface((0, row * row_h, base.get_width(), row_h))
                 strip = pygame.transform.smoothscale(src, (w, h))
+                # M2 五轮：距离雾随条带烘焙（缓存一代内深度不变，零逐帧成本）
+                fog_a = fog_alpha_at(depth_at(wy, cam_cy))
+                if fog_a > 0.0:
+                    fog = pygame.Surface(strip.get_size(), pygame.SRCALPHA)
+                    fog.fill((*FOG_COLOR, round(fog_a * 255)))
+                    strip.blit(fog, (0, 0))
                 self._strip_cache[row] = strip
             self.screen.blit(strip, (int(ISO_ANCHOR_X - (cam_x + ISO_ANCHOR_X) * s), dy))
 
@@ -694,18 +733,42 @@ class Renderer:
         s0 = scale_at(approx_y, cam_cy)
         return (cam_cx + (sx - ISO_ANCHOR_X) / s0, approx_y)
 
-    def _tile_elevation(self, tile: tuple[int, int]) -> int:
-        """tile 高程（P1-A）：未注入网格视为 0（flat 语义，存量零改动）。"""
+    def _tile_elevation(self, tile: tuple[int, int]) -> float:
+        """tile 渲染高程（P1-A）：未注入网格视为 0（flat 语义，存量零改动）。
+
+        M2 五轮：返回值改渲染级平滑高程（_render_elevation）——顶点插值语义
+        （原版地形网格高程在顶点上双线性插值，非逐 tile 整块）。逻辑网格只读，
+        游玩语义（移动代价/LOS）不受影响。"""
+        return self._render_elevation(tile)
+
+    def _logical_elevation(self, tile: tuple[int, int]) -> int:
+        """tile 逻辑高程（P1-A 原值；HUD/游玩信息用，不受渲染平滑影响）。"""
         if self._elevation is None:
             return 0
         return self._elevation.elevation_at(tile)
+
+    def _render_elevation(self, tile: tuple[int, int]) -> float:
+        """渲染级平滑高程：十字核 (4×中心 + 北南西东)/8（越界视为 0）。
+
+        单丘平滑成缓坡、平台边缘渐变——去除逐 tile 整块抬升的棋盘感；
+        平坦区恒 0（渲染输出不变，字节钉不受影响）。"""
+        if self._elevation is None:
+            return 0.0
+        tx, ty = tile
+        center = self._elevation.elevation_at(tile)
+        cross = 0
+        for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+            x, y = tx + dx, ty + dy
+            if 0 <= x < MAP_TILES and 0 <= y < MAP_TILES:
+                cross += self._elevation.elevation_at((x, y))
+        return (4 * center + cross) / 8.0
 
     def _elev_offset(self, tile: tuple[int, int], y: float, cam_y: float) -> int:
         """实体按所在 tile 高程的屏幕 y 上移量（P1-A terrace）。
 
         W5R isometric（原版针孔语义）：位移随深度缩放 × cos(pitch) 收缩
         （竖直方向与视平面成 pitch 角，与地形行带缩放同源，FR-1.3）。"""
-        offset = self._tile_elevation(tile) * ELEVATION_STEP_PX
+        offset = round(self._tile_elevation(tile) * ELEVATION_STEP_PX)
         if not self._iso:
             return offset
         return int(offset * scale_at(y, cam_y + ISO_ANCHOR_Y) * ELEV_K)
@@ -1062,7 +1125,7 @@ class Renderer:
         text = f"FIRE: {stance} | SEL: {names}{heat_text}"
         if primary is not None:
             # P1-A：选中单位所在 tile 高程（ASCII，收进现有状态行尾部惯例）。
-            text += f" | ELEV: {self._tile_elevation(primary.tile)}"
+            text += f" | ELEV: {self._logical_elevation(primary.tile)}"
             # P1-B：锁定目标视线被地形遮挡提示（flat 快路径恒通 → 永不追加，
             # 存量 flat 帧逐字节不变）。
             target = service.get(primary.attack_target_id) if primary.attack_target_id is not None else None

@@ -51,6 +51,21 @@ MECH_WORLD_HEIGHT_PX = 30.0
 ISO_ANCHOR_X = 640.0
 ISO_ANCHOR_Y = 360.0
 
+# 距离雾（M2 五轮 2026-12-02，原版 fog 语义复现）：远端淡入雾色——官方截图上部
+# 远场发灰的纵深提示；起点 = 可视域中带以北（交战区零雾），北缘接近全雾。
+FOG_COLOR = (172, 182, 190)
+FOG_START_DEPTH_PX = 400.0
+FOG_END_DEPTH_PX = 545.0
+FOG_MAX_ALPHA = 0.78
+
+
+def fog_alpha_at(depth: float) -> float:
+    """距离雾不透明度：depth ∈ [START, END] 线性升到 MAX，近场恒 0。"""
+    if depth <= FOG_START_DEPTH_PX:
+        return 0.0
+    t = (depth - FOG_START_DEPTH_PX) / (FOG_END_DEPTH_PX - FOG_START_DEPTH_PX)
+    return min(1.0, t) * FOG_MAX_ALPHA
+
 
 def depth_at(y: float, cam_y: float, altitude: float = ALTITUDE_SCREEN_PX) -> float:
     """世界行 y 相机的视线深度（南近北远；下限钳制防 scale 爆炸）。
