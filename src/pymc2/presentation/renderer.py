@@ -48,12 +48,15 @@ from pymc2.infrastructure.mesh_render import WALK_PHASE_COUNT, mech_shadow_surfa
 from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak 纹理映射数据源
 from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.projection import (
+    ELEV_K,
     GROUND_K,
     ISO_ANCHOR_X,
     ISO_ANCHOR_Y,
+    MECH_WORLD_HEIGHT_PX,
     PROJECTION_ISO,
     PROJECTION_TOP,
     scale_at,
+    screen_to_world_iso,
     world_to_screen_iso,
 )
 from pymc2.services.battle_service import BattleService
@@ -69,8 +72,8 @@ _ROAD_ROW = 10
 _ROAD_COL = 25
 
 _MECH_SIZE_PX = 24
-# W5R 机甲渲染基准：64px = 2 tile（对照官方截图二轮校准：MC2 近景机甲约占屏高
-# 17-18% → 1280×720 下近景 128px = 64×南缘 scale 2.0+）；再乘深度缩放。
+# W5R 资产帧基准：机甲 TGA 帧统一缩到 64px 后由深度比 ratio 缩放
+# （M2 四轮原版复现：屏幕高 = MECH_WORLD_HEIGHT_PX × 透视 scale，见 projection）。
 MECH_SPRITE_PX = 64
 # W5 行走动画相位时钟：1 秒步态周期（官方 4800 ticks @30FPS）÷ 相位数 → 125ms/相位。
 WALK_PHASE_MS = 1000 // WALK_PHASE_COUNT
@@ -97,9 +100,10 @@ _TINT_PER_LEVEL = 16  # 顶面每级提亮增量（BLEND_RGB_ADD，暗部抬升/
 _RIM_COLOR = (246, 246, 228)  # 顶面北缘亮脚线（等高线语义）
 _SIDE_SHADE_WIDTH = 3  # 东/西邻更低时顶面侧缘暗条宽度
 _CLIFF_COLOR = (40, 34, 28)
-# W4 崖壁阴影（FR-2.2）：南壁按相邻高差 BLEND_SUB 加深（每级减量，封顶 30/级差）。
-_CLIFF_SHADE_PER_LEVEL = 10
-_CLIFF_SHADE_MAX = 30
+# W4 崖壁阴影（FR-2.2）：南壁按相邻高差 BLEND_SUB 加深（每级减量，封顶 110）
+# ——M2 四轮校准：官方崖壁观感 = 地面纹理暗约 35%/级（160→115），旧 10/30 过浅废弃。
+_CLIFF_SHADE_PER_LEVEL = 45
+_CLIFF_SHADE_MAX = 110
 # W4 脚影方向偏移（FR-2.1）：与 LIGHT_DIR 反向（光西北来 → 影东南偏，观感校准点）。
 SHADOW_OFFSET_PX = (6, 6)
 
@@ -229,6 +233,25 @@ def _apply_region_tint(surface: pygame.Surface, patch_px: int) -> None:
             small.set_at((i, j), (value, value, value))
     patch = pygame.transform.smoothscale(small, surface.get_size())
     surface.blit(patch, (0, 0), special_flags=pygame.BLEND_MULT)
+
+
+# M2 四轮（原版复现）：连续 colormap 色相校准增益——Forest.jpg 均值 [63,61,29]
+# 对齐官方 ref_5 地面均值 [114,105,74] 的 per-channel 增益（一次性烘焙 LUT）。
+_BIOME_GAIN = (1.81, 1.72, 2.55)
+
+
+def _apply_biome_gain(surface: pygame.Surface) -> pygame.Surface:
+    """连续 colormap 亮度/色相校准（PIL per-channel LUT，一次性烘焙成本）。"""
+    from PIL import Image
+
+    width, height = surface.get_size()
+    raw = pygame.image.tobytes(surface, "RGB")
+    image = Image.frombytes("RGB", (width, height), raw)
+    lut: list[int] = []
+    for gain in _BIOME_GAIN:
+        lut.extend(min(255, round(i * gain)) for i in range(256))
+    calibrated = image.point(lut)
+    return pygame.image.frombuffer(calibrated.tobytes(), (width, height), "RGB")
 
 
 def _fill_road_dashes(
@@ -401,54 +424,54 @@ class Renderer:
                     )
                 e_south = grid.elevation_at((tile_x, tile_y + 1))
                 if e_south < e:
-                    band_top = tile_y * TILE_SIZE_PX + TILE_SIZE_PX - shift + offset
+                    band_rect = pygame.Rect(
+                        tile_x * TILE_SIZE_PX,
+                        tile_y * TILE_SIZE_PX + TILE_SIZE_PX - shift + offset,
+                        TILE_SIZE_PX,
+                        (e - e_south) * ELEVATION_STEP_PX,
+                    )
+                    # M2 四轮（原版复现）：崖壁 = 本 tile 顶面纹理拉伸 + 压暗
+                    # （原版真 3D 斜面纹理连续、光照暗一档；旧纯色黑块观感退役）。
+                    cliff = pygame.transform.scale(tinted[e].subsurface(top_rect), band_rect.size)
+                    surface.blit(cliff, band_rect.topleft)
                     shade = min(_CLIFF_SHADE_MAX, _CLIFF_SHADE_PER_LEVEL * (e - e_south))
-                    surface.fill(
-                        _CLIFF_COLOR,
-                        pygame.Rect(
-                            tile_x * TILE_SIZE_PX,
-                            band_top,
-                            TILE_SIZE_PX,
-                            (e - e_south) * ELEVATION_STEP_PX,
-                        ),
-                    )
-                    # W4 崖壁阴影（FR-2.2）：高差越大南壁越暗（BLEND_SUB 加深）。
-                    surface.fill(
-                        (shade, shade, shade),
-                        pygame.Rect(
-                            tile_x * TILE_SIZE_PX,
-                            band_top,
-                            TILE_SIZE_PX,
-                            (e - e_south) * ELEVATION_STEP_PX,
-                        ),
-                        special_flags=pygame.BLEND_RGB_SUB,
-                    )
+                    surface.fill((shade, shade, shade), band_rect, special_flags=pygame.BLEND_RGB_SUB)
         return surface
 
     def _build_textured_terrain_surface(self, assets: MC2AssetPack) -> pygame.Surface:
-        """MC2 纹理地形（Wave V1）：非道路 tile 铺 grass 族纹理（V11 Forest 派生帧，
-        旧缓存 detail 系列；tile 哈希确定性选张），道路 tile 以 dirt 族泥径为底叠
-        2lanedirt overlay（接缝优先选帧）。单 tile 解析失败逐格回退程序化色块/虚线
-        （部分资产包优雅降级）。
+        """MC2 纹理地形（Wave V1）：M2 四轮改原版 terrainTextures2 连续 colormap 语义——
+        grass 族生物群系整图（Random_Maps JPG）整幅连续铺贴（tile 间无缝，破拼贴感），
+        道路 tile 叠 2lanedirt overlay；整图未命中回退 V11 逐 tile 族池链（旧缓存兼容）。
+        单 tile 解析失败逐格回退程序化色块/虚线（部分资产包优雅降级）。
 
-        M2 对照校准（2026-12-01）：2× 超采样烘焙（纹理 smoothscale 32→64 贴制，
-        整面缩回 1×）——双线性柔化消除 tile 拼贴感（官方截图地形纹理平滑无缝）。"""
+        2× 超采样烘焙（M2 三轮）：纹理 smoothscale 贴制 2560² 面板，整面缩回 1× 柔化。"""
         ss = 2  # 超采样倍率（一次性烘焙成本，行带渲染逐帧缩放前先柔化）
-        surface = pygame.Surface((MAP_SIZE_PX * ss, MAP_SIZE_PX * ss))
-        for tile_y in range(MAP_TILES):
-            for tile_x in range(MAP_TILES):
-                rect = pygame.Rect(
-                    tile_x * TILE_SIZE_PX * ss,
-                    tile_y * TILE_SIZE_PX * ss,
-                    TILE_SIZE_PX * ss,
-                    TILE_SIZE_PX * ss,
-                )
-                digest = hashlib.md5(f"{tile_x}:{tile_y}".encode()).digest()
-                if tile_y == _ROAD_ROW or tile_x == _ROAD_COL:
-                    self._fill_road_tile(surface, assets, rect, tile_x, tile_y, digest[1], ss)
-                else:
-                    self._fill_grass_tile(surface, assets, rect, tile_x, tile_y, digest[1], ss)
-        _apply_region_tint(surface, 4 * TILE_SIZE_PX * ss)  # 低频明暗区块（破 tile 重复感）
+        panel_px = MAP_SIZE_PX * ss
+        sheet = assets.biome_sheet("grass")
+        if sheet is not None:
+            surface = _apply_biome_gain(pygame.transform.smoothscale(sheet, (panel_px, panel_px)))
+            for tile_y in range(MAP_TILES):
+                for tile_x in range(MAP_TILES):
+                    if tile_y == _ROAD_ROW or tile_x == _ROAD_COL:
+                        rect = pygame.Rect(
+                            tile_x * TILE_SIZE_PX * ss, tile_y * TILE_SIZE_PX * ss, TILE_SIZE_PX * ss, TILE_SIZE_PX * ss
+                        )
+                        self._fill_road_tile(
+                            surface, assets, rect, tile_x, tile_y, tile_x + tile_y, ss, paint_base=False
+                        )
+        else:
+            surface = pygame.Surface((panel_px, panel_px))
+            for tile_y in range(MAP_TILES):
+                for tile_x in range(MAP_TILES):
+                    rect = pygame.Rect(
+                        tile_x * TILE_SIZE_PX * ss, tile_y * TILE_SIZE_PX * ss, TILE_SIZE_PX * ss, TILE_SIZE_PX * ss
+                    )
+                    digest = hashlib.md5(f"{tile_x}:{tile_y}".encode()).digest()
+                    if tile_y == _ROAD_ROW or tile_x == _ROAD_COL:
+                        self._fill_road_tile(surface, assets, rect, tile_x, tile_y, digest[1], ss)
+                    else:
+                        self._fill_grass_tile(surface, assets, rect, tile_x, tile_y, digest[1], ss)
+        _apply_region_tint(surface, 4 * TILE_SIZE_PX * ss)  # 低频明暗区块（官方大区块明暗语义）
         return pygame.transform.smoothscale(surface, (MAP_SIZE_PX, MAP_SIZE_PX))
 
     def _fill_grass_tile(
@@ -519,8 +542,12 @@ class Renderer:
         tile_y: int,
         seed: int,
         ss: int = 1,
+        paint_base: bool = True,
     ) -> None:
         """道路 tile：W1 任务 1 pak 纹理优先底色 → V11 dirt 族泥径回退 + 2lanedirt overlay。
+
+        M2 四轮：连续 colormap 模式（paint_base=False）跳过底色——道路 overlay 直接
+        叠在整幅连续纹理上（原版 overlay 语义）；paint_base=True 保逐 tile 回退链。
 
         路径：
             1. pak texture_id → assets.ground_tile_by_index(fallback_kind="dirt")
@@ -531,7 +558,7 @@ class Renderer:
         # W1 任务 1：pak 纹理查表优先（底色）
         px = TILE_SIZE_PX * ss
         base = None
-        if self._mission_terrain is not None:
+        if paint_base and self._mission_terrain is not None:
             terrain = self._mission_terrain.terrain
             if tile_y < len(terrain.tiles) and tile_x < len(terrain.tiles[tile_y]):
                 tile_data = terrain.tiles[tile_y][tile_x]
@@ -548,15 +575,16 @@ class Renderer:
                         else:
                             base = indexed_texture
 
-        # 回退路径：V11 dirt 族泥径底色
-        if base is None:
-            base = assets.scaled_ground_tile("dirt", seed, px)
-        if base is None:
-            base = assets.scaled_ground_tile("grass", seed, px)
-        if base is not None:
-            surface.blit(base, rect.topleft)
-        else:
-            surface.fill(_grass_color(tile_x, tile_y), rect)
+        # 回退路径：V11 dirt 族泥径底色（连续 colormap 模式跳过底色，只叠 overlay）
+        if paint_base:
+            if base is None:
+                base = assets.scaled_ground_tile("dirt", seed, px)
+            if base is None:
+                base = assets.scaled_ground_tile("grass", seed, px)
+            if base is not None:
+                surface.blit(base, rect.topleft)
+            else:
+                surface.fill(_grass_color(tile_x, tile_y), rect)
 
         # overlay：2lanedirt 道路覆盖（tile 坐标确定性选帧）
         overlaid = False
@@ -648,10 +676,10 @@ class Renderer:
         if not self._iso:
             return (sx + cam_x, sy + cam_y)
         cam_cx, cam_cy = self._cam_center(cam_x, cam_y)
-        approx_y = cam_cy + (sy - ISO_ANCHOR_Y) / GROUND_K
+        # M2 四轮校准（原版复现）：近似落点用针孔解析逆（精确，无迭代），
+        # 高差歧义仍由行搜索消解（自南向北先命中更高表面，射线拾取惯例延续）。
+        _, approx_y = screen_to_world_iso(sx, sy, cam_cx, cam_cy)
         base_row = int(approx_y // TILE_SIZE_PX)
-        # 三轮校准（scale 1.2-2.0）：一阶近似误差随之放大，窗口半径放宽到
-        # 2×(ELEVATION_MAX+1)=8 行（逐行代价 O(1)，覆盖全参数域 roundtrip）。
         _radius = 2 * (ELEVATION_MAX + 1)
         lo = max(base_row - _radius, 0)
         hi = min(base_row + _radius, MAP_TILES - 1)
@@ -660,7 +688,7 @@ class Renderer:
             s = scale_at(y_row, cam_cy)
             wx = cam_cx + (sx - ISO_ANCHOR_X) / s
             e = self._tile_elevation((int(wx) // TILE_SIZE_PX, row))
-            predicted = ISO_ANCHOR_Y + (y_row - cam_cy) * s * GROUND_K - e * ELEVATION_STEP_PX * s
+            predicted = ISO_ANCHOR_Y + (y_row - cam_cy) * s * GROUND_K - e * ELEVATION_STEP_PX * s * ELEV_K
             if abs(predicted - sy) <= TILE_SIZE_PX / 2:
                 return (wx, y_row)
         s0 = scale_at(approx_y, cam_cy)
@@ -675,14 +703,18 @@ class Renderer:
     def _elev_offset(self, tile: tuple[int, int], y: float, cam_y: float) -> int:
         """实体按所在 tile 高程的屏幕 y 上移量（P1-A terrace）。
 
-        W5R isometric：位移随深度缩放（与地形行带缩放同系数，FR-1.3）。"""
+        W5R isometric（原版针孔语义）：位移随深度缩放 × cos(pitch) 收缩
+        （竖直方向与视平面成 pitch 角，与地形行带缩放同源，FR-1.3）。"""
         offset = self._tile_elevation(tile) * ELEVATION_STEP_PX
         if not self._iso:
             return offset
-        return int(offset * scale_at(y, cam_y + ISO_ANCHOR_Y))
+        return int(offset * scale_at(y, cam_y + ISO_ANCHOR_Y) * ELEV_K)
 
     def _unit_depth_scale(self, y: float, cam_y: float) -> float:
-        """实体深度缩放比（iso：scale_at；top：恒 1）。"""
+        """实体深度缩放比（iso：scale_at 屏幕透视比；top：恒 1）。
+
+        M2 四轮（原版复现）：机甲屏幕高 = MECH_WORLD_HEIGHT_PX × scale
+        （世界高 × 透视比，近大远小由相机矩阵语义自然产生）。"""
         if not self._iso:
             return 1.0
         return scale_at(y, cam_y + ISO_ANCHOR_Y)
@@ -849,21 +881,31 @@ class Renderer:
         （mesh_render.mech_shadow_surface，与选中框/血条程序化风格一致）；静态卡路径
         不加脚影——存量像素输出不变。"""
         sx, sy = self.world_to_screen(unit.x, unit.y, cam_x, cam_y)
-        depth = self._unit_depth_scale(unit.y, cam_y)  # W5R：近大远小（FR-2.2）
+        depth = self._unit_depth_scale(unit.y, cam_y)  # W5R：iso=透视 scale，top=1
         sy -= self._elev_offset(unit.tile, unit.y, cam_y)  # P1-A：随所在 tile 高程同步上移
-        half = int(_MECH_SIZE_PX * depth) // 2
-        rect = pygame.Rect(sx - half, sy - half, int(_MECH_SIZE_PX * depth), int(_MECH_SIZE_PX * depth))
-        sprite = self._unit_sprite(unit, depth) if unit.alive else None
+        # M2 四轮（原版复现）：机甲屏幕高 = 世界高 × 透视 scale（iso）；top 恒 _MECH_SIZE_PX。
+        # 资产帧基准 MECH_SPRITE_PX → 深度比 ratio = 世界屏高 / 帧基准。
+        if self._iso:
+            unit_h = MECH_WORLD_HEIGHT_PX * depth
+            ratio = unit_h / MECH_SPRITE_PX
+        else:
+            unit_h = float(_MECH_SIZE_PX)
+            ratio = 1.0
+        half = int(unit_h) // 2
+        rect = pygame.Rect(sx - half, sy - half, int(unit_h), int(unit_h))
+        sprite = self._unit_sprite(unit, ratio) if unit.alive else None
         if unit.alive and sprite is not None:
             if isinstance(unit, Mech) and self._heading_frames_active(unit):
                 shadow = mech_shadow_surface(sprite.get_width())
-                # W4 脚影方向偏移（FR-2.1）：影随光照反方向（东南）偏移；W5R 偏移随深度缩放。
+                # W4 脚影方向偏移（FR-2.1）：影随光照反方向（东南）偏移；
+                # iso 偏移按 scale/2 世界语义缩放（屏上 ≈15px@中心档）。
+                shadow_k = depth / 2.0 if self._iso else 1.0
                 self.screen.blit(
                     shadow,
                     shadow.get_rect(
                         center=(
-                            sx + int(SHADOW_OFFSET_PX[0] * depth),
-                            sy + sprite.get_height() // 4 + int(SHADOW_OFFSET_PX[1] * depth),
+                            sx + int(SHADOW_OFFSET_PX[0] * shadow_k),
+                            sy + sprite.get_height() // 4 + int(SHADOW_OFFSET_PX[1] * shadow_k),
                         )
                     ),
                 )
@@ -908,8 +950,8 @@ class Renderer:
         P4 朝向帧：机甲优先取 .ase 预渲染朝向帧（按 unit.heading 选帧）；未命中
         回退静态卡链（受损变体口径仅在静态卡路径生效，docs/P4_DESIGN_20261121.md
         §8 偏离 2）。W5 行走动画：机甲移动中优先取预烘焙行走帧，未命中回退朝向帧
-        ——静止路径不进入本分支（逐字节回归钉）。W5R：机甲基准 MECH_SPRITE_PX
-        （48px ≈ 1.5 tile，MC2 占屏比），返回前乘深度缩放（FR-2.2 近大远小）。"""
+        ——静止路径不进入本分支（逐字节回归钉）。M2 四轮：机甲基准 MECH_SPRITE_PX
+        帧高，返回前乘深度比 ratio = 世界屏高/帧高（FR-2.2 近大远小）。"""
         if self._assets is None:
             return None
         if isinstance(unit, Mech):

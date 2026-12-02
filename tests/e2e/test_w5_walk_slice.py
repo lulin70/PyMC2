@@ -94,9 +94,11 @@ def test_e1_isometric_walk_frame_sequence(walk_game: main_module.Game, monkeypat
     assert px.move_target is not None  # 移动中（164px @81.6px/s ≈ 2s 窗口）
 
     captures: list[bytes] = []
+    # M2 四轮（原版 zoom 档）：iso 可视域 ≈8×10 tile——相机对准 px-01 世界位居中渲染。
+    cam_x, cam_y = PX01_CENTER[0] - WINDOW_WIDTH_PX / 2, PX01_CENTER[1] - WINDOW_HEIGHT_PX / 2
     for phase in DISTINCT_PHASES:  # 确定性相位驱动（无头快放 wall-clock 不可断言）
         monkeypatch.setattr(game.renderer, "_walk_phase", lambda phase=phase: phase)
-        game.renderer.render(game.service, 0.0, 0.0)
+        game.renderer.render(game.service, cam_x, cam_y)
         captures.append(snap(game.screen))
     distinct = len(set(captures))
     assert distinct >= 4  # FR-2.3：cycle 内 ≥4 可辨帧

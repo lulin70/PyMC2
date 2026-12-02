@@ -413,6 +413,8 @@ class MC2AssetPack:
         self._overlay_sequences = overlay_sequences if overlay_sequences is not None else {}
         # V11 生物群系整图派生帧索引：stem → 固定网格 tile 帧（Random_Maps JPG 派生）。
         self._ground_sequences = ground_sequences if ground_sequences is not None else {}
+        # M2 四轮：Random_Maps JPG 整图连续源（load 后注入；渲染整幅连续铺贴用）。
+        self._biome_sheets: dict[str, pygame.Surface] = {}
         self.tga_count = (
             len(sprites) + len(self._ground_tiles) + sum(len(frames) for frames in self._overlay_sequences.values())
         )  # pack 统计：成功索引的 TGA 数量
@@ -482,6 +484,7 @@ class MC2AssetPack:
         }
         ground_sequences: dict[str, tuple[pygame.Surface, ...]] = {}
         biome_directory = data / BIOME_DIR
+        biome_sheets: dict[str, pygame.Surface] = {}
         if biome_directory.is_dir():
             for path in sorted(biome_directory.iterdir()):
                 if not path.is_file() or path.suffix.lower() != ".jpg":
@@ -489,6 +492,11 @@ class MC2AssetPack:
                 frames = _derive_biome_frames(path)
                 if frames:
                     ground_sequences[path.stem.lower()] = frames
+                # M2 四轮（原版 terrainTextures2 连续 colormap 复现）：整图连续源
+                # 与派生帧并存（sheet 供渲染整幅铺贴，frames 供逐 tile 回退链）。
+                sheet = _load_surface(path, opaque=True)
+                if sheet is not None:
+                    biome_sheets[path.stem.lower()] = sheet
         # W1 任务 1：扫描 Textures/64/ 建立 texture_id → tga_path 索引
         texture_index: dict[int, Path] = {}
         undefined_tga_path: Path | None = None
@@ -513,9 +521,23 @@ class MC2AssetPack:
         if not sprites and not ground_tiles and not ground_sequences and not overlay_sequences:
             return None
         pack = cls(base, sprites, ground_tiles, overlay_sequences, ground_sequences)
+        pack._biome_sheets = biome_sheets
         pack._texture_index = texture_index
         pack._undefined_tga_path = undefined_tga_path
         return pack
+
+    def biome_sheet(self, terrain_kind: str) -> pygame.Surface | None:
+        """生物群系整图连续源（M2 四轮：原版 terrainTextures2 连续 colormap 复现）。
+
+        terrain_kind → GROUND_FAMILY_KEYWORDS 族关键词（grass→forest/dirt→desert）
+        → Random_Maps JPG 整图 Surface；未命中 → None（渲染回退逐 tile 链）。"""
+        keyword = dict(GROUND_FAMILY_KEYWORDS).get(terrain_kind)
+        if keyword is None:
+            return None
+        for stem, sheet in self._biome_sheets.items():
+            if keyword in stem:
+                return sheet
+        return None
 
     def resolve_mech_sprite(self, chassis_kind: str, *, damaged: bool = False) -> pygame.Surface | None:
         """机甲模板/名 → 精灵：精确 stem → 包含匹配（大小写不敏感）→ None；结果缓存。

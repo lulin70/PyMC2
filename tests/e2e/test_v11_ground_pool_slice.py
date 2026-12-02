@@ -141,18 +141,20 @@ def legacy_game(tmp_path: Path) -> Iterator[main_module.Game]:
 
 
 def test_biome_terrain_grass_and_dirt_road(biome_game: main_module.Game) -> None:
-    """多族缓存实战：草地 tile 绿主导（grass 族）、道路蒙版内 overlay 色、
-    蒙版外沙棕主导（dirt 族泥径底）；截图留痕 docs/assets/uat_v11/。"""
+    """多族缓存实战（M2 四轮语义演进）：biome 整图命中 → 连续 colormap 铺贴
+    （原版 terrainTextures2 语义，tile 无缝）——草地与道路蒙版外均绿主导（Forest
+    整图），蒙版内 overlay 色不变；desert 族底色仅在逐 tile 回退链（legacy 用例）。
+    截图留痕 docs/assets/uat_v11/。"""
     game = biome_game
     main_module.run_frame(game, 1 / 60)
     gx, gy = tile_center(quiet_grass_tile(game))
     grass_pixel = game.screen.get_at((int(gx), int(gy)))[:3]
-    assert grass_pixel[1] > grass_pixel[0], f"草地 tile 应绿主导（forest 族）：{grass_pixel}"
-    # 道路 tile(30,10)：蒙版内 = overlay 色；蒙版外 = dirt 泥径底（红主导）
+    assert grass_pixel[1] > grass_pixel[0], f"草地 tile 应绿主导（forest 整图）：{grass_pixel}"
+    # 道路 tile(30,10)：蒙版内 = overlay 色；蒙版外 = 连续 colormap（绿主导，非 dirt 底）
     road_mask = game.screen.get_at((30 * TILE_SIZE_PX + 4, 10 * TILE_SIZE_PX + 16))[:3]
     assert_color_close(road_mask, ROAD_OPAQUE_COLOR[:3])
     road_base = game.screen.get_at((30 * TILE_SIZE_PX + 24, 10 * TILE_SIZE_PX + 16))[:3]
-    assert road_base[0] > road_base[1], f"道路蒙版外应沙棕主导（desert 族）：{road_base}"
+    assert road_base[1] > road_base[0], f"道路蒙版外应连续 colormap 绿主导：{road_base}"
     assert save_screenshot(game.screen, "01_biome_grass_terrain.png").exists()
     # 推进数帧后地形仍稳定（确定性选帧不受时间影响）
     for _ in range(30):

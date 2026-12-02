@@ -184,12 +184,16 @@ class TestTerraceBake:
         assert renderer._terrain.get_at((strip_x, top_surface_y))[:3] == _CLIFF_COLOR
 
     def test_south_cliff_band_drawn_when_south_lower(self, screen: pygame.Surface) -> None:
-        """南邻更低 → 顶面下缘与南邻顶面上缘之间填深色崖壁（高差×STEP）+ W4 阴影加深。"""
+        """南邻更低 → 顶面下缘与南邻顶面上缘之间崖壁 = 本 tile 顶面纹理拉伸 + W4 压暗
+        （M2 四轮原版语义：斜面纹理连续，暗一档；旧纯色黑块退役）。"""
         hx, hy = _distinct_color_tile()
         grid = _grid({(hx, hy): 2})
         renderer = Renderer(screen, elevation=grid)
         band_surface_y = hy * TILE_SIZE_PX + 32 - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 5  # 崖壁条带中部
-        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, band_surface_y))[:3] == _cliff_shaded(_CLIFF_COLOR, 2)
+        got = renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, band_surface_y))[:3]
+        expected = _cliff_shaded(_tinted(_tile_color(hx, hy), 2), 2)
+        assert got == expected
+        assert got != _CLIFF_COLOR  # 纹理崖壁非纯色块（旧语义退役钉）
 
     def test_no_band_when_south_same_elevation(self, screen: pygame.Surface) -> None:
         """南邻同高 → 无崖壁：条带区被南邻上移顶面覆盖（颜色 = 南邻纹理×tint×W4 光照）。"""
@@ -215,10 +219,12 @@ class TestTerraceBake:
         )
 
     def test_map_south_edge_counts_as_ground(self, screen: pygame.Surface) -> None:
-        """地图南缘（越界视为 0）→ 边缘崖壁照画 + W4 阴影加深。"""
+        """地图南缘（越界视为 0）→ 边缘崖壁照画（本 tile 纹理拉伸 + W4 压暗）。"""
         renderer = Renderer(screen, elevation=_grid({(7, MAP_TILES - 1): 2}))
         band_surface_y = (MAP_TILES - 1) * TILE_SIZE_PX + 32 - 2 * ELEVATION_STEP_PX + TOP_OFFSET + 5
-        assert renderer._terrain.get_at((7 * TILE_SIZE_PX + 16, band_surface_y))[:3] == _cliff_shaded(_CLIFF_COLOR, 2)
+        got = renderer._terrain.get_at((7 * TILE_SIZE_PX + 16, band_surface_y))[:3]
+        expected = _cliff_shaded(_tinted(_tile_color(7, MAP_TILES - 1), 2), 2)
+        assert got == expected
 
 
 class TestMechYSortAndOffset:

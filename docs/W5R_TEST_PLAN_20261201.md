@@ -60,8 +60,15 @@
    - **地形破拼贴**：2× 超采样烘焙（纹理 64px 贴制 2560² 面板末缩回 1280）+ 草地 tile 按哈希镜像翻转（4 变体）+ 低频区块扰动加强（±9%→±13%，BLEND_MULT 中性值 255）。
    - **缺陷 3 例（当轮修复）**：① `_apply_region_tint` 初版以 128 为中性值把地形整体乘 0.5 → 修正中性 255；② 6 处地形取色精确断言因扰动失败 → `assert_color_close(tol=18)` 容差化（3 测试文件）；③ 拾取行搜索窗口 ±(ELEVATION_MAX+1) 在 scale 1.2-2.0 下近似误差超窗（2 级高差 roundtrip 偏 2 tile）→ 半径放宽 2×(ELEVATION_MAX+1)=8 行。
    - **结果**：812 passed 全绿；重拍 docs/assets/uat_m2/（m2_iso_pak_battle.png / m2_iso_walk_light.png），三项观感指标按官方实测值对齐。
+4b. **M2 四轮校准（2026-12-02，用户复检否决后按开源引擎复现）**：定位 alariq/mc2 开源引擎源码（本地克隆 trae_projects/mc2-engine-ref），读 mclib/camera.cpp/terrain.cpp/quad.cpp/bdactor.cpp 渲染管线后按原版数学重写——
+   - **投影**：自创 GROUND_K/FOCAL 模型退役，改原版针孔等价数学：横向 FOV 40°（focal = 640/tan20° ≈ 1758.8）、pitch 30°（camera.cpp 构造默认）、alt = 沿视线距离（AltitudeDefault 1200 / Tight 800 / Min 560 wu；截图对照档 1407wu=351.8px）、depth(y) = alt − (y−cam_y)·cos(pitch)（旧模型误用 sin）、高程收缩 ×cos(pitch)、拾取解析逆变换（一元一次方程精确解）。
+   - **机甲**：人工 px 基准退役，改世界高语义（MadCat 12m = 120wu = 30px）× 透视 scale——屏幕尺寸由相机矩阵语义自然产生（官方近景 ≈20% 屏高锚点定标）。
+   - **地形**：per-tile 哈希选张退役（拼贴感根源），改原版 terrainTextures2 连续 colormap 语义（Random_Maps JPG 整图连续铺贴 + per-channel 色相校准 LUT（Forest.jpg 均值 [63,61,29]→官方 ref_5 地面 [114,105,74]））；道路 overlay 直叠连续纹理（paint_base=False 路径）；terrace 崖壁改「本 tile 纹理拉伸 + 压暗 45/级」（原版斜面纹理连续语义，纯色黑块退役）。
+   - **缺陷/语义修订**：W5 E1 相机出画（新可视域 8×10 tile，测试相机对准 px-01）；V11 biome 用例蒙版外绿主导（连续 colormap 语义）；terrace/p1a 崖壁断言按纹理崖壁改写；_CLIFF_SHADE 10/30 → 45/110。
+   - **结果**：814 passed 四门禁全绿；重拍 uat_m2 对照官方 ref_5 观感（地面色相/机甲占比/崖壁纹理均对齐）。
 
 ## 7. 变更记录
 
 - 2026-12-01：初稿
 - 2026-12-01：M2 对照官方截图三轮校准回写（§6.4）
+- 2026-12-02：M2 四轮校准回写——按 alariq/mc2 开源引擎复现渲染管线（§6.4b）

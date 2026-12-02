@@ -13,7 +13,7 @@ import pytest
 
 from pymc2.domain.elevation import ElevationGrid
 from pymc2.domain.entities.mech import MAP_SIZE_PX, MAP_TILES, TILE_SIZE_PX
-from pymc2.presentation.projection import scale_at
+from pymc2.presentation.projection import ELEV_K, scale_at
 from pymc2.presentation.renderer import ELEVATION_STEP_PX, Renderer
 
 SCREEN_SIZE = (1280, 720)
@@ -76,25 +76,30 @@ class TestIsoTerrain:
         assert iso._terrain_y_offset == top._terrain_y_offset
 
     def test_row_strip_depth_monotonic(self, screen: pygame.Surface) -> None:
-        """可视行带宽度南 > 北（FR-1.2 近大远小程序证明，渲染帧行为）。"""
+        """可视行带宽度南 > 北（FR-1.2 近大远小程序证明，渲染帧行为）。
+
+        M2 四轮：cam(0,0) 锚点 = 窗口中心世界点 (640,360)，南缘行带 scale 5+、
+        北缘 2.9（原版 FOV 40° 收敛），断言两可视行带宽度差 > 40%。"""
         renderer = Renderer(screen, elevation=_grid({(5, 5): 2}), projection="isometric")
         renderer._draw_terrain_iso(0.0, 0.0)
-        north = renderer._strip_cache.get(0)
-        mid = renderer._strip_cache.get(20)
-        assert north is not None and mid is not None
-        assert mid.get_width() > north.get_width()
+        north = renderer._strip_cache.get(5)
+        south = renderer._strip_cache.get(14)
+        assert north is not None and south is not None
+        assert south.get_width() > north.get_width() * 1.4
 
 
 class TestElevOffset:
     def test_elev_offset_dual_mode(self, screen: pygame.Surface) -> None:
-        """高程偏移：top = level×STEP（存量恒等）；iso = ×scale_at(y)（FR-1.3）。"""
+        """高程偏移：top = level×STEP（存量恒等）；iso = ×scale×cos(pitch)
+        （M2 四轮原版语义：竖直上移按俯角收缩，FR-1.3）。"""
         tile = (5, 5)
         y = tile[1] * TILE_SIZE_PX + TILE_SIZE_PX / 2
         cam_y = 0.0
         top = Renderer(screen, elevation=_grid({tile: 2}))
         iso = Renderer(screen, elevation=_grid({tile: 2}), projection="isometric")
         assert top._elev_offset(tile, y, cam_y) == 2 * ELEVATION_STEP_PX
-        assert iso._elev_offset(tile, y, cam_y) == int(2 * ELEVATION_STEP_PX * scale_at(y, cam_y + 360.0))
+        expected = int(2 * ELEVATION_STEP_PX * scale_at(y, cam_y + 360.0) * ELEV_K)
+        assert iso._elev_offset(tile, y, cam_y) == expected
 
 
 class TestInverseRowSearch:
