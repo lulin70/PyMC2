@@ -193,6 +193,6 @@
 | W7-S2 | P3 技术设计 | ✅ 完成（[W7_DESIGN_20261203.md](W7_DESIGN_20261203.md)：三新模块（camera_ctl/particles/audio）+ 三处存量改造；D1 移除硬跟随对齐原版 + D2 缩放=alt 三档（140/300/351.8px 对齐原版 560/1200/1407wu）+ D3 投影 altitude 参数化（默认参数保存量期望）+ D4 边缘滚动+中键平移（键位冲突避让）+ D5 BattleService 可选 combat_hook（默认 None 零改动，tick_hook 先例）+ D6 粒子池 512 上限/renderer 零默认耦合 + D7 程序化合成+惰性 mixer + D8 回归钉口径修订（默认构造逐字节）+ D9 minimap 零改造联动） |
 | W7-S3 | P7 测试计划 | ✅ 完成（[W7_TEST_PLAN_20261203.md](W7_TEST_PLAN_20261203.md)：单元 20（CameraController 8 + projection alt 3 + 粒子 5 + 音频 4）+ 集成 8（三档拾取 ≤1 tile/缓存键/top 默认逐字节钉/combat_hook/帧预算劣化 ≤20%/存读回归）+ E2E 5 场景 + Phase 2 阶段级切片 6 张 + 覆盖率 ≥80%） |
 | W7-S4 | P8 实现 | ✅ 完成（新模块 camera_ctl/particles/audio + 存量改造 projection/renderer/battle_service/main；combat_hook 默认 None 零扰动 + FX 默认不注入 + altitude 默认参数恒等——存量 840 零语义改动；**873 passed** 四门禁绿；覆盖率 camera_ctl 100%/particles 91%/audio 84%；I6 实测满载 avg 3.04ms/P95 3.66ms ≪33ms；修订 6 项留痕设计 §6） |
-| W7-S5 | P9 测试执行（E2E → docs/assets/uat_w7/ + Phase 2 阶段级切片） | 待启动 |
+| W7-S5 | P9 测试执行（E2E 20 张 → docs/assets/uat_w7/ + Phase 2 阶段级切片） | ✅ 完成（880 passed 四门禁绿；覆盖率 camera_ctl 100%/particles 99%/audio 96%；满载 avg 2.65ms/P95 3.33ms ≪33ms；E2E 7 用例 + 20 张截图目视验证通过；Phase 2 切片通过；测试侧问题 5 例留痕测试计划 §7） |
 | W7-S6 | 收口（CI 绿灯 + 文档回写） | 待启动 |
 | **Gate** | **W7 收口门**：W7 DOD 全满足（FR-1~4 达成、四门禁绿、E2E 截图、Phase 2 切片通过、CI 绿灯、文档回写） | 待启动 → 通过后 W8-S1 启动（ABL 引擎 2.10 + 驾驶员界面 2.11） |
