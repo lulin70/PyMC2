@@ -40,6 +40,7 @@ _SIN_PITCH = math.sin(math.radians(PITCH_DEG))
 # camera.cpp；截图对照定档 = 官方截图 zoom（≈1407wu，ZoomOut 上限附近））。
 ALTITUDE_DEFAULT_PX = 300.0  # 1200wu（ZoomNormal 档）
 ALTITUDE_SCREEN_PX = 351.8  # 1407wu（官方截图对照档，M2 四轮定标）
+ALTITUDE_ZOOMIN_PX = 140.0  # 560wu（ZoomIn 档，原版 AltitudeMinimum；W7 D2 三档缩放）
 FOCAL_PX = 640.0 / math.tan(math.radians(FOV_DEG) / 2.0)  # 横向 FOV → 1758.8
 DEPTH_MIN_PX = 40.0  # depth 下限（近缘钳制防 scale 爆炸；原版 NearPlane 语义）
 # 地面纵向收缩 = sin(pitch)；竖直高程屏幕收缩 = cos(pitch)（针孔推导，非近似）。

@@ -1,0 +1,256 @@
+"""W7 特效系统（FR-2 / 2.25）：预分配粒子池 + 四发射器，全程序化零资产。
+
+结构（D6）：``ParticlePool`` 定容池（上限 512，平行数组式记录，满员丢弃新粒，
+swap-remove 均摊 O(1)）+ ``FXDirector`` 四发射器——
+- 拖尾：每个飞行弹丸每帧 1 粒（起点 = 弹丸当前位置，0.2s 渐隐）；
+- 爆炸：impact 事件 24 粒径向迸发（重力下坠 0.6s 消散）；miss 仅 8 粒尘土；
+- 烟雾：hull_ratio ≤ 0.5 存活机甲每 0.15s 一粒上飘灰烟（渲染侧自持，零事件）；
+- 火焰：destroy 事件位置持续 2s 橙红火焰粒。
+
+消费路径（契约表）：combat_hook 直连 ``on_event(kind, payload)``；每帧
+``update(service, dt)`` 推进 + 自持发射；``draw(renderer)`` 在渲染尾段绘制——
+世界→屏幕经 renderer.world_to_screen，尺寸按 scale_at 深度缩放对齐精灵口径，
+绘制走预合成小 surface blit（D4 风险对策：40 单位交战帧预算 ≤33ms）。
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from typing import TYPE_CHECKING
+
+import pygame
+
+if TYPE_CHECKING:
+    from pymc2.presentation.renderer import Renderer
+    from pymc2.services.battle_service import BattleService
+
+PARTICLE_LIMIT = 512  # 池上限（D6 定量；满员丢弃新粒不抛异常）
+TRAIL_LIFE_S = 0.2  # 拖尾粒寿命（FR-2.1 短寿命渐隐）
+EXPLOSION_LIFE_S = 0.6  # 爆炸粒寿命（≥10 帧消散 @60fps）
+EXPLOSION_COUNT = 24  # 命中爆炸粒数（FR-2.2 数量可调）
+MISS_DUST_COUNT = 8  # 未命中尘土粒数（D6）
+SMOKE_HULL_RATIO = 0.5  # 受击冒烟阈值（FR-2.3，与 MECH_DAMAGED_HULL_RATIO 同口径）
+SMOKE_INTERVAL_S = 0.15  # 烟雾粒发射间隔（D6）
+SMOKE_LIFE_S = 1.1  # 烟雾粒寿命（上飘渐散）
+FIRE_LIFETIME_S = 2.0  # destroy 后残骸火焰持续时长（FR-2.3）
+FIRE_INTERVAL_S = 0.05  # 火焰粒发射间隔
+GRAVITY_PX_S2 = 260.0  # 爆炸粒下坠加速度（FR-2.2 重力可调）
+
+# 粒子种类基色（程序化合成，无资产）；fade 以透明度衰减近似 alpha 渐隐。
+PARTICLE_COLORS: dict[str, tuple[int, int, int]] = {
+    "trail": (255, 230, 120),  # 弹道拖尾（与存量弹丸黄同族）
+    "explosion": (255, 150, 60),  # 命中爆炸橙
+    "dust": (150, 135, 110),  # 未命中尘土
+    "smoke": (105, 105, 105),  # 受创灰烟
+    "fire": (255, 120, 40),  # 残骸火焰橙红
+}
+_ALPHA_STEPS = 8  # 透明度量化档（预合成 surface 缓存键，防逐帧分配）
+_SIZE_QUANT = 2  # 尺寸量化 px（同上）
+
+
+class ParticlePool:
+    """定容粒子池（D6 预分配平行数组）：spawn 满员返回 False，寿命 ≤0 swap-remove。"""
+
+    def __init__(self, limit: int = PARTICLE_LIMIT) -> None:
+        self.limit = limit
+        self.count = 0
+        self.kind: list[str] = [""] * limit
+        self.x = [0.0] * limit
+        self.y = [0.0] * limit
+        self.vx = [0.0] * limit
+        self.vy = [0.0] * limit
+        self.life = [0.0] * limit
+        self.max_life = [0.0] * limit
+        self.size = [0.0] * limit
+
+    def spawn(self, kind: str, x: float, y: float, vx: float, vy: float, life: float, size: float) -> bool:
+        """入池一粒（满员丢弃返回 False，不抛异常——U12 口径）。"""
+        if self.count >= self.limit:
+            return False
+        index = self.count
+        self.count += 1
+        self.kind[index] = kind
+        self.x[index] = x
+        self.y[index] = y
+        self.vx[index] = vx
+        self.vy[index] = vy
+        self.life[index] = life
+        self.max_life[index] = life
+        self.size[index] = size
+        return True
+
+    def update(self, dt: float) -> None:
+        """推进全部粒子：寿命递减（≤0 移除）、速度积分；爆炸粒受重力下坠（FR-2.2）。"""
+        index = 0
+        while index < self.count:
+            self.life[index] -= dt
+            if self.life[index] <= 0.0:
+                self._swap_remove(index)
+                continue
+            if self.kind[index] == "explosion":
+                self.vy[index] += GRAVITY_PX_S2 * dt
+            self.x[index] += self.vx[index] * dt
+            self.y[index] += self.vy[index] * dt
+            index += 1
+
+    def clear(self) -> None:
+        """清空池（档位切换/测试复位用，容量不变）。"""
+        self.count = 0
+
+    def count_kind(self, kind: str) -> int:
+        """按种类计数（测试断言辅助，U14 口径）。"""
+        return sum(1 for index in range(self.count) if self.kind[index] == kind)
+
+    def _swap_remove(self, index: int) -> None:
+        """O(1) 移除：尾粒换入被移除槽位（无序语义，渲染顺序不敏感）。"""
+        last = self.count - 1
+        if index != last:
+            self.kind[index] = self.kind[last]
+            self.x[index] = self.x[last]
+            self.y[index] = self.y[last]
+            self.vx[index] = self.vx[last]
+            self.vy[index] = self.vy[last]
+            self.life[index] = self.life[last]
+            self.max_life[index] = self.max_life[last]
+            self.size[index] = self.size[last]
+        self.count = last
+
+
+class FXDirector:
+    """特效导演（D6）：combat_hook 事件消费 + 渲染侧自持发射器（烟雾/火焰/拖尾）。"""
+
+    def __init__(self, seed: int = 20261203) -> None:
+        self.pool = ParticlePool()
+        self._rng = random.Random(seed)  # 确定性散布（同战局同表现，测试可复现）
+        self._smoke_timers: dict[str, float] = {}  # unit_id → 距上次冒烟累计
+        self._fires: list[list[float]] = []  # 火焰源 [x, y, 剩余时长]
+        self._surface_cache: dict[tuple[str, int, int], tuple[pygame.Surface, int]] = {}
+
+    def on_event(self, kind: str, payload: dict) -> None:
+        """combat_hook 直连入口（契约表）：impact/destroy 发射；fire 由拖尾发射器自持。"""
+        if kind == "impact":
+            x = float(payload["impact_x"])
+            y = float(payload["impact_y"])
+            if payload.get("will_hit"):
+                self._spawn_burst(x, y, EXPLOSION_COUNT, "explosion", EXPLOSION_LIFE_S, 90.0, size=5.0)
+            else:
+                self._spawn_burst(x, y, MISS_DUST_COUNT, "dust", EXPLOSION_LIFE_S * 0.5, 40.0, size=3.0)
+        elif kind == "destroy":
+            x = float(payload.get("x", 0.0))
+            y = float(payload.get("y", 0.0))
+            self._fires.append([x, y, FIRE_LIFETIME_S])
+
+    def update(self, service: BattleService, dt: float) -> None:
+        """帧推进（契约表）：拖尾/烟雾/火焰自持发射 + 池推进（FR-3.2 同帧语义）。"""
+        for projectile in service.projectiles:  # 拖尾：弹丸当前位置每帧 1 粒（D6）
+            self.pool.spawn("trail", projectile.x, projectile.y, 0.0, 0.0, TRAIL_LIFE_S, 2.0)
+        for unit in service.mechs.values():  # 烟雾：hull_ratio ≤ 阈值存活机甲上飘灰烟
+            if not unit.alive or unit.hull_ratio > SMOKE_HULL_RATIO:
+                continue
+            timer = self._smoke_timers.get(unit.id, 0.0) + dt
+            if timer >= SMOKE_INTERVAL_S:
+                timer -= SMOKE_INTERVAL_S
+                self.pool.spawn(
+                    "smoke",
+                    unit.x + self._rng.uniform(-4.0, 4.0),
+                    unit.y + self._rng.uniform(-4.0, 0.0),
+                    self._rng.uniform(-6.0, 6.0),
+                    self._rng.uniform(-34.0, -22.0),  # 上飘
+                    SMOKE_LIFE_S,
+                    4.0,
+                )
+            self._smoke_timers[unit.id] = timer
+        for fire in self._fires:  # 火焰：destroy 位置持续 FIRE_LIFETIME_S
+            fire[2] -= dt
+            self.pool.spawn(
+                "fire",
+                fire[0] + self._rng.uniform(-5.0, 5.0),
+                fire[1] + self._rng.uniform(-3.0, 3.0),
+                self._rng.uniform(-8.0, 8.0),
+                self._rng.uniform(-46.0, -26.0),  # 火舌向上
+                self._rng.uniform(0.25, 0.45),
+                3.5,
+            )
+        self._fires = [fire for fire in self._fires if fire[2] > 0.0]
+        self.pool.update(dt)
+
+    def _spawn_burst(
+        self, x: float, y: float, count: int, kind: str, life: float, speed: float, *, size: float
+    ) -> None:
+        """径向迸发（爆炸/尘土共用）：均匀角向 + 随机速率（FR-2.2 可调参）。"""
+        for _ in range(count):
+            angle = self._rng.uniform(0.0, math.tau)
+            velocity = speed * self._rng.uniform(0.35, 1.0)
+            self.pool.spawn(
+                kind,
+                x,
+                y,
+                math.cos(angle) * velocity,
+                math.sin(angle) * velocity,
+                life * self._rng.uniform(0.7, 1.0),
+                size,
+            )
+
+    def draw(self, renderer: Renderer) -> None:
+        """渲染尾段绘制（契约表）：世界→屏幕经 renderer.world_to_screen，尺寸按
+        深度缩放；预合成小 surface blit（D4 帧预算对策）。空池零 blit——
+        默认注入下渲染输出与基线逐字节一致（D6/D8 回归钉前提）。
+        热路径（512 粒满载）局部变量提空 + top 投影内联变换（FR-4.3）。"""
+        pool = self.pool
+        count = pool.count
+        if count == 0:
+            return
+        cam_x, cam_y = renderer.last_cam
+        kinds, xs, ys = pool.kind, pool.x, pool.y
+        lifes, max_lifes, sizes = pool.life, pool.max_life, pool.size
+        blit = renderer.screen.blit
+        surface_cache = self._surface_cache
+        if renderer.is_isometric:
+            world_to_screen = renderer.world_to_screen
+            elev_offset = renderer._elev_offset
+            tile_of_px = renderer._tile_of_px
+            depth_scale = renderer._unit_depth_scale
+            for index in range(count):
+                x = xs[index]
+                y = ys[index]
+                sx, sy = world_to_screen(x, y, cam_x, cam_y)
+                sy -= elev_offset(tile_of_px(x, y), y, cam_y)  # 随 tile 高程上移
+                fade = lifes[index] / max_lifes[index] if max_lifes[index] > 0.0 else 0.0
+                surface, half = self._particle(
+                    (kinds[index], sizes[index] * depth_scale(y, cam_y), fade), surface_cache
+                )
+                blit(surface, (sx - half, sy - half))
+        else:  # top：恒等变换 + depth=1（_unit_depth_scale 语义内联，免逐粒方法调用）
+            flat = renderer._render_flat
+            elev_offset = renderer._elev_offset
+            tile_of_px = renderer._tile_of_px
+            for index in range(count):
+                x = xs[index]
+                y = ys[index]
+                sx = int(x - cam_x)
+                sy = int(y - cam_y)
+                if not flat:
+                    sy -= elev_offset(tile_of_px(x, y), y, cam_y)
+                fade = lifes[index] / max_lifes[index] if max_lifes[index] > 0.0 else 0.0
+                surface, half = self._particle((kinds[index], sizes[index], fade), surface_cache)
+                blit(surface, (sx - half, sy - half))
+
+    def _particle(
+        self, key: tuple[str, float, float], surface_cache: dict[tuple[str, int, int], tuple[pygame.Surface, int]]
+    ) -> tuple[pygame.Surface, int]:
+        """预合成粒子 surface（缓存键 = 种类 + 尺寸量化 + 透明度量化档）：
+        首见烘焙、复用 blit——512 粒满载时零逐帧 surface 分配（D4 对策）。"""
+        kind, size, fade = key
+        size_q = max(1, round(size / _SIZE_QUANT) * _SIZE_QUANT)
+        alpha_q = max(1, min(_ALPHA_STEPS, round(fade * _ALPHA_STEPS)))
+        cache_key = (kind, size_q, alpha_q)
+        entry = surface_cache.get(cache_key)
+        if entry is None:
+            radius = max(1, size_q // 2)
+            surface = pygame.Surface((radius * 2 + 1, radius * 2 + 1), pygame.SRCALPHA)
+            pygame.draw.circle(surface, (*PARTICLE_COLORS[kind], 255), (radius, radius), radius)
+            surface.set_alpha(round(255 * alpha_q / _ALPHA_STEPS))
+            entry = (surface, radius)  # 宽 = 2r+1 → blit (sx−r, sy−r) 即中心对齐
+            surface_cache[cache_key] = entry
+        return entry

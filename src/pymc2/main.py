@@ -38,7 +38,7 @@ from pathlib import Path
 import pygame
 
 from pymc2.domain.elevation import ElevationGrid, generate_hills
-from pymc2.domain.entities.mech import MAP_SIZE_PX, MAP_TILES, TILE_SIZE_PX, Faction, FireMode, Mech
+from pymc2.domain.entities.mech import MAP_TILES, TILE_SIZE_PX, Faction, FireMode, Mech
 from pymc2.domain.loadout import LoadoutConfig
 from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType, TacticalOrder
 from pymc2.domain.save_game import build_save, restore_battle
@@ -48,7 +48,10 @@ from pymc2.domain.scripting.mission_script import (
     load_mission_script,
 )
 from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
+from pymc2.presentation.audio import AudioBus
+from pymc2.presentation.camera_ctl import CameraController
 from pymc2.presentation.mech_lab import MechLabState, draw_mech_lab, handle_mech_lab_event
+from pymc2.presentation.particles import FXDirector
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, Renderer, plan_decorations
 from pymc2.services.ai_commander import AiCommander
 from pymc2.services.battle_service import BattleService, create_m2_battle
@@ -148,10 +151,13 @@ def parse_args(argv: Sequence[str] = ()) -> argparse.Namespace:
 
 @dataclass
 class Camera:
-    """视口左上角的世界坐标。"""
+    """视口左上角的世界坐标（W7 自由相机：仅输入驱动变化，不再硬跟随机甲）。"""
 
     x: float = 0.0
     y: float = 0.0
+    # W7 缩放档位（D2）：0=ZoomIn 140px / 1=ZoomNormal 300px / 2=ZoomOut 351.8px。
+    # 缺省 2 = 存量现档（ALTITUDE_SCREEN_PX），默认渲染输出与 W6 逐字节一致。
+    zoom_index: int = 2
 
 
 @dataclass
@@ -166,6 +172,10 @@ class Game:
     player_commander: AiCommander | None = None  # Q 键托管：玩家侧 AI 指挥官（None=真人手操）
     demo_mode: bool = False  # --demo 标记：Q 键托管无效（双侧 AI 已就位）
     camera: Camera = field(default_factory=Camera)
+    # W7 表现三件套（默认构造即可用，测试零注入）：相机控制 / 特效导演 / 音频总线。
+    camera_ctl: CameraController = field(default_factory=CameraController)
+    fx: FXDirector = field(default_factory=FXDirector)
+    audio: AudioBus = field(default_factory=AudioBus)
     drag_start: tuple[float, float] | None = None
     drag_current: tuple[float, float] | None = None
     frames: int = 0
@@ -180,6 +190,18 @@ class Game:
     mech_lab: MechLabState | None = None
     # W4 存档：战役状态引用（存档需 RP/名册/任务指针；读档后整体替换）。
     campaign: CampaignState | None = None
+
+
+def _bind_combat_hook(game: Game) -> None:
+    """W7 combat_hook 注册（D5）：fire/impact/destroy 同帧双分发——FXDirector 与
+    AudioBus 各自消费（特效发射 + 音效触发对齐事件帧，FR-3.2）。读档重建 service
+    后需重挂（_quickload 调用同函数）。"""
+
+    def _dispatch(kind: str, payload: dict) -> None:
+        game.fx.on_event(kind, payload)
+        game.audio.on_event(kind, payload)
+
+    game.service.combat_hook = _dispatch
 
 
 def create_game(
@@ -212,6 +234,10 @@ def create_game(
         requisition_points=requisition_points,
     )
     game.service.dispatcher = game.dispatcher
+    # W7 表现接线（D5/D6）：combat_hook 同帧双分发 + 粒子层注入渲染尾段
+    # （池空时零 blit → 默认渲染输出与存量逐字节一致，含 top 回归钉）。
+    _bind_combat_hook(game)
+    game.renderer.set_particle_layer(game.fx)
     if asset_pack is not None:
         # 环境点缀（Wave V1）：非道路空 tile 确定性撒点（避开出生格）；纯装饰——
         # 不阻挡移动不参与命中，对齐让路协商语义。无资产包时保持原状零改动。
@@ -236,28 +262,21 @@ def _load_asset_pack(explicit_root: Path | None) -> MC2AssetPack | None:
     return asset_pack
 
 
-def _clamp(value: float, low: float, high: float) -> float:
-    return max(low, min(high, value))
-
-
 def _world_pos(game: Game, screen_pos: tuple[int, int]) -> tuple[float, float]:
     """屏幕坐标 → 世界坐标（W3：委托 Renderer 单一逆变换入口，isometric 两段式高程回补）。"""
     return game.renderer.screen_to_world(screen_pos[0], screen_pos[1], game.camera.x, game.camera.y)
 
 
-def update_camera(game: Game) -> None:
-    """相机跟随主选中机甲，钳制在地图范围内。"""
-    mech = game.service.selected
-    if mech is None:
-        return
-    max_x = max(0.0, MAP_SIZE_PX - game.screen.get_width())
-    # W3 isometric：地图有效纵向跨度 = 缩放后地形高 + 顶部预留（top 保持存量钳制逐字节不变）。
-    if game.renderer.is_isometric:
-        max_y = max(0.0, game.renderer.terrain_screen_height() - game.screen.get_height())
-    else:
-        max_y = max(0.0, MAP_SIZE_PX - game.screen.get_height())
-    game.camera.x = _clamp(mech.x - game.screen.get_width() / 2, 0.0, max_x)
-    game.camera.y = _clamp(mech.y - game.screen.get_height() / 2, 0.0, max_y)
+def update_camera(game: Game, dt: float = 0.0, mouse_pos: tuple[int, int] | None = None) -> None:
+    """W7 自由相机（FR-1.1 硬跟随移除，D1）：边缘滚动/中键拖拽经 CameraController，
+    滚轮缩放在事件层（handle_event），钳制沿用现口径（camera_ctl.clamp_camera）。
+
+    dt=0（缺省）→ 无位移仅钳制（读档/结算画面等无输入路径）；mouse_pos 缺省读
+    真实鼠标（headless dummy 恒 (0,0)：落入边缘带但相机在原点，钳制后零位移——
+    存量 e2e 零扰动）。选中/移动指令不再拉动镜头（对齐 MC2 无 follow-mech 实证）。
+    """
+    pos = pygame.mouse.get_pos() if mouse_pos is None else mouse_pos
+    game.camera_ctl.update(game, pos, dt)
 
 
 def _finish_selection_drag(game: Game, end_pos: tuple[float, float]) -> None:
@@ -393,6 +412,7 @@ def _quickload(game: Game) -> None:
         print(f"[PyMC2] 读档失败（{exc.code}）：{exc.detail}")
         return
     game.service = restore_battle(save, game.service._rng)
+    _bind_combat_hook(game)  # W7 D5：读档重建 service 后 combat_hook 重挂（同帧双分发不悬空）
     game.campaign = CampaignState.from_dict(save.campaign)
     game.requisition_points = game.campaign.requisition_points
     game.mech_lab = None  # lab 状态闭包引用旧 service 单位，重置防悬空
@@ -433,6 +453,9 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         if game.drag_start is not None:
             game.drag_current = _world_pos(game, event.pos)
         return
+    # W7 镜头事件（D1/D4 契约）：滚轮三档缩放（button 4/5）+ 中键拖拽锚点（button 2）；
+    # 仅消费 2/4/5，与左键框选（1）/右键指令（3）零冲突，随后存量路径照常。
+    game.camera_ctl.handle_event(game, event)
     if event.type == pygame.MOUSEBUTTONDOWN:
         if event.button == 1:
             game.drag_start = _world_pos(game, event.pos)
@@ -454,6 +477,8 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             _cycle_fire_mode(game)
         elif event.key == AUTO_COMMAND_KEY:
             _toggle_auto_command(game)
+        elif event.key == pygame.K_m:
+            game.audio.toggle_mute()  # W7 静音开关（FR-3.4，键位空闲已核）
         elif event.key in MOVE_KEY_DIRECTIONS:
             dx, dy = MOVE_KEY_DIRECTIONS[event.key]
             _dispatch_formation_move(game.service, game.dispatcher, dx, dy)
@@ -513,7 +538,8 @@ def run_frame(game: Game, dt: float) -> None:
     if game.player_commander is not None:  # Q 键托管：玩家侧 AI 与敌方 AI 同源同路径
         game.player_commander.update(game.service, game.dispatcher)
     game.service.tick(dt)
-    update_camera(game)
+    game.fx.update(game.service, dt)  # W7：拖尾/烟雾/火焰自持发射 + 池推进（D6，tick 前 hook 已挂）
+    update_camera(game, dt)  # W7 自由相机：边缘滚动/拖拽（dt=帧时长）+ 钳制
     drag_rect: tuple[float, float, float, float] | None = None
     if game.drag_start is not None and game.drag_current is not None:
         x0, y0 = game.drag_start

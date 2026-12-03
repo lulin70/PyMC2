@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import random
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import pygame
 
@@ -48,6 +49,7 @@ from pymc2.infrastructure.mesh_render import WALK_PHASE_COUNT, mech_shadow_surfa
 from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak 纹理映射数据源
 from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.projection import (
+    ALTITUDE_SCREEN_PX,
     ELEV_K,
     FOG_COLOR,
     GROUND_K,
@@ -70,6 +72,9 @@ from pymc2.presentation.tactical_hud import (
     map_origin_with_panel,
 )
 from pymc2.services.battle_service import BattleService
+
+if TYPE_CHECKING:
+    from pymc2.presentation.particles import FXDirector
 
 WINDOW_WIDTH_PX = 1280
 WINDOW_HEIGHT_PX = 720
@@ -116,6 +121,10 @@ _CLIFF_SHADE_MAX = 110
 _ISO_SUB_BAND_PX = 16
 # W4 脚影方向偏移（FR-2.1）：与 LIGHT_DIR 反向（光西北来 → 影东南偏，观感校准点）。
 SHADOW_OFFSET_PX = (6, 6)
+
+# W7 键位提示（D9）：追加 M 静音与滚轮缩放（pygame 内置字体无 CJK，提示行 ASCII，
+# 中文键位说明见 README；面板模式与回退 HUD 共用同一文案，I8 断言口径）。
+_HINT_TEXT = "MOVE: ARROWS/WASD (HOLD=CONT) | FIRE: F | AUTO: Q | M: SOUND | WHEEL: ZOOM"
 
 
 def panel_base_offset(screen_size: tuple[int, int]) -> tuple[int, int]:
@@ -391,14 +400,24 @@ class Renderer:
         self._assets = asset_pack
         # P1-A 高程单一数据源（create_game 从 service.elevation 注入）；None = flat 语义。
         self._elevation = elevation
+        # W7：平坦快路径标志（is_flat 网格 → _render_elevation 恒 0，FX/高程热路径免逐格求和）。
+        self._render_flat = elevation is None or elevation.is_flat()
         # M2 六轮：顶点插值提亮图（terrace 烘焙时构建；flat/未注入恒 None）。
         self._vertex_tint: pygame.Surface | None = None
         # W3 斜投影：top 恒等存量（逐字节回归钉）；isometric 走 W5R 透视分支（仅渲染层，
         # 逻辑层世界坐标不变——设计 §1 依赖方向）。
         self._iso = projection == PROJECTION_ISO
         # W5R 行带条带缓存（一代：cam_y 32px 量化跨档清空，防每帧 40 次 smoothscale）。
-        self._strip_cache: dict[int, pygame.Surface] = {}
-        self._strip_cam_quant = -1
+        # W7：量化键扩为 (cam_y 档, alt 档)——缩放档切换同代失效（D3 防往返错档）。
+        self._strip_cache: dict[tuple[int, int], pygame.Surface] = {}
+        self._strip_cam_quant: tuple[int, int] = (-1, -1)
+        # W7 缩放档 altitude（D2/D3：isometric 专属三档；top 恒 ALTITUDE_SCREEN_PX
+        # 无效果——FR-4.1 回归钉）。缺省 = 存量现档，默认渲染输出逐字节不变。
+        self._altitude = ALTITUDE_SCREEN_PX
+        # W7 粒子层（D6 默认零耦合：None → render 输出与存量逐字节一致）。
+        self._particle_layer: FXDirector | None = None
+        # W7 最近一帧 render 的相机 top-left（粒子层世界→屏幕换算输入；render 前恒原点）。
+        self._last_cam: tuple[float, float] = (0.0, 0.0)
         # W1 任务 1：pak 纹理映射（mission_terrain.terrain.tiles 提供 texture_id + terrain_type）
         self._mission_terrain = mission_terrain
         # W1 任务 2：HUD 目标面板（objectives 提供三分类目标状态）
@@ -700,6 +719,29 @@ class Renderer:
         """W3：当前投影是否 isometric（main.update_camera 相机钳制分支用）。"""
         return self._iso
 
+    @property
+    def altitude(self) -> float:
+        """W7 当前缩放档 altitude（契约表；isometric 三档 140/300/351.8px，
+        top 恒 ALTITUDE_SCREEN_PX 无效果——FR-4.1）。"""
+        return self._altitude
+
+    def set_altitude(self, altitude: float) -> None:
+        """W7 缩放档切换（D3）：条带缓存清空 + 量化键复位（切档即失效重烘焙）。"""
+        if altitude == self._altitude:
+            return
+        self._altitude = altitude
+        self._strip_cam_quant = (-1, -1)
+        self._strip_cache.clear()
+
+    def set_particle_layer(self, layer: FXDirector | None) -> None:
+        """W7 特效层注入（D6）：None（默认）→ 渲染输出与存量逐字节一致。"""
+        self._particle_layer = layer
+
+    @property
+    def last_cam(self) -> tuple[float, float]:
+        """最近一帧 render 的相机 top-left（W7 粒子层世界→屏幕换算输入）。"""
+        return self._last_cam
+
     def _apply_terrain_surface(self, base: pygame.Surface, offset: int) -> None:
         """地形表面落位（W5R）：isometric 不再整面缩放——存原底图，render 时按
         行带透视缩放（_draw_terrain_iso）；top 恒等存量（逐字节一致）。"""
@@ -711,6 +753,7 @@ class Renderer:
     def rebuild_terrain(self, elevation: ElevationGrid) -> None:
         """W4 读档：替换高程数据源并重烘焙地形表面（含 terrace/方向光，一次性开销）。"""
         self._elevation = elevation
+        self._render_flat = elevation.is_flat()
         self._apply_terrain_surface(*self._build_terrain())
 
     def terrain_screen_height(self) -> int:
@@ -738,7 +781,7 @@ class Renderer:
         # 背景 fill 取地形北缘主色并按北缘深度雾化（地图以北的「远景延续」；
         # top 模式整面覆盖不可见，字节钉不受影响）。
         edge = base.get_at((base.get_width() // 2, min(off + 1, base.get_height() - 1))) or _GRASS_BASE
-        fa = fog_alpha_at(depth_at(-off, cam_cy))
+        fa = fog_alpha_at(depth_at(-off, cam_cy, self._altitude))
         self.screen.fill(
             (
                 round(edge[0] + (FOG_COLOR[0] - edge[0]) * fa),
@@ -747,35 +790,38 @@ class Renderer:
             )
         )
         row_h = _ISO_SUB_BAND_PX  # M2 五轮：16px 子带（tile 一半）——透视 y 映射更平滑
-        quant = int(cam_cy // 32)
+        # W7 D3：量化键含 alt 档——同代切档/往返缩放缓存不错档（配 set_altitude 双保险）。
+        alt_quant = round(self._altitude)
+        quant = (int(cam_cy // 32), alt_quant)
         if quant != self._strip_cam_quant:
             self._strip_cam_quant = quant
             self._strip_cache.clear()
         for row in range(base.get_height() // row_h):
             wy = row * row_h + row_h / 2 - off  # 子带代表的世界 y（含烘焙顶部预留回退）
-            s = scale_at(wy, cam_cy)
+            s = scale_at(wy, cam_cy, self._altitude)
             w = max(1, int(base.get_width() * s))
             h = max(1, int(row_h * s))
             dy = int(ISO_ANCHOR_Y + (wy - row_h / 2 - cam_cy) * s * GROUND_K)
             if dy > WINDOW_HEIGHT_PX or dy + h < 0:
                 continue  # 屏外行带跳过（可视裁剪）
-            strip = self._strip_cache.get(row)
+            key = (row, alt_quant)
+            strip = self._strip_cache.get(key)
             if strip is None or strip.get_size() != (w, h):
                 src = base.subsurface((0, row * row_h, base.get_width(), row_h))
                 strip = pygame.transform.smoothscale(src, (w, h))
                 # M2 五轮：距离雾随条带烘焙（缓存一代内深度不变，零逐帧成本）
-                fog_a = fog_alpha_at(depth_at(wy, cam_cy))
+                fog_a = fog_alpha_at(depth_at(wy, cam_cy, self._altitude))
                 if fog_a > 0.0:
                     fog = pygame.Surface(strip.get_size(), pygame.SRCALPHA)
                     fog.fill((*FOG_COLOR, round(fog_a * 255)))
                     strip.blit(fog, (0, 0))
-                self._strip_cache[row] = strip
+                self._strip_cache[key] = strip
             self.screen.blit(strip, (int(ISO_ANCHOR_X - (cam_x + ISO_ANCHOR_X) * s), dy))
 
     def world_to_screen(self, x: float, y: float, cam_x: float, cam_y: float) -> tuple[int, int]:
         if self._iso:
             cam_cx, cam_cy = self._cam_center(cam_x, cam_y)
-            return world_to_screen_iso(x, y, cam_cx, cam_cy)
+            return world_to_screen_iso(x, y, cam_cx, cam_cy, altitude=self._altitude)  # W7 缩放档透传
         return (int(x - cam_x), int(y - cam_y))
 
     def screen_to_world(self, sx: float, sy: float, cam_x: float, cam_y: float) -> tuple[float, float]:
@@ -790,20 +836,21 @@ class Renderer:
         cam_cx, cam_cy = self._cam_center(cam_x, cam_y)
         # M2 四轮校准（原版复现）：近似落点用针孔解析逆（精确，无迭代），
         # 高差歧义仍由行搜索消解（自南向北先命中更高表面，射线拾取惯例延续）。
-        _, approx_y = screen_to_world_iso(sx, sy, cam_cx, cam_cy)
+        # W7：缩放档 altitude 透传（行搜索与 terrain 绘制同源 scale_at，FR-1.5）。
+        _, approx_y = screen_to_world_iso(sx, sy, cam_cx, cam_cy, self._altitude)
         base_row = int(approx_y // TILE_SIZE_PX)
         _radius = 2 * (ELEVATION_MAX + 1)
         lo = max(base_row - _radius, 0)
         hi = min(base_row + _radius, MAP_TILES - 1)
         for row in range(hi, lo - 1, -1):
             y_row = row * TILE_SIZE_PX + TILE_SIZE_PX / 2
-            s = scale_at(y_row, cam_cy)
+            s = scale_at(y_row, cam_cy, self._altitude)
             wx = cam_cx + (sx - ISO_ANCHOR_X) / s
             e = self._tile_elevation((int(wx) // TILE_SIZE_PX, row))
             predicted = ISO_ANCHOR_Y + (y_row - cam_cy) * s * GROUND_K - e * ELEVATION_STEP_PX * s * ELEV_K
             if abs(predicted - sy) <= TILE_SIZE_PX / 2:
                 return (wx, y_row)
-        s0 = scale_at(approx_y, cam_cy)
+        s0 = scale_at(approx_y, cam_cy, self._altitude)
         return (cam_cx + (sx - ISO_ANCHOR_X) / s0, approx_y)
 
     def _tile_elevation(self, tile: tuple[int, int]) -> float:
@@ -824,8 +871,9 @@ class Renderer:
         """渲染级平滑高程：十字核 (4×中心 + 北南西东)/8（越界视为 0）。
 
         单丘平滑成缓坡、平台边缘渐变——去除逐 tile 整块抬升的棋盘感；
-        平坦区恒 0（渲染输出不变，字节钉不受影响）。"""
-        if self._elevation is None:
+        平坦区恒 0（渲染输出不变，字节钉不受影响）。W7：平坦快路径
+        （_render_flat → 恒 0，语义等价：全零网格十字和恒 0）。"""
+        if self._elevation is None or self._render_flat:
             return 0.0
         tx, ty = tile
         center = self._elevation.elevation_at(tile)
@@ -884,16 +932,17 @@ class Renderer:
         offset = round(self._tile_elevation(tile) * ELEVATION_STEP_PX)
         if not self._iso:
             return offset
-        return int(offset * scale_at(y, cam_y + ISO_ANCHOR_Y) * ELEV_K)
+        return int(offset * scale_at(y, cam_y + ISO_ANCHOR_Y, self._altitude) * ELEV_K)
 
     def _unit_depth_scale(self, y: float, cam_y: float) -> float:
         """实体深度缩放比（iso：scale_at 屏幕透视比；top：恒 1）。
 
         M2 四轮（原版复现）：机甲屏幕高 = MECH_WORLD_HEIGHT_PX × scale
-        （世界高 × 透视比，近大远小由相机矩阵语义自然产生）。"""
+        （世界高 × 透视比，近大远小由相机矩阵语义自然产生）。W7：缩放档透传
+        （缩放后实体与地形行带同源缩放，FR-1.5 无撕裂错位）。"""
         if not self._iso:
             return 1.0
-        return scale_at(y, cam_y + ISO_ANCHOR_Y)
+        return scale_at(y, cam_y + ISO_ANCHOR_Y, self._altitude)
 
     @staticmethod
     def _tile_of_px(x: float, y: float) -> tuple[int, int]:
@@ -918,7 +967,10 @@ class Renderer:
         提示（``--demo`` 自动演示传 False——A 托管提示对无人交互模式无意义）；
         mission_id/requisition_points：V3 面板槽位内容（默认 None → 槽位不画，存量
         调用零改动）。面板可用时槽位化呈现，否则维持现状 HUD（逐字节不变）。
+        W7：粒子层已注入（set_particle_layer）时在场景尾段、UI 之前绘制特效
+        （UI 像素不被覆盖）；默认 None → 输出与存量逐字节一致（D6/D8）。
         """
+        self._last_cam = (cam_x, cam_y)  # W7：粒子层绘制输入（last_cam 消费点）
         if self._iso:
             self._draw_terrain_iso(cam_x, cam_y)  # W5R：行带透视缩放（近大远小）
         else:
@@ -945,6 +997,8 @@ class Renderer:
                 self._draw_attack_mark(target, cam_x, cam_y)
         if drag_rect is not None:
             self._draw_drag_rect(drag_rect, cam_x, cam_y)
+        if self._particle_layer is not None:
+            self._particle_layer.draw(self)  # W7 特效尾段：场景之后、UI 之前（UI 不被覆盖）
         if self._panel is not None and self._layout is not None:
             self._draw_panel(
                 service,
@@ -1046,7 +1100,7 @@ class Renderer:
         # 键位提示槽位：[HelpText] 底对齐锚点（show_hints 才画；面板模式提示收进面板）。
         if show_hints and layout.help_text_pos is not None:
             help_x, help_bottom = self._panel_pos(*layout.help_text_pos)
-            hint = self._font.render("MOVE: ARROWS/WASD (HOLD=CONT) | FIRE: F | AUTO: Q", True, _LABEL_COLOR)
+            hint = self._font.render(_HINT_TEXT, True, _LABEL_COLOR)
             self.screen.blit(hint, (help_x, help_bottom - hint.get_height()))
 
     def _draw_tactical_hud(self, service: BattleService, cam_x: float, cam_y: float) -> None:
@@ -1304,7 +1358,8 @@ class Renderer:
             text += " | AUTO: ON"
         if show_hints:
             # pygame 内置字体无 CJK 字形，提示行用 ASCII 保证可渲染（中文键位说明见 README）。
-            text += " | MOVE: ARROWS/WASD (HOLD=CONT) | FIRE: F | AUTO: Q"
+            # W7（D9）：追加 M 静音与滚轮缩放提示（与面板模式共用 _HINT_TEXT）。
+            text += f" | {_HINT_TEXT}"
         line = self._font.render(text, True, _LABEL_COLOR)
         self.screen.blit(line, (8, self.screen.get_height() - 20))
 

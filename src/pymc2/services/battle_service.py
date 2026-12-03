@@ -129,6 +129,9 @@ class BattleService:
         # M6 任务脚本钩子：每帧 tick 末尾回调（None = 不启用，M1-M5 存量零影响）。
         # 返回值声明为 object 以兼容带返回值的回调（如 ScriptEngine.tick 返回触发 id 列表）。
         self.tick_hook: Callable[[BattleService], object] | None = None
+        # W7 战斗表现钩子（D5，沿用 tick_hook 先例）：fire/impact/destroy 三事件在
+        # 既有咽喉单点发出（None = 不启用，存量行为/测试零扰动；hook 异常不吞）。
+        self.combat_hook: Callable[[str, dict], None] | None = None
         # M7 自动交战：注入 dispatcher 后 FREE 机甲自动锁定射程内最近敌机甲
         # （None = 关闭，存量测试/直构战局零影响）。
         self.dispatcher: OrderDispatcher | None = None
@@ -297,6 +300,18 @@ class BattleService:
         self.projectiles.extend(build_projectiles(attacker, target, result, self._rng, self.projectile_speed_px_s))
         attacker.weapon.cd_remaining = attacker.weapon.cooldown_s
         attacker.heat.add_heat(attacker.weapon.heat_per_shot)
+        # W7 D5：fire 事件（弹丸入列后单点发出，起点/武器随载荷）。
+        if self.combat_hook is not None:
+            self.combat_hook(
+                "fire",
+                {
+                    "attacker_id": attacker.id,
+                    "weapon_name": weapon.name,
+                    "x": attacker.x,
+                    "y": attacker.y,
+                    "target_id": target.id,
+                },
+            )
         return True
 
     def nearest_enemy(self, mech: Unit) -> Unit | None:
@@ -491,14 +506,29 @@ class BattleService:
 
     def _resolve_impact(self, projectile: Projectile) -> None:
         target = self.mechs.get(projectile.target_id)
-        if target is None or not target.alive or not projectile.will_hit:
-            return
-        killed = target.apply_damage(projectile.location, projectile.damage)
-        # M4 技能成长：击杀归属开火方驾驶员（kills 只增不减）。
-        if killed:
-            attacker = self.mechs.get(projectile.attacker_id)
-            if attacker is not None and attacker.pilot is not None:
-                attacker.pilot.record_kill()
+        will_hit = target is not None and target.alive and projectile.will_hit
+        killed = False
+        if target is not None and will_hit:
+            killed = target.apply_damage(projectile.location, projectile.damage)
+            # M4 技能成长：击杀归属开火方驾驶员（kills 只增不减）。
+            if killed:
+                attacker = self.mechs.get(projectile.attacker_id)
+                if attacker is not None and attacker.pilot is not None:
+                    attacker.pilot.record_kill()
+        # W7 D5：impact 事件命中与否均发（表现层爆炸/尘土分流）；击毁追加 destroy。
+        if self.combat_hook is not None:
+            self.combat_hook(
+                "impact",
+                {
+                    "will_hit": will_hit,
+                    "impact_x": projectile.impact_x,
+                    "impact_y": projectile.impact_y,
+                    "damage": projectile.damage,
+                    "location": projectile.location,
+                },
+            )
+            if killed and target is not None:
+                self.combat_hook("destroy", {"target_id": target.id, "x": target.x, "y": target.y})
 
 
 def create_m1_battle(*, rng: ShotRng | None = None) -> BattleService:

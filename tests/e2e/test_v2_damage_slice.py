@@ -112,6 +112,10 @@ def test_damaged_variant_switch_in_battle(game: main_module.Game) -> None:
             break
     assert not enemy.alive
     assert px.alive  # 步骤 1 诱导点 40% + 敌方零星命中，仍在存活窗口内
+    # W7 FR-2.3：击毁后残骸火焰持续 2s（destroy 事件发射器）——烧尽后再取残骸像素，
+    # 火焰粒子不再覆盖（断言本身不变：残骸像素 = WRECK_COLOR）。
+    for _ in range(60):
+        main_module.run_frame(game, 0.05)  # 3.0s > 火焰 2.0s + 末粒寿命 0.45s
     # 残骸像素：敌机甲最终位置中心右偏 6px（避开两条交叉裂纹对角线）
     wx, wy = int(enemy.x) + 6, int(enemy.y)
     assert game.screen.get_at((wx, wy))[:3] == WRECK_COLOR[:3]

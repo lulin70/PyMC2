@@ -10,7 +10,10 @@ from __future__ import annotations
 import math
 
 from pymc2.presentation.projection import (
+    ALTITUDE_DEFAULT_PX,
     ALTITUDE_SCREEN_PX,
+    ALTITUDE_ZOOMIN_PX,
+    DEPTH_MIN_PX,
     ELEV_K,
     FOCAL_PX,
     GROUND_K,
@@ -108,3 +111,38 @@ class TestInverse:
         rx, ry = screen_to_world_iso(640, 360, 640.0, 360.0)
         assert math.isclose(rx, 640.0, abs_tol=1e-9)
         assert math.isclose(ry, 360.0, abs_tol=1e-9)
+
+
+class TestZoomAltitude:
+    """W7 三档缩放（D2/D3）：alt 参数化默认恒等 + 单调性 + 三档可视域钳制。"""
+
+    def test_u9_default_altitude_identity(self) -> None:
+        """U9：不传 altitude → 输出与显式现档逐值一致（存量期望不变）。"""
+        for y in (200.0, 360.0, 520.0):
+            for x in (400.0, 640.0, 800.0):
+                assert world_to_screen_iso(x, y, 640.0, 360.0) == world_to_screen_iso(
+                    x, y, 640.0, 360.0, altitude=ALTITUDE_SCREEN_PX
+                )
+                assert screen_to_world_iso(x, y, 640.0, 360.0) == screen_to_world_iso(
+                    x, y, 640.0, 360.0, altitude=ALTITUDE_SCREEN_PX
+                )
+        assert depth_at(420.0, 360.0) == depth_at(420.0, 360.0, ALTITUDE_SCREEN_PX)
+        assert scale_at(420.0, 360.0) == scale_at(420.0, 360.0, ALTITUDE_SCREEN_PX)
+
+    def test_u10_altitude_monotonic_scale(self) -> None:
+        """U10：同一 (y, cam_y)——alt 减小 → scale 增大（ZoomIn 更近，FR-1.4 语义）。"""
+        y, cam_y = 420.0, 360.0
+        scales = [scale_at(y, cam_y, alt) for alt in (ALTITUDE_ZOOMIN_PX, ALTITUDE_DEFAULT_PX, ALTITUDE_SCREEN_PX)]
+        assert scales[0] > scales[1] > scales[2]
+        depths = [depth_at(y, cam_y, alt) for alt in (ALTITUDE_ZOOMIN_PX, ALTITUDE_DEFAULT_PX, ALTITUDE_SCREEN_PX)]
+        assert depths[0] < depths[1] < depths[2]
+
+    def test_u11_three_altitude_viewport_clamp(self) -> None:
+        """U11：三档下北/南缘 scale 正常有效；近缘 depth 钳制生效（DEPTH_MIN_PX）。"""
+        cam_y = 360.0
+        for alt in (ALTITUDE_ZOOMIN_PX, ALTITUDE_DEFAULT_PX, ALTITUDE_SCREEN_PX):
+            assert scale_at(cam_y - 214.0, cam_y, alt) > 0  # 北缘（远）
+            assert scale_at(cam_y + 105.0, cam_y, alt) > 0  # 南缘（近）
+        # ZoomIn 档南向 1000px：depth 触底钳制（原版 NearPlane 语义，防 scale 爆炸）。
+        assert depth_at(cam_y + 1000.0, cam_y, ALTITUDE_ZOOMIN_PX) == DEPTH_MIN_PX
+        assert scale_at(cam_y + 1000.0, cam_y, ALTITUDE_ZOOMIN_PX) == FOCAL_PX / DEPTH_MIN_PX
