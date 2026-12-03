@@ -178,3 +178,5 @@
 | W6-S1 | P2 需求 | ✅ 完成（[W6_REQUIREMENTS_20261203.md](W6_REQUIREMENTS_20261203.md)：FR-1 战术地图（缩略图/视野框/敌我点/目标星标，映射误差 ≤2 tile）+ FR-2 信息窗口（8 部位护甲图数据源 MechChassis 现成/武器列表/受击同帧刷新）+ E1-E4 真实用户验收场景；非目标：地图点击跳相机、滚动按钮交互） |
 | W6-S2 | P3 技术设计 | ✅ 完成（[W6_DESIGN_20261203.md](W6_DESIGN_20261203.md)：槽位 fit 实测定案——两组件同槽 (4,556) 208×208 同槽互斥（D1，S1「dropteam 槽位侧」修正已回写需求 §6）；新模块 presentation/tactical_hud.py 四函数契约 + renderer 三集成点；缩略图 = _terrain smoothscale 一次烘焙（D2）；映射纯仿射误差构造性 ≤2 tile（D3）；刷新 = 每帧重绘零事件通道（D7）；E4 逐字节口径 = 差异 ⊆ 槽位矩形（D9）；CI 绿 [run 47053298240](https://github.com/lulin70/PyMC2/actions/runs/47053298240)） |
 | W6-S3 | P7 测试计划 | ✅ 完成（[W6_TEST_PLAN_20261203.md](W6_TEST_PLAN_20261203.md)：单元 16 + 集成 6（双投影×双面板态矩阵 + D9 回归钉）+ E2E 4 场景（E3 前置取消选中、E4 差异 ⊆ 槽位矩形）+ 覆盖率 ≥80% + 40 单位 ≤33ms） |
+| W6-S4 | P8 实现 | ✅ 完成（tactical_hud.py 新模块（bake/仿射/叠加/信息窗口四契约）+ renderer 集成（底图随地形烘焙、面板贴图→地图→槽位文字→信息窗口顺序、回退左下角）；实现修订 5 项留痕设计 §8（HEAD 枚举名/绘制顺序/bake y_offset/存量测试适配 3 处/E2E 口径落地）；四门禁绿 840 passed） |
+| W6-S5 | P9 测试执行（E2E 6 张 → docs/assets/uat_w6/） | ✅ 完成（覆盖率 99%；单元 16 + 集成 6 + E2E 4 全过；40 单位 avg 0.83ms / p95 0.94ms ≪33ms；目视验证通过；执行记录见测试计划 §6） |

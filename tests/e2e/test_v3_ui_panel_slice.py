@@ -412,6 +412,8 @@ def test_panel_slots_in_battle(game: main_module.Game) -> None:
     saved.append(save_screenshot(game.screen, "02_selected_dropteam_slot.png"))
 
     # --- 步骤 2：任务名 + RP 注入（run_frame 透传 game 字段，与 main 接线同路径）---
+    # W6 D1：选中态信息窗口覆盖同槽区（RP 官方槽位 (9,746) 在槽内）→ 先取消选中。
+    game.service.selected_ids = []
     game.mission_id = "m1"
     game.requisition_points = 120
     main_module.run_frame(game, 1 / 60)

@@ -520,12 +520,15 @@ class TestRendererPanel:
         assert pygame_context.get_at((415, 651))[:3] == PALETTE_COLOR[:3]
         # 任务/托管条：M + AUTO + 超额 +2 → compalette top 条带出现非底色像素
         assert _has_pixel_other_than(pygame_context, 991, 499, 160, 14, COMP_TOP_COLOR[:3])
-        # RP 槽位：透出战场区上的亮色文字（草地/路面基色远低于文字亮度）
-        assert _has_bright_pixel(pygame_context, 137, 698, 90, 16)
+        # RP 槽位：选中态下信息窗口覆盖同槽区（W6 D1）→ 此处不断言 RP；无选中段补验。
         # dropteam 槽 0 第 1 行（机甲 id）文字出现
         assert _has_pixel_other_than(pygame_context, 363, 577, 140, 14, PALETTE_COLOR[:3])
         # 槽 4（第 5 台选中）不绘制（4 dropteam 上限）→ 条带无文字亮像素（透出战场）
         assert not _has_bright_pixel(pygame_context, 975, 577, 140, 14)
+        # W6：无选中 → 信息窗口消失、战术地图回归槽位，RP 文字叠在地图上保持可读
+        service.selected_ids = []
+        renderer.render(service, 0, 0, requisition_points=77)
+        assert _has_bright_pixel(pygame_context, 137, 698, 90, 16)
 
     def test_slots_skip_when_content_absent(self, pygame_context: pygame.Surface, tmp_path: Path) -> None:
         renderer = Renderer(pygame_context, asset_pack=make_layout_pack(tmp_path))

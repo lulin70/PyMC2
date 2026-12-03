@@ -223,7 +223,7 @@ class TestVehicleSpriteRender:
 
         pygame.init()
         try:
-            screen = pygame.Surface((320, 320))
+            screen = pygame.Surface((320, 400))  # 高 400：W6 回退战术地图占左下 (8,184) 起，采样点避让
             battle = BattleService()
             vehicle = Vehicle("ev-01", Faction.ENEMY, 160.0, 160.0, hp=80)
             battle.add_mech(vehicle)

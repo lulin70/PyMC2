@@ -62,6 +62,13 @@ from pymc2.presentation.projection import (
     screen_to_world_iso,
     world_to_screen_iso,
 )
+from pymc2.presentation.tactical_hud import (
+    MINIMAP_SIZE_PX,
+    bake_minimap,
+    draw_info_window,
+    draw_minimap_overlay,
+    map_origin_with_panel,
+)
 from pymc2.services.battle_service import BattleService
 
 WINDOW_WIDTH_PX = 1280
@@ -396,6 +403,8 @@ class Renderer:
         self._mission_terrain = mission_terrain
         # W1 任务 2：HUD 目标面板（objectives 提供三分类目标状态）
         self._objectives = objectives
+        # W6 战术地图底图（D2）：随地形烘焙，_apply_terrain_surface 内重建。
+        self._minimap_base: pygame.Surface | None = None
         self._apply_terrain_surface(*self._build_terrain())
         self._decorations: tuple[Decoration, ...] = ()
         self._font: pygame.font.Font | None = None
@@ -696,6 +705,8 @@ class Renderer:
         行带透视缩放（_draw_terrain_iso）；top 恒等存量（逐字节一致）。"""
         self._terrain, self._terrain_y_offset = base, offset
         self._strip_cache.clear()  # 底图重建（含 W4 读档）→ 条带缓存失效
+        # W6 战术地图底图（D2）：取世界区（terrace 预留以下）一次降采样，随地形重建。
+        self._minimap_base = bake_minimap(base, y_offset=offset)
 
     def rebuild_terrain(self, elevation: ElevationGrid) -> None:
         """W4 读档：替换高程数据源并重烘焙地形表面（含 terrace/方向光，一次性开销）。"""
@@ -937,12 +948,16 @@ class Renderer:
         if self._panel is not None and self._layout is not None:
             self._draw_panel(
                 service,
+                cam_x,
+                cam_y,
                 auto_command=auto_command,
                 show_hints=show_hints,
                 mission_id=mission_id,
                 requisition_points=requisition_points,
             )
         else:
+            # W6 回退（D8）：地图先画（屏幕左下角），旧 HUD 状态行叠在其上保持可读。
+            self._draw_tactical_hud(service, cam_x, cam_y)
             self._draw_hud(service, auto_command=auto_command, show_hints=show_hints)
 
         # W1 任务 2：HUD 目标面板（左上角，覆盖地形层，始终可见）
@@ -966,6 +981,8 @@ class Renderer:
     def _draw_panel(
         self,
         service: BattleService,
+        cam_x: float,
+        cam_y: float,
         *,
         auto_command: bool,
         show_hints: bool,
@@ -975,12 +992,15 @@ class Renderer:
         """MC2 底部面板（Wave V3）：整块预合成贴图 + 官方文本槽位对齐的程序化文字。
 
         RP 槽位（[ResourcePoints]）、任务/托管条（compalette top）、dropteam 选中机甲
-        槽（前 4 台）、键位提示槽（[HelpText] 底对齐）。字体缺失时只贴面板不画文字。"""
+        槽（前 4 台）、键位提示槽（[HelpText] 底对齐）。字体缺失时只贴面板不画文字。
+        W6：面板贴图之后、槽位文字之前画战术地图（RP 官方槽位 (9,746) 落在地图区
+        内，文字保持可读）；信息窗口在 _draw_tactical_hud 内最后覆盖（D1 同槽互斥）。"""
         layout, panel = self._layout, self._panel
         if layout is None or panel is None:
             return
         origin_x, origin_y = layout.canvas_origin
         self.screen.blit(panel, (self._panel_offset[0] + origin_x, self._panel_offset[1] + origin_y))
+        self._draw_tactical_hud(service, cam_x, cam_y)
         if self._font is None:
             return
         # dropteam 槽位：选中机甲前 4 台逐槽 3 行（id / 火力姿态 / hull+heat）。
@@ -1028,6 +1048,42 @@ class Renderer:
             help_x, help_bottom = self._panel_pos(*layout.help_text_pos)
             hint = self._font.render("MOVE: ARROWS/WASD (HOLD=CONT) | FIRE: F | AUTO: Q", True, _LABEL_COLOR)
             self.screen.blit(hint, (help_x, help_bottom - hint.get_height()))
+
+    def _draw_tactical_hud(self, service: BattleService, cam_x: float, cam_y: float) -> None:
+        """W6 战术地图 + 信息窗口（同槽互斥，D1）：选中机甲时信息窗覆盖地图。
+
+        面板模式槽位 = panel_offset + fit (4,556)；回退模式 = 屏幕左下角（D8）。
+        视野框 = 屏幕 4 角 screen_to_world 逆变换（D4，top/iso 统一入口）。"""
+        if self._minimap_base is None:
+            return
+        if self._panel is not None and self._layout is not None:
+            origin = map_origin_with_panel(self._panel_offset)
+        else:
+            origin = (8, self.screen.get_height() - MINIMAP_SIZE_PX - 8)
+        width, height = self.screen.get_size()
+        corners = [
+            self.screen_to_world(float(sx), float(sy), cam_x, cam_y)
+            for sx, sy in ((0, 0), (width, 0), (width, height), (0, height))
+        ]
+        target = None
+        for uid in service.selected_ids:
+            mech = service.get(uid)
+            if mech is not None and mech.attack_target_id is not None:
+                candidate = service.get(mech.attack_target_id)
+                if candidate is not None and candidate.alive:
+                    target = candidate
+                    break
+        draw_minimap_overlay(
+            self.screen,
+            origin=origin,
+            base=self._minimap_base,
+            viewport_corners_world=corners,
+            units=list(service.mechs.values()),
+            target=target,
+        )
+        primary = service.selected
+        if isinstance(primary, Mech):  # 信息窗口仅机甲（Vehicle/Turret 无部位模型）
+            draw_info_window(self.screen, origin, primary, self._font)
 
     @staticmethod
     def _stance_text(unit: Unit) -> str:
