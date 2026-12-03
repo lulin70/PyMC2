@@ -12,7 +12,6 @@ import pytest
 from pymc2.domain.elevation import ELEVATION_MAX, ElevationGrid
 from pymc2.domain.entities.mech import MAP_SIZE_PX, MAP_TILES, TILE_SIZE_PX, Faction, Mech
 from pymc2.main import _apply_terrain, parse_args
-from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.renderer import (
     _CLIFF_SHADE_MAX,
     _CLIFF_SHADE_PER_LEVEL,
@@ -33,6 +32,16 @@ def _tinted(color: tuple[int, int, int], lift: int) -> tuple[int, int, int]:
     probe.fill(color)
     probe.fill((lift, lift, lift), special_flags=pygame.BLEND_RGB_ADD)
     return probe.get_at((0, 0))[:3]
+
+
+def _grad_lift(renderer: Renderer, tile: tuple[int, int], dx: int, dy: int) -> int:
+    """M2 六轮：顶点插值渐变提亮期望——从 renderer._vertex_tint 同源取样。
+
+    (dx, dy) = 采样点在 tile 内的世界偏移（顶面 blit 按世界 rect 采样提亮图）。"""
+    wx = tile[0] * TILE_SIZE_PX + dx
+    wy = tile[1] * TILE_SIZE_PX + dy
+    assert renderer._vertex_tint is not None
+    return renderer._vertex_tint.get_at((wx, wy)).r
 
 
 def _lit(color: tuple[int, int, int], add: int) -> tuple[int, int, int]:
@@ -146,7 +155,8 @@ class TestTerraceBake:
         shift = re * ELEVATION_STEP_PX
         sample_surface_y = round(hy * TILE_SIZE_PX - shift + TOP_OFFSET + 4)  # 顶面内（避开脚线 2px）
         assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, sample_surface_y))[:3] == _tinted(
-            _tile_color(hx, hy), round(_TINT_PER_LEVEL * re)
+            _tile_color(hx, hy),
+            _grad_lift(renderer, (hx, hy), 16, 4),  # M2 六轮：顶点插值渐变
         )
         flat = Renderer(screen)._terrain
         # 上移覆盖槽位（面顶 − 版面预留）原图 = 北邻纹理（shift 语义对照）
@@ -182,11 +192,12 @@ class TestTerraceBake:
         top_y = round(hy * TILE_SIZE_PX - re * ELEVATION_STEP_PX + TOP_OFFSET)
         # 顶面北缘 2px（原脚线位置）= 本 tile 纹理色（非亮脚线）
         assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, top_y + 1))[:3] == _tinted(
-            _tile_color(hx, hy), round(_TINT_PER_LEVEL * re)
+            _tile_color(hx, hy),
+            _grad_lift(renderer, (hx, hy), 16, 1),  # M2 六轮：顶点插值渐变
         )
         # 东缘（原侧缘暗条位置）= 本 tile 纹理色（非深色条）
         assert renderer._terrain.get_at((hx * TILE_SIZE_PX + TILE_SIZE_PX - 1, top_y + 16))[:3] == _tinted(
-            _tile_color(hx, hy), round(_TINT_PER_LEVEL * re)
+            _tile_color(hx, hy), _grad_lift(renderer, (hx, hy), TILE_SIZE_PX - 1, 16)
         )
 
     def test_south_cliff_band_drawn_when_south_lower(self, screen: pygame.Surface) -> None:
@@ -211,9 +222,9 @@ class TestTerraceBake:
         re_south = renderer._render_elevation((hx, hy + 1))  # 1.25
         band_surface_y = round((hy + 1) * TILE_SIZE_PX - re_south * ELEVATION_STEP_PX + TOP_OFFSET + 5)
         expected_tile = (hx, hy + 1)
-        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, band_surface_y))[:3] == _lit(
-            _tinted(_tile_color(*expected_tile), round(_TINT_PER_LEVEL * re_south)), tile_light_add(grid, expected_tile)
-        )
+        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, band_surface_y))[:3] == _tinted(
+            _tile_color(*expected_tile), _grad_lift(renderer, expected_tile, 16, 5)
+        )  # M2 六轮：方向光并入顶点插值图（_lit 均匀修正退役）
 
     def test_no_band_when_south_higher(self, screen: pygame.Surface) -> None:
         """南邻平滑更高 → 无崖壁：残条带被南邻（抬得更高）顶面覆盖。"""
@@ -224,9 +235,9 @@ class TestTerraceBake:
         # 南邻顶面版面区间 [y−re_south×STEP+TOP, +32)：取顶面内中点
         strip_surface_y = round((hy + 1) * TILE_SIZE_PX - re_south * ELEVATION_STEP_PX + TOP_OFFSET + 8)
         expected_tile = (hx, hy + 1)
-        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, strip_surface_y))[:3] == _lit(
-            _tinted(_tile_color(*expected_tile), round(_TINT_PER_LEVEL * re_south)), tile_light_add(grid, expected_tile)
-        )
+        assert renderer._terrain.get_at((hx * TILE_SIZE_PX + 16, strip_surface_y))[:3] == _tinted(
+            _tile_color(*expected_tile), _grad_lift(renderer, expected_tile, 16, 8)
+        )  # M2 六轮：方向光并入顶点插值图
 
     def test_map_south_edge_counts_as_ground(self, screen: pygame.Surface) -> None:
         """地图南缘（越界平滑值 0/低值）→ 边缘崖壁照画（本 tile 纹理拉伸 + W4 压暗）。"""

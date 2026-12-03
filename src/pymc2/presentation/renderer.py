@@ -129,8 +129,8 @@ _ROAD_FRAME_HORIZONTAL = 1
 
 # 环境点缀（纯装饰，不阻挡移动不参与命中）：确定性 seed 撒点，摧毁变体 V2 再接。
 Decoration = tuple[int, int, str]  # (tile_x, tile_y, kind)
-_DECORATION_COUNT = 60  # M2 五轮：密度对齐官方场景（15→60）
-_DECORATION_CLUSTERS = 12  # 簇心数（树丛/岩石簇分布）
+_DECORATION_COUNT = 120  # M2 六轮：视口内密度对齐官方场景（五轮 60 复检仍偏稀）
+_DECORATION_CLUSTERS = 24  # 簇心数（树丛/岩石簇分布）
 _DECORATION_CLUSTER_SIZE = 5  # 每簇成员数
 _DECORATION_SEED = 20261119
 _DECORATION_KINDS: tuple[str, ...] = ("tree", "jungle_tree", "jungle_tree_b", "dead_tree", "greenhouse")
@@ -266,8 +266,9 @@ def _apply_region_tint(surface: pygame.Surface, patch_px: int) -> None:
 
 
 # M2 四轮（原版复现）：连续 colormap 色相校准增益——Forest.jpg 均值 [63,61,29]
-# 对齐官方 ref_5 地面均值 [114,105,74] 的 per-channel 增益（一次性烘焙 LUT）。
-_BIOME_GAIN = (1.81, 1.72, 2.55)
+# 对齐官方 ref_5 地面均值 [116,105,72] 的 per-channel 增益（一次性烘焙 LUT；
+# 六轮复检实测我们 [99,89,65] → 全通道 ×1.17 再校准）。
+_BIOME_GAIN = (2.12, 2.03, 2.83)
 
 
 def _apply_biome_gain(surface: pygame.Surface) -> pygame.Surface:
@@ -282,6 +283,65 @@ def _apply_biome_gain(surface: pygame.Surface) -> pygame.Surface:
         lut.extend(min(255, round(i * gain)) for i in range(256))
     calibrated = image.point(lut)
     return pygame.image.frombuffer(calibrated.tobytes(), (width, height), "RGB")
+
+
+# M2 六轮（原版复现，terrtxm2.cpp resetDetailTexture）：detail 纹理 = colormap 本身，
+# 按世界坐标平铺 DetailTextureTilingFactor（mc2_01.fit = 30）次 alpha 叠加在拉伸层上
+# ——高频颗粒感来源；缺此层整图被行带放大十几倍成大块糊斑（六轮截图复检定案）。
+# 拉伸层另降为低频渐变（128² 往返）：高对比内容（树影）经行带 3-7× 放大成水平条纹，
+# 压成平滑大区块色渐变后由 detail 层提供全部高频质感（观感对齐 ref_5 细颗粒）。
+_DETAIL_TILING_FACTOR = 30.0
+_DETAIL_ALPHA = 200  # 平铺层叠加率（0..255），拉伸层仅余 ~22% 低频色渐变
+_STRETCH_BLUR_PX = 128  # 拉伸层低频化目标边长
+# 颗粒逐通道向均值收缩（官方 ref_5 std [28,18,10] 定标：全对比下 R 0.82 / G 0.25 /
+# B 0.18——六轮实测反推）。
+_DETAIL_CONTRAST = (0.82, 0.25, 0.18)
+_DECORATION_MAX_PX = 64  # 装饰放大封顶（TGL 源为多对象拼合图集，过度放大穿帮）
+
+
+def _apply_detail_tiles(surface: pygame.Surface) -> None:
+    """colormap 30× 平铺 detail 层（一次性烘焙成本）：整面缩到 step² 后逐格 alpha
+    blit 回全图（世界坐标对齐原版 UV = 世界偏移 × factor/mapside）。源图非无缝
+    → 奇数行列镜像翻转（边缘连续，消平铺接缝的块状感）。"""
+    width, height = surface.get_size()
+    step = max(1, round(width / _DETAIL_TILING_FACTOR))
+    chunk = pygame.transform.smoothscale(surface, (step, step))
+    chunk = _shrink_contrast(chunk, _DETAIL_CONTRAST)
+    chunk.set_alpha(_DETAIL_ALPHA)
+    flip_x = pygame.transform.flip(chunk, True, False)
+    flip_y = pygame.transform.flip(chunk, False, True)
+    flip_xy = pygame.transform.flip(chunk, True, True)
+    for iy, y in enumerate(range(0, height, step)):
+        for ix, x in enumerate(range(0, width, step)):
+            tile = chunk if not iy % 2 else flip_y
+            if ix % 2:
+                tile = flip_xy if iy % 2 else flip_x
+            surface.blit(tile, (x, y))
+
+
+def _shrink_contrast(surface: pygame.Surface, factors: tuple[float, float, float]) -> pygame.Surface:
+    """RGB 逐通道向自身均值收缩 factors（0=恒均值，1=不变；PIL LUT，烘焙期一次性）。"""
+    from PIL import Image, ImageStat
+
+    width, height = surface.get_size()
+    raw = pygame.image.tobytes(surface, "RGB")
+    image = Image.frombytes("RGB", (width, height), raw)
+    means = [round(v) for v in ImageStat.Stat(image).mean]
+    luts: list[int] = []
+    for channel in range(3):
+        factor = factors[channel]
+        mean = means[channel]
+        luts.extend(max(0, min(255, round(mean + (i - mean) * factor))) for i in range(256))
+    out = image.point(luts)
+    return pygame.image.frombuffer(out.tobytes(), (width, height), "RGB")
+
+
+def _apply_low_frequency_gradient(surface: pygame.Surface) -> None:
+    """拉伸层低频化（一次性烘焙成本）：缩到 _STRETCH_BLUR_PX² 再放大回原尺寸，
+    保留大区块色相渐变、去除会被行带放大的高频内容（水平条纹来源）。"""
+    width, height = surface.get_size()
+    small = pygame.transform.smoothscale(surface, (_STRETCH_BLUR_PX, _STRETCH_BLUR_PX))
+    surface.blit(pygame.transform.smoothscale(small, (width, height)), (0, 0))
 
 
 def _fill_road_dashes(
@@ -324,6 +384,8 @@ class Renderer:
         self._assets = asset_pack
         # P1-A 高程单一数据源（create_game 从 service.elevation 注入）；None = flat 语义。
         self._elevation = elevation
+        # M2 六轮：顶点插值提亮图（terrace 烘焙时构建；flat/未注入恒 None）。
+        self._vertex_tint: pygame.Surface | None = None
         # W3 斜投影：top 恒等存量（逐字节回归钉）；isometric 走 W5R 透视分支（仅渲染层，
         # 逻辑层世界坐标不变——设计 §1 依赖方向）。
         self._iso = projection == PROJECTION_ISO
@@ -397,15 +459,22 @@ class Renderer:
         offset = ELEVATION_MAX * ELEVATION_STEP_PX
         surface = pygame.Surface((MAP_SIZE_PX, MAP_SIZE_PX + offset))
         surface.blit(base, (0, offset))
+        tint_map = self._build_vertex_tint_map()
+        self._vertex_tint = tint_map  # 测试同源取样（顶点插值提亮的期望值基准）
         for tile_y in range(MAP_TILES):
             for tile_x in range(MAP_TILES):
                 # M2 五轮：渲染级平滑高程（顶点插值语义）——分数级 shift/高差/提亮，
                 # 单丘成缓坡；提亮 = round(PER_LEVEL×re) 逐 tile 连续（无档位台阶）。
                 e = self._render_elevation((tile_x, tile_y))
+                top_rect = pygame.Rect(tile_x * TILE_SIZE_PX, tile_y * TILE_SIZE_PX, TILE_SIZE_PX, TILE_SIZE_PX)
                 if e <= 0:
+                    # M2 六轮：平地 tile 若临丘（角点提亮 >0）也叠渐变提亮（不重画面，
+                    # 无位移）——丘缘渐变跨 tile 连续，无接缝。
+                    if self._tile_max_corner_elevation(tile_x, tile_y) > 0:
+                        grad = tint_map.subsurface((top_rect.x, top_rect.y, TILE_SIZE_PX, TILE_SIZE_PX))
+                        surface.blit(grad, top_rect.topleft, special_flags=pygame.BLEND_RGB_ADD)
                     continue
                 shift = e * ELEVATION_STEP_PX
-                top_rect = pygame.Rect(tile_x * TILE_SIZE_PX, tile_y * TILE_SIZE_PX, TILE_SIZE_PX, TILE_SIZE_PX)
                 # 同逻辑层内南邻平滑值更低 → 本面下缘补拉伸条带（连续坡面，消硬接缝）；
                 # 逻辑崖壁（南邻逻辑更低）走崖壁分支，不在此补。
                 south_same_level = grid.elevation_at((tile_x, tile_y + 1)) >= grid.elevation_at((tile_x, tile_y))
@@ -416,22 +485,13 @@ class Renderer:
                     face = pygame.transform.scale(face, (TILE_SIZE_PX, face_h))
                 face_y = round(top_rect.y - shift + offset)
                 surface.blit(face, (top_rect.x, face_y))
-                # 亮度合成一次完成：分数提亮（连续）+ W4 方向光（FR-1.1 逻辑语义，
-                # flat 恒 0 → 零 fill 逐字节回归钉延续）；负总量走 BLEND_SUB。
+                # 亮度合成（M2 六轮）：顶点插值渐变 = 高程提亮 + W4 方向光（两者并入
+                # _build_vertex_tint_map，逐 tile 均匀 fill 退役）；崖壁压暗保持逐 tile。
                 e_log = grid.elevation_at((tile_x, tile_y))
-                total_add = round(_TINT_PER_LEVEL * e) + tile_light_add(grid, (tile_x, tile_y))
-                if total_add > 0:
-                    surface.fill(
-                        (total_add, total_add, total_add),
-                        pygame.Rect(top_rect.x, face_y, TILE_SIZE_PX, face_h),
-                        special_flags=pygame.BLEND_RGB_ADD,
-                    )
-                elif total_add < 0:
-                    surface.fill(
-                        (-total_add, -total_add, -total_add),
-                        pygame.Rect(top_rect.x, face_y, TILE_SIZE_PX, face_h),
-                        special_flags=pygame.BLEND_RGB_SUB,
-                    )
+                grad = tint_map.subsurface((top_rect.x, top_rect.y, TILE_SIZE_PX, TILE_SIZE_PX))
+                if face_h != TILE_SIZE_PX:
+                    grad = pygame.transform.scale(grad, (TILE_SIZE_PX, face_h))
+                surface.blit(grad, (top_rect.x, face_y), special_flags=pygame.BLEND_RGB_ADD)
                 # M2 五轮（官方观感对齐）：脚线/侧缘暗条退役——平滑坡面已表达高度，
                 # 逐 tile 边缘标记在丘陵密布图上呈棋盘噪声；崖壁仅保留显著落差
                 # （平滑高差 ≥ 半 tile），阴影量随平滑高差（缓坡浅、陡坡深）。
@@ -473,6 +533,8 @@ class Renderer:
         sheet = assets.biome_sheet("grass")
         if sheet is not None:
             surface = _apply_biome_gain(pygame.transform.smoothscale(sheet, (panel_px, panel_px)))
+            _apply_low_frequency_gradient(surface)  # M2 六轮：拉伸层低频化（去行带条纹）
+            _apply_detail_tiles(surface)  # M2 六轮：detail 平铺层（高频颗粒，去大块糊斑）
             for tile_y in range(MAP_TILES):
                 for tile_x in range(MAP_TILES):
                     if tile_y == _ROAD_ROW or tile_x == _ROAD_COL:
@@ -762,6 +824,46 @@ class Renderer:
             if 0 <= x < MAP_TILES and 0 <= y < MAP_TILES:
                 cross += self._elevation.elevation_at((x, y))
         return (4 * center + cross) / 8.0
+
+    def _corner_elevation(self, corner_x: int, corner_y: int) -> float:
+        """顶点（tile 角点）平滑高程 = 相邻 4 tile 渲染高程均值（越界视为 0）。
+
+        原版逐顶点光照语义（quad.cpp 每顶点 lightRGB 线性插值）的插值基准：
+        corner (cx,cy) = tile (cx-1..cx, cy-1..cy) 四格交点。"""
+        total = 0.0
+        for ty in (corner_y - 1, corner_y):
+            for tx in (corner_x - 1, corner_x):
+                if 0 <= tx < MAP_TILES and 0 <= ty < MAP_TILES:
+                    total += self._render_elevation((tx, ty))
+        return total / 4.0
+
+    def _tile_max_corner_elevation(self, tile_x: int, tile_y: int) -> float:
+        """tile 四角点平滑高程最大值（平地临丘判定用）。"""
+        return max(self._corner_elevation(tile_x + dx, tile_y + dy) for dx in (0, 1) for dy in (0, 1))
+
+    def _build_vertex_tint_map(self) -> pygame.Surface:
+        """顶点插值提亮图（M2 六轮）：角点值 = round(_TINT_PER_LEVEL × 角点高程)
+        + 邻域 tile 方向光均值（原版 lightRGB 本为逐顶点语义，quad.cpp；W4 均匀
+        逐 tile fill 在缓坡上呈矩形亮暗块——六轮截图复检定案，并入渐变）。
+        角点网格 (MAP_TILES+1)² smoothscale 双线性放大到整幅。烘焙期一次性成本。
+        负总增量钳 0（ADD 图无负通道；背光暗部由崖壁 BLEND_SUB 表达）。"""
+        grid = self._elevation
+        assert grid is not None
+        grid_px = MAP_TILES + 1
+        small = pygame.Surface((grid_px, grid_px))
+        for corner_y in range(grid_px):
+            for corner_x in range(grid_px):
+                value = round(_TINT_PER_LEVEL * self._corner_elevation(corner_x, corner_y))
+                light_total = 0
+                count = 0
+                for ty in (corner_y - 1, corner_y):
+                    for tx in (corner_x - 1, corner_x):
+                        if 0 <= tx < MAP_TILES and 0 <= ty < MAP_TILES:
+                            light_total += tile_light_add(grid, (tx, ty))
+                            count += 1
+                value += round(light_total / count) if count else 0
+                small.set_at((corner_x, corner_y), (max(0, value),) * 3)
+        return pygame.transform.smoothscale(small, (MAP_SIZE_PX, MAP_SIZE_PX))
 
     def _elev_offset(self, tile: tuple[int, int], y: float, cam_y: float) -> int:
         """实体按所在 tile 高程的屏幕 y 上移量（P1-A terrace）。
@@ -1059,12 +1161,19 @@ class Renderer:
         if not self._decorations or self._assets is None:
             return
         for tile_x, tile_y, kind in self._decorations:
-            sprite = self._assets.scaled_environment_sprite(kind, _DECORATION_SIZE_PX)
+            wy = tile_y * TILE_SIZE_PX + TILE_SIZE_PX // 2
+            # M2 六轮：iso 下装饰随深度缩放（官方近大远小；固定 32px 在 3-7× 行带
+            # 放大的地面上成"小图标"）。top 投影 depth=1 尺寸不变（逐字节回归）。
+            # 封顶 _DECORATION_MAX_PX：TGL 装饰源为多对象拼合图集，过度放大暴露穿帮。
+            size = _DECORATION_SIZE_PX
+            if self._iso:
+                size = min(_DECORATION_MAX_PX, max(1, round(size * self._unit_depth_scale(wy, cam_y))))
+            sprite = self._assets.scaled_environment_sprite(kind, size)
             if sprite is None:
                 continue
             sx, sy = self.world_to_screen(
                 tile_x * TILE_SIZE_PX + TILE_SIZE_PX // 2,
-                tile_y * TILE_SIZE_PX + TILE_SIZE_PX // 2,
+                wy,
                 cam_x,
                 cam_y,
             )
