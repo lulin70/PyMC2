@@ -194,5 +194,5 @@
 | W7-S3 | P7 测试计划 | ✅ 完成（[W7_TEST_PLAN_20261203.md](W7_TEST_PLAN_20261203.md)：单元 20（CameraController 8 + projection alt 3 + 粒子 5 + 音频 4）+ 集成 8（三档拾取 ≤1 tile/缓存键/top 默认逐字节钉/combat_hook/帧预算劣化 ≤20%/存读回归）+ E2E 5 场景 + Phase 2 阶段级切片 6 张 + 覆盖率 ≥80%） |
 | W7-S4 | P8 实现 | ✅ 完成（新模块 camera_ctl/particles/audio + 存量改造 projection/renderer/battle_service/main；combat_hook 默认 None 零扰动 + FX 默认不注入 + altitude 默认参数恒等——存量 840 零语义改动；**873 passed** 四门禁绿；覆盖率 camera_ctl 100%/particles 91%/audio 84%；I6 实测满载 avg 3.04ms/P95 3.66ms ≪33ms；修订 6 项留痕设计 §6） |
 | W7-S5 | P9 测试执行（E2E 20 张 → docs/assets/uat_w7/ + Phase 2 阶段级切片） | ✅ 完成（880 passed 四门禁绿；覆盖率 camera_ctl 100%/particles 99%/audio 96%；满载 avg 2.65ms/P95 3.33ms ≪33ms；E2E 7 用例 + 20 张截图目视验证通过；Phase 2 切片通过；测试侧问题 5 例留痕测试计划 §7） |
-| W7-S6 | 收口（CI 绿灯 + 文档回写） | 待启动 |
-| **Gate** | **W7 收口门**：W7 DOD 全满足（FR-1~4 达成、四门禁绿、E2E 截图、Phase 2 切片通过、CI 绿灯、文档回写） | 待启动 → 通过后 W8-S1 启动（ABL 引擎 2.10 + 驾驶员界面 2.11） |
+| W7-S6 | 收口（CI 绿灯 + 文档回写） | ✅ 完成（远端绿灯 [run 47081173024](https://github.com/lulin70/PyMC2/actions/runs/47081173024)，2026-12-03 commit f8f4239；P10/P11 不适用决策沿用 §7.2；gap analysis §2.24/2.25/2.26 核销 + §2.8/2.9 补注 + Phase 2 勘漏行勾稽） |
+| **Gate** | **W7 收口门**：W7 DOD 全满足（FR-1~4 达成、四门禁绿 880 passed、E2E 20 张、Phase 2 切片通过、CI 绿灯、文档回写） | ✅ 通过 → **Phase 2（W3-W7 视觉还原）阶段收口** → W8-S1 待启动（ABL 引擎 2.10 + 驾驶员界面 2.11，M3 里程碑） |
