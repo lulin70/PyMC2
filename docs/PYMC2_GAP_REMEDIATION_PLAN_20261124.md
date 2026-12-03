@@ -190,7 +190,7 @@
 | 序 | 内容 | 状态 |
 |----|------|------|
 | W7-S1 | P1 需求分析 | ✅ 完成（[W7_REQUIREMENTS_20261203.md](W7_REQUIREMENTS_20261203.md)：FR-1 镜头（移除硬跟随对齐 MC2 无 follow-mech 实证 + 边缘滚动 + 中键平移 + 滚轮三档缩放对齐原版 1200/800/560wu）+ FR-2 特效（拖尾/爆炸/烟雾火焰全程序化 + 粒子池上限）+ FR-3 音频（≥4 类程序化合成 + 事件同帧触发 + dummy 静默降级 + M 键静音）+ E1-E5 真实用户场景；非目标：BGM/语音、无级缩放、跟随开关；S1 取证：相机现状 main.py L248-260 硬跟随、缩放接入点 projection.py alt 已参数化、键位冲突 WASD/方向键/F/Q/L/O/I 已占用；commit ef739dc，CI 绿 [run 47073441204](https://github.com/lulin70/PyMC2/actions/runs/47073441204)） |
-| W7-S2 | P3 技术设计 | 待启动 |
+| W7-S2 | P3 技术设计 | ✅ 完成（[W7_DESIGN_20261203.md](W7_DESIGN_20261203.md)：三新模块（camera_ctl/particles/audio）+ 三处存量改造；D1 移除硬跟随对齐原版 + D2 缩放=alt 三档（140/300/351.8px 对齐原版 560/1200/1407wu）+ D3 投影 altitude 参数化（默认参数保存量期望）+ D4 边缘滚动+中键平移（键位冲突避让）+ D5 BattleService 可选 combat_hook（默认 None 零改动，tick_hook 先例）+ D6 粒子池 512 上限/renderer 零默认耦合 + D7 程序化合成+惰性 mixer + D8 回归钉口径修订（默认构造逐字节）+ D9 minimap 零改造联动） |
 | W7-S3 | P7 测试计划 | 待启动 |
 | W7-S4 | P8 实现 | 待启动 |
 | W7-S5 | P9 测试执行（E2E → docs/assets/uat_w7/ + Phase 2 阶段级切片） | 待启动 |
