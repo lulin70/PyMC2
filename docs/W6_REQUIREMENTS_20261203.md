@@ -54,4 +54,5 @@
 
 - 数据源现成：MechChassis（MechLocation 8 部位 armor/structure）、service.mechs、renderer._terrain。
 - 布局：buttonlayout1280.fit 槽位（V3 面板管线复用）；官方槽位号以 S2 读 fit 定案。
+- **S2 修正留痕（2026-12-03）**：fit 实测 [InfoWindow] 与战术地图区同槽 (4,556) 208×208。FR-2.1「dropteam 槽位侧」修正为「与战术地图同槽互斥：选中时覆盖、无选中时地图回归（官方 tab 语义）」，见 [W6_DESIGN_20261203.md](W6_DESIGN_20261203.md) D1；E3 步骤前置取消选中。
 - 硬约束沿用计划 §2（四门禁 + E2E + 截图 + 留痕）。
