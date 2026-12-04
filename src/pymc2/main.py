@@ -474,6 +474,7 @@ def _quickload(game: Game) -> None:
         print(f"[PyMC2] 读档失败（{exc.code}）：{exc.detail}")
         return
     game.service = restore_battle(save, game.service._rng)
+    game.service.road_tiles = default_road_tiles()  # 2.23：读档后道路集合重注（注入式集合不入存档）
     _bind_combat_hook(game)  # W7 D5：读档重建 service 后 combat_hook 重挂（同帧双分发不悬空）
     game.service.terrain_changed_hook = game.renderer.rebuild_terrain  # 2.18：破坏重算回调重挂
     game.campaign = CampaignState.from_dict(save.campaign)
