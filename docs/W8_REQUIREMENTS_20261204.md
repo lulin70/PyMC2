@@ -11,15 +11,18 @@
   trans（状态迁移）语句 + 函数递归（栈帧 StackFrameHeader）+ 表达式求值（factor/term/
   simple-expression）；任务脚本 = **状态机**（ablrtn.cpp L1140-1149 getCurrentState/
   transState；transBack 返回态）。
-- **字节码**：脚本编译嵌入任务 pak（STATEMENT_MARKER 0x70 / ADDRESS_MARKER 0x71）。
+- **脚本载体（S2 PoC 修正 2026-12-04）**：ABL 脚本**不在任务 pak 内**——原版运行时从
+  missionPath 直接打开独立 .abl/.abx 文件（mission.cpp:2254/2279 + ablmc2.cpp:6454
+  File::open 回调；tut_01.fit [Script] `st ScenarioScript = "tut_01"` 佐证）；运行时
+  源文本编译进内存 codeBuffer（ABLi_preProcess），**无落盘字节码格式**——STATEMENT/
+  ADDRESS_MARKER（0x70/0x71）是内存映像标记（abldbug.cpp 断点用），初版需求此处误读
+  已修正。本地资产无 .abl/.abx → PoC 判定走计划 §4.5 退路：**语义文档手工重写**。
 - **宿主函数面**（code/ablmc2.cpp L6693 起）：**238 个内建函数**（getid/gettime/
   getenemycount/settarget/ordermoveto/objectcreate/setobjectivestatus/settimer/
   getglobalvalue/setsalvage/...，全清单已取证）+ 全局变量注册（ABLi_registerInteger/
   registerReal，ablrtn.cpp L1082-1105）。
-- **计划 §4 约束**：不逆向官方字节码——先做 DSL→字节码自编译器；失败退路 = 手工移植
-  20 个任务脚本。
-- **官方脚本样本**：本地资产仅 mc2_01.pak/fit + tut_01.pak/fit（脚本在 pak 内，S2 提取
-  实测；无独立 .abl 文件）。
+- **计划 §4 约束（PoC 后定案）**：「字节码逆向」前提证伪（无字节码）——复刻口径 =
+  按原版引擎语义手工重写任务脚本（准 ABL 源），FR-3 对照表以引擎语义推导序为基准。
 
 ### 1.2 原版驾驶员模型证据（code/warrior.h）
 - 三技能（L183-188）：MWS_PILOTING / MWS_SENSORS / MWS_GUNNERY（NUM_SKILLS=3）。
@@ -74,11 +77,16 @@
 - FR-2.4 复刻率留痕：P0 复刻率 100%、P1 复刻率 100%（清单内）；全量 238 复刻率在
   设计文档落数字（不做全量为明示决策，非缺陷）。
 
-### FR-3 mc2_01 事件链复刻验证
-- FR-3.1 mc2_01 的增援/计时器/目标链逻辑以准 ABL 重写（脚本源同 S2 提取的逻辑结构）。
-- FR-3.2 时序断言：事件触发 tick 顺序与原版脚本逻辑推导顺序一致（每事件误差 ≤1 tick，
-  引擎 30FPS tick 口径）；结果留对照表（事件 → 原 tick 序 → PyMC2 tick 序 → PASS）。
-- FR-3.3 tut_01 作为第二样本（脚本结构不同则加验，结构同则并入 FR-3.2 表）。
+### FR-3 mc2_01 事件链复刻验证（PoC 后口径定案：语义手工重写）
+- FR-3.1 mc2_01 增援/计时器/目标链以准 ABL 重写；脚本逻辑依据 = 原版引擎语义
+  （ablmc2.cpp 宿主函数行为 + mission.cpp 装载流程）+ .fit 任务布置实测数据
+  （单位/目标/触发点均在 fit/pak 可提取）；无官方脚本文本 → 逐条对照项标注
+  「语义推导」来源，复刻程度诚实可审计。
+- FR-3.2 时序断言：重写脚本在 PyMC2 的事件触发 tick 序 == 需求期推导的原版事件序
+  （每事件误差 ≤1 tick，30FPS tick 口径）；结果留对照表（事件 → 推导序 → PyMC2 序 → PASS）。
+- FR-3.3 tut_01 作为第二样本（结构不同则加验，同则并入 FR-3.2 表）。
+- FR-3.4 FR-2.1「P0=任务实际用到」修正为：P0 = 重写脚本用到的宿主函数（重写完成后
+  S2 定清单）。
 
 ### FR-4 驾驶员分配界面（2.11，6 人天口径）
 - FR-4.1 技能面板：三技能（piloting/sensors/gunnery，对齐 warrior.h L184-186）× 五军衔

@@ -207,7 +207,7 @@ code/warrior.h 三技能五档），官方资产 mc2_01/tut_01 两任务在 ~/.p
 | 序 | 内容 | 状态 |
 |----|------|------|
 | W8-S1 | P1 需求分析 | ✅ 完成（[W8_REQUIREMENTS_20261204.md](W8_REQUIREMENTS_20261204.md)：FR-1 准 ABL 解释器（语句面对照 ablexec.h 逐条可审计 + 状态机对齐 transState）+ FR-2 宿主函数分级复刻（P0=任务实际用/P1≤15 个，未复刻调用显式报错——复刻边界可审计）+ FR-3 mc2_01 事件链时序对照表（≤1 tick 误差）+ FR-4 三技能×五军衔拖拽分配（对齐 warrior.h MWS_PILOTING/SENSORS/GUNNERY + GREEN→ACE，≥50 采样命中率闭环）+ E1-E5 + Phase 3 切片预告；非目标：字节码逆向/238 全量/特伤技能） |
-| W8-S2 | P3 技术设计 | 待启动 |
+| W8-S2 | P3 技术设计 | ✅ 完成（[W8_DESIGN_20261204.md](W8_DESIGN_20261204.md)：**S2 PoC 关键判定——pak 内无 ABL 脚本**（原版源文本内存编译无落盘字节码，mission.cpp:2254 证据；计划 §4「字节码」前提证伪 → 语义手工重写口径，需求 §1.1/FR-3 修正留痕）；D1 AST 直解释 + D2 语句面对照表（ablexec.h 逐条可审计，数组/结构体明示不做）+ D3 FSM 对齐 transState + D4 宿主函数注册表签名校验（P0≥15 项/未注册显式报错）+ D5 Pilot 三技能五档（rank=配置/双计数=成长，1/3 实消费诚实留痕）+ D6 R 键面板 + D7 重写脚本对照表逐条标来源 + D8 每帧 ≤1ms） |
 | W8-S3 | P7 测试计划 | 待启动 |
 | W8-S4 | P8 实现 | 待启动 |
 | W8-S5 | P9 测试执行（E2E → docs/assets/uat_w8/ + Phase 3 阶段级切片） | 待启动 |
