@@ -44,9 +44,11 @@ from pymc2.domain.entities.turret import Turret
 from pymc2.domain.entities.unit import Unit
 from pymc2.domain.scripting.objective import ObjectiveSet, ObjectiveStatus, ObjectiveType  # W1 HUD
 from pymc2.domain.systems.ballistic import Projectile
+from pymc2.domain.terrain_rules import ROAD_COL, ROAD_ROW, water_tiles_from_grid
 from pymc2.infrastructure.mc2_assets import MC2AssetPack
 from pymc2.infrastructure.mesh_render import WALK_PHASE_COUNT, mech_shadow_surface
 from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak 纹理映射数据源
+from pymc2.presentation.anim_clock import AnimationClock
 from pymc2.presentation.lighting import tile_light_add
 from pymc2.presentation.projection import (
     ALTITUDE_SCREEN_PX,
@@ -83,8 +85,19 @@ _GRASS_BASE = (58, 96, 44)
 _GRASS_VARIATION = 12
 _ROAD_COLOR = (72, 72, 76)
 _ROAD_DASH_COLOR = (110, 110, 116)
-_ROAD_ROW = 10
-_ROAD_COL = 25
+# W9 统一：道路十字常量上提 terrain_rules（2.23 is_road_tile 单一来源），此处别名沿用。
+_ROAD_ROW = ROAD_ROW
+_ROAD_COL = ROAD_COL
+
+# 2.12 水域动画（M1）：4 帧循环 250ms；程序化回退色的 4 档明度步进。
+WATER_FRAME_COUNT = 4
+WATER_FRAME_INTERVAL_MS = 250
+_WATER_FALLBACK_BASE = (44, 84, 150)
+_WATER_FALLBACK_STEP = 12
+# 2.17 热量条动画（M1）：显示值 200ms 线性插值；shutdown 闪烁 2 帧 250ms（2Hz）。
+HEAT_LERP_MS = 200
+SHUTDOWN_BLINK_FRAMES = 2
+SHUTDOWN_BLINK_INTERVAL_MS = 250
 
 _MECH_SIZE_PX = 24
 # W5R 资产帧基准：机甲 TGA 帧统一缩到 64px 后由深度比 ratio 缩放
@@ -420,8 +433,20 @@ class Renderer:
         self._last_cam: tuple[float, float] = (0.0, 0.0)
         # W1 任务 1：pak 纹理映射（mission_terrain.terrain.tiles 提供 texture_id + terrain_type）
         self._mission_terrain = mission_terrain
+        # 2.12 水域 tile 集合（pak water 旗标 / terrain_type / 高度 0+色带回退统一判定；
+        # 无 pak → 空集 → 渲染零改动）。
+        self._water_tiles = (
+            water_tiles_from_grid(mission_terrain.terrain) if mission_terrain is not None else frozenset()
+        )
+        self._water_frames: tuple[pygame.Surface, ...] | None = None
+        self._water_fallback_frames: dict[int, pygame.Surface] = {}
         # W1 任务 2：HUD 目标面板（objectives 提供三分类目标状态）
         self._objectives = objectives
+        # 2.17 热量条显示值（unit id → lerp 平滑值，AnimationClock 驱动）。
+        self._heat_display: dict[str, float] = {}
+        # M1 渲染层唯一时间时钟（main.run_frame 经 advance_animation 注入 dt；
+        # 测试确定性注入）。
+        self._clock = AnimationClock()
         # W6 战术地图底图（D2）：随地形烘焙，_apply_terrain_surface 内重建。
         self._minimap_base: pygame.Surface | None = None
         self._apply_terrain_surface(*self._build_terrain())
@@ -737,6 +762,82 @@ class Renderer:
         """W7 特效层注入（D6）：None（默认）→ 渲染输出与存量逐字节一致。"""
         self._particle_layer = layer
 
+    def advance_animation(self, dt_ms: float) -> None:
+        """M1 渲染层唯一时钟推进（main.run_frame 传入帧 dt；测试确定性注入）。
+
+        暂停（2.16）时不调用 → 水域/热量/闪烁动画与战局同步冻结。
+        """
+        self._clock.advance(dt_ms)
+
+    @property
+    def clock(self) -> AnimationClock:
+        """M1 时钟（测试/调试观察用；推进一律走 advance_animation 单点）。"""
+        return self._clock
+
+    def water_frame_index(self) -> int:
+        """2.12 水域当前帧号（frame_loop(4, 250)；测试断言帧切换计时用）。"""
+        return self._clock.frame_loop(WATER_FRAME_COUNT, WATER_FRAME_INTERVAL_MS)
+
+    def shutdown_blink_on(self) -> bool:
+        """2.17 shutdown 闪烁相位（frame_loop(2, 250) == 0 时可见 → 2Hz）。"""
+        return self._clock.frame_loop(SHUTDOWN_BLINK_FRAMES, SHUTDOWN_BLINK_INTERVAL_MS) == 0
+
+    def heat_shown(self, unit_id: str, actual_heat: float) -> float:
+        """2.17 热量条显示值：clock.lerp 200ms 线性平滑（收敛不超调）。"""
+        shown = self._clock.lerp(f"heat:{unit_id}", actual_heat, HEAT_LERP_MS)
+        self._heat_display[unit_id] = shown
+        return shown
+
+    def _water_frame_surface(self, frame: int) -> pygame.Surface | None:
+        """水域当前帧 surface：资产 water 族池 4 帧循环；无资产 → 程序化 4 档明度
+        蓝色 tile（确定性动画）。返回 None = 无可绘帧（水域层跳过）。"""
+        assets = self._assets
+        if assets is not None:
+            if self._water_frames is None:
+                pool = assets.ground_pool("water")
+                self._water_frames = tuple(
+                    pygame.transform.smoothscale(surface, (TILE_SIZE_PX, TILE_SIZE_PX))
+                    if surface.get_size() != (TILE_SIZE_PX, TILE_SIZE_PX)
+                    else surface
+                    for surface in pool
+                )
+            frames = self._water_frames
+            if frames:
+                return frames[frame % len(frames)]
+            return None
+        cached = self._water_fallback_frames.get(frame)
+        if cached is None:
+            step = (frame % WATER_FRAME_COUNT) * _WATER_FALLBACK_STEP
+            cached = pygame.Surface((TILE_SIZE_PX, TILE_SIZE_PX))
+            cached.fill(
+                (
+                    min(255, _WATER_FALLBACK_BASE[0] + step),
+                    min(255, _WATER_FALLBACK_BASE[1] + step),
+                    min(255, _WATER_FALLBACK_BASE[2] + step),
+                )
+            )
+            self._water_fallback_frames[frame] = cached
+        return cached
+
+    def _draw_water_tiles(self, cam_x: float, cam_y: float) -> None:
+        """2.12 水域 tile 逐帧绘制（M1）：地形层之上、装饰/单位之下；视口裁剪 +
+        高程同步（水域恒低地）。空集零 blit → 存量渲染逐字节不变。"""
+        if not self._water_tiles:
+            return
+        surface = self._water_frame_surface(self.water_frame_index())
+        if surface is None:
+            return
+        half = TILE_SIZE_PX // 2
+        blit = self.screen.blit
+        for tile_x, tile_y in self._water_tiles:
+            wx = tile_x * TILE_SIZE_PX + half
+            wy = tile_y * TILE_SIZE_PX + half
+            sx, sy = self.world_to_screen(wx, wy, cam_x, cam_y)
+            if sx < -TILE_SIZE_PX or sy < -TILE_SIZE_PX or sx > WINDOW_WIDTH_PX or sy > WINDOW_HEIGHT_PX:
+                continue  # 视口外裁剪（水域集合有限，逐 tile 判定成本可忽略）
+            sy -= self._elev_offset((tile_x, tile_y), float(wy), cam_y)
+            blit(surface, (sx - half, sy - half))
+
     @property
     def last_cam(self) -> tuple[float, float]:
         """最近一帧 render 的相机 top-left（W7 粒子层世界→屏幕换算输入）。"""
@@ -960,13 +1061,15 @@ class Renderer:
         show_hints: bool = True,
         mission_id: str | None = None,
         requisition_points: int | None = None,
+        paused: bool = False,
     ) -> None:
-        """绘制一帧：地形 → 移动标记 → 弹丸 → 机甲（按 y 排序，血条/选中框）→ 攻击高亮 → 框选矩形 → UI。
+        """绘制一帧：地形 → 水域动画 → 移动标记 → 弹丸 → 机甲（按 y 排序，血条/选中框）→ 攻击高亮 → 框选矩形 → UI。
 
         auto_command：托管激活时状态行/任务条追加 ``AUTO: ON``；show_hints：追加键位
         提示（``--demo`` 自动演示传 False——A 托管提示对无人交互模式无意义）；
         mission_id/requisition_points：V3 面板槽位内容（默认 None → 槽位不画，存量
         调用零改动）。面板可用时槽位化呈现，否则维持现状 HUD（逐字节不变）。
+        paused（2.16）：状态行/任务条追加 ``PAUSED``（默认 False，存量调用零改动）。
         W7：粒子层已注入（set_particle_layer）时在场景尾段、UI 之前绘制特效
         （UI 像素不被覆盖）；默认 None → 输出与存量逐字节一致（D6/D8）。
         """
@@ -976,6 +1079,7 @@ class Renderer:
         else:
             self.screen.fill(_GRASS_BASE)
             self.screen.blit(self._terrain, (-int(cam_x), -int(cam_y) - self._terrain_y_offset))
+        self._draw_water_tiles(cam_x, cam_y)
         self._draw_decorations(cam_x, cam_y)
         for uid in service.selected_ids:
             mech = service.get(uid)
@@ -1008,11 +1112,12 @@ class Renderer:
                 show_hints=show_hints,
                 mission_id=mission_id,
                 requisition_points=requisition_points,
+                paused=paused,
             )
         else:
             # W6 回退（D8）：地图先画（屏幕左下角），旧 HUD 状态行叠在其上保持可读。
             self._draw_tactical_hud(service, cam_x, cam_y)
-            self._draw_hud(service, auto_command=auto_command, show_hints=show_hints)
+            self._draw_hud(service, auto_command=auto_command, show_hints=show_hints, paused=paused)
 
         # W1 任务 2：HUD 目标面板（左上角，覆盖地形层，始终可见）
         self._draw_objectives()
@@ -1042,6 +1147,7 @@ class Renderer:
         show_hints: bool,
         mission_id: str | None,
         requisition_points: int | None,
+        paused: bool = False,
     ) -> None:
         """MC2 底部面板（Wave V3）：整块预合成贴图 + 官方文本槽位对齐的程序化文字。
 
@@ -1076,12 +1182,14 @@ class Renderer:
                         self._font.render(line, True, _LABEL_COLOR),
                         (slot_x + _PANEL_SLOT_PAD_X, slot_y + _PANEL_SLOT_PAD_Y + line_index * _PANEL_LINE_STEP),
                     )
-        # 任务/托管条：compalette top 槽位（任务名 + AUTO + 超额选中计数）。
+        # 任务/托管条：compalette top 槽位（任务名 + AUTO + PAUSED + 超额选中计数）。
         strip_parts: list[str] = []
         if mission_id:
             strip_parts.append(f"M:{mission_id}")
         if auto_command:
             strip_parts.append("AUTO: ON")
+        if paused:
+            strip_parts.append("PAUSED")
         if len(selected_mechs) > _DROPTEAM_SLOT_COUNT:
             strip_parts.append(f"+{len(selected_mechs) - _DROPTEAM_SLOT_COUNT}")
         if strip_parts and layout.compalette_top_pos is not None:
@@ -1137,7 +1245,10 @@ class Renderer:
         )
         primary = service.selected
         if isinstance(primary, Mech):  # 信息窗口仅机甲（Vehicle/Turret 无部位模型）
-            draw_info_window(self.screen, origin, primary, self._font)
+            # 2.17 热量条动画（M1）：显示值 lerp 200ms 平滑；shutdown 闪烁 2Hz（250ms 相位）。
+            heat_value = self.heat_shown(primary.id, primary.heat.heat)
+            blink_on = (not primary.heat.shutdown_active) or self.shutdown_blink_on()
+            draw_info_window(self.screen, origin, primary, self._font, heat_value=heat_value, heat_blink=blink_on)
 
     @staticmethod
     def _stance_text(unit: Unit) -> str:
@@ -1327,8 +1438,11 @@ class Renderer:
         sx1, sy1 = self.world_to_screen(max(x0, x1), max(y0, y1), cam_x, cam_y)
         pygame.draw.rect(self.screen, _SELECTION_COLOR, pygame.Rect(sx0, sy0, sx1 - sx0, sy1 - sy0), 1)
 
-    def _draw_hud(self, service: BattleService, *, auto_command: bool = False, show_hints: bool = True) -> None:
-        """底部状态行：火力姿态（含警戒/关机）、热量、选中列表、托管状态（AUTO: ON）与键位提示。"""
+    def _draw_hud(
+        self, service: BattleService, *, auto_command: bool = False, show_hints: bool = True, paused: bool = False
+    ) -> None:
+        """底部状态行：火力姿态（含警戒/关机）、热量、选中列表、托管状态（AUTO: ON）、
+        暂停标记（PAUSED）与键位提示。"""
         if self._font is None:
             return
         primary = service.selected
@@ -1356,6 +1470,8 @@ class Renderer:
                 text += " | NO LOS"
         if auto_command:
             text += " | AUTO: ON"
+        if paused:
+            text += " | PAUSED"
         if show_hints:
             # pygame 内置字体无 CJK 字形，提示行用 ASCII 保证可渲染（中文键位说明见 README）。
             # W7（D9）：追加 M 静音与滚轮缩放提示（与面板模式共用 _HINT_TEXT）。

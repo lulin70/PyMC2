@@ -54,6 +54,7 @@ from pymc2.domain.systems.ballistic import (
     build_projectiles,
     resolve_shot,
 )
+from pymc2.domain.terrain_rules import ROAD_SPEED_MULTIPLIER
 
 if TYPE_CHECKING:
     from pymc2.services.order_dispatcher import OrderDispatcher
@@ -118,6 +119,7 @@ class BattleService:
         rng: ShotRng | None = None,
         projectile_speed_px_s: float = DEFAULT_PROJECTILE_SPEED_PX_S,
         elevation: ElevationGrid | None = None,
+        road_tiles: frozenset[tuple[int, int]] | None = None,
     ) -> None:
         self.mechs: dict[str, Unit] = {}  # P2 泛化：字段名保留（存量调用零改动），值为任意 Unit
         self.projectiles: list[Projectile] = []
@@ -126,6 +128,10 @@ class BattleService:
         self.projectile_speed_px_s = projectile_speed_px_s
         # P1-A 高程：缺省全零平面（flat 快路径，移动/渲染与存量零差异）。
         self.elevation: ElevationGrid = elevation if elevation is not None else ElevationGrid.flat()
+        # 2.23 道路加速：道路 tile 集合注入（None = 无道路加成，存量移动数学逐字节
+        # 不变——回归钉前提）。判定规则统一走 terrain_rules.is_road_tile（pak
+        # terrain_type 优先 / 十字回退），组合根按地图布局注入集合。
+        self.road_tiles: frozenset[tuple[int, int]] | None = road_tiles
         # M6 任务脚本钩子：每帧 tick 末尾回调（None = 不启用，M1-M5 存量零影响）。
         # 返回值声明为 object 以兼容带返回值的回调（如 ScriptEngine.tick 返回触发 id 列表）。
         self.tick_hook: Callable[[BattleService], object] | None = None
@@ -211,22 +217,31 @@ class BattleService:
         return delta <= CLIMB_MAX_DELTA
 
     def _climb_multiplier(self, mech: Unit, target: tuple[float, float], dt: float) -> float:
-        """P1-A 上坡步进耗时加成：本帧将进入 tile 高于当前 tile 时耗时 ×CLIMB_COST_PER_LEVEL^Δ
-        （即步长速度取倒数 1/1.5^Δ，上坡变慢；下坡/平地 ×1.0 不加速）。
+        """本帧移动步长加成（2.23 同点接入道路系数 + P1-A 上坡耗时加成，乘法复合）。
 
-        以基础速度预测进入 tile（_predicted_move_pos，与 Mech._advance_move 同式），
-        Δ≤0（平地/下坡）或仍在 tile 内 → ×1.0；flat 快路径恒 1.0（存量零改动）。
+        - 道路（2.23）：所在 tile ∈ road_tiles → ×ROAD_SPEED_MULTIPLIER（96 → 120
+          px/s 基线；按当前 tile 判定——道路全程提速，非仅进格帧；road_tiles=None
+          恒不生效，存量零改动）；
+        - 高程（P1-A）：本帧将进入 tile 高于当前 tile 时耗时 ×CLIMB_COST_PER_LEVEL^Δ
+          （即步长速度取倒数 1/1.5^Δ，上坡变慢；下坡/平地 ×1.0 不加速）。
+
+        高程以基础速度预测进入 tile（_predicted_move_pos，与 Mech._advance_move
+        同式），Δ≤0（平地/下坡）或仍在 tile 内 → ×1.0；flat 快路径跳过预测
+        （道路系数照常——2.23 道路多在平地，让路预测同源同式不漂移）。
         """
+        multiplier = 1.0
+        if self.road_tiles and mech.tile in self.road_tiles:
+            multiplier *= ROAD_SPEED_MULTIPLIER
         grid = self.elevation
         if grid.is_flat():
-            return 1.0
+            return multiplier
         entered = _tile_of(*_predicted_move_pos(mech, target, 1.0, dt))
         if entered == mech.tile:
-            return 1.0
+            return multiplier
         delta = grid.elevation_at(entered) - grid.elevation_at(mech.tile)
         if delta <= 0:
-            return 1.0
-        return 1.0 / CLIMB_COST_PER_LEVEL**delta
+            return multiplier
+        return multiplier / CLIMB_COST_PER_LEVEL**delta
 
     def set_fire_mode(self, mech_id: str, mode: FireMode) -> bool:
         """设置火力姿态（HOLD 后 fire_at 被拒绝直至恢复 FREE）。"""

@@ -33,7 +33,10 @@ WORLD_UNITS_PER_VERTEX = 128.0  # Terrain.cpp:76（两顶点间距 = 一 tile �
 _POSTCOMP_VERTEX_SIZE = 32  # Vertex.h PostcompVertex（16 字节对齐）
 _ELEVATION_OFFSET = 12  # vertexNormal 3×f32 之后的 elevation f32
 _TEXTURE_DATA_OFFSET = 16  # textureData u32（W1 任务 1：pak 纹理索引）
-_TERRAIN_TYPE_OFFSET = 20  # terrainType u32（W1 任务 1：地形类型枚举）
+_TERRAIN_TYPE_OFFSET = 24  # terrainType u32（Vertex.h 布局勘误：20-23 为 localRGBLight，
+# 24-27 才是 terrainType——P3_DESIGN §1.2 + pak_fixture `<3f f III 4B>` 字节布局实证；
+# W1 误读 20，因实测字段恒零未暴露）
+_WATER_FLAG_OFFSET = 29  # selected/water/shadow/highlighted 4×u8 的 water 位（2.12 水域判定）
 _TERRAIN_PACKET = 0
 _OBJECTS_PACKET = 1
 _OBJECT_RECORD_SIZE = 40  # 10×i32（含 2 个 padding long，objmgr.cpp:811-824）
@@ -59,15 +62,17 @@ class MissionPakError(ValueError):
 
 @dataclass(frozen=True)
 class TerrainTile:
-    """单个地形 tile 完整属性（左上顶点）：高程 + pak 纹理索引 + 地形类型。
+    """单个地形 tile 完整属性（左上顶点）：高程 + pak 纹理索引 + 地形类型 + 水域旗标。
 
     W1 任务 1：textureData u32@16 → Textures/64/*.tga 查表（triple fallback）；
-    terrainType u32@20 → 回退族推断（实测 mc2_01.pak 分布后确定映射）。
+    terrainType u32@24 → 回退族推断（实测 mc2_01.pak 分布后确定映射）；
+    water u8@29 → 官方水域位（W9 2.12 水域动画判定源，缺省 False 存量兼容）。
     """
 
     elevation: float  # 米级高程（原 f32@12）
     texture_id: int | None  # textureData u32@16（None=全零 fallback）
-    terrain_type: int | None  # terrainType u32@20（None=未定义）
+    terrain_type: int | None  # terrainType u32@24（None=未定义）
+    water: bool = False  # water u8@29（官方水域旗标；W9 2.12）
 
 
 @dataclass(frozen=True)
@@ -153,7 +158,8 @@ def load_mission_pak(path: Path) -> MissionTerrain:
 def _parse_terrain(blob: bytes) -> TerrainGrid:
     """PostcompVertex 数组 → TerrainGrid（每 tile 取左上顶点 TerrainTile）。
 
-    W1 任务 1：解析 textureData u32@16 + terrainType u32@20（全零→None 回退）。
+    W1 任务 1：解析 textureData u32@16 + terrainType u32@24（全零→None 回退）；
+    W9 2.12：water u8@29 旗标（非零→True）。
     """
     if len(blob) % _POSTCOMP_VERTEX_SIZE != 0:
         raise MissionPakError(f"terrain packet size {len(blob)} not a multiple of {_POSTCOMP_VERTEX_SIZE}")
@@ -162,19 +168,22 @@ def _parse_terrain(blob: bytes) -> TerrainGrid:
     if side * side != vertex_count or side < 2:
         raise MissionPakError(f"terrain vertex count {vertex_count} is not a square >= 2x2")
 
-    # 解析所有顶点属性（elevation + textureData + terrainType）
+    # 解析所有顶点属性（elevation + textureData + terrainType + water 旗标）
     tiles_data: list[TerrainTile] = []
     for index in range(vertex_count):
         offset = index * _POSTCOMP_VERTEX_SIZE
         (elevation,) = struct.unpack_from("<f", blob, offset + _ELEVATION_OFFSET)
         (texture_data,) = struct.unpack_from("<I", blob, offset + _TEXTURE_DATA_OFFSET)  # u32
         (terrain_type_raw,) = struct.unpack_from("<I", blob, offset + _TERRAIN_TYPE_OFFSET)  # u32
+        water_flag = blob[offset + _WATER_FLAG_OFFSET] != 0  # u8（水域位）
 
         # 全零字段 → None（triple fallback 由 mc2_assets.py + renderer.py 处理）
         texture_id = texture_data if texture_data != 0 else None
         terrain_type = terrain_type_raw if terrain_type_raw != 0 else None
 
-        tiles_data.append(TerrainTile(elevation=elevation, texture_id=texture_id, terrain_type=terrain_type))
+        tiles_data.append(
+            TerrainTile(elevation=elevation, texture_id=texture_id, terrain_type=terrain_type, water=water_flag)
+        )
 
     # tile = 左上顶点：tiles/边 = side − 1（dterrain.h TILESPERSIDE）
     tiles = tuple(tuple(tiles_data[row * side + col] for col in range(side - 1)) for row in range(side - 1))

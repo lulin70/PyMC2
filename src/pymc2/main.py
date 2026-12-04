@@ -31,7 +31,7 @@ import math
 import os
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -47,6 +47,7 @@ from pymc2.domain.scripting.mission_script import (
     ScriptEngine,
     load_mission_script,
 )
+from pymc2.domain.terrain_rules import default_road_tiles
 from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
 from pymc2.presentation.audio import AudioBus
 from pymc2.presentation.camera_ctl import CameraController
@@ -70,6 +71,11 @@ _SAVE_SERVICE = SaveService()
 
 FIRE_MODE_KEY = pygame.K_f
 AUTO_COMMAND_KEY = pygame.K_q  # 托管开关（用户反馈：Q 键，A 回归左移；交互模式专属；--demo 双侧 AI 已就位，无效）
+PAUSE_KEY = pygame.K_SPACE  # 2.16 暂停切换（结算 overlay 独立循环先消费空格=继续，互斥）
+FORMATION_KEY_FIRST = pygame.K_1  # 2.14 编队：K_1..K_9（Ctrl+数字创建 / 裸数字召回；现无 K_1-9 绑定）
+FORMATION_KEY_LAST = pygame.K_9
+FORMATION_INDEX_FIRST = 1
+FORMATION_INDEX_LAST = 9
 # 键盘移动键位（用户反馈：Mac 上鼠标移动操作不便）：方向键四方向全支持；
 # WASD 全向（Q 键托管让出 A 后四键齐备）。KEYDOWN 触发单击一段；
 # 长按由 run_frame 每帧轮询续段（_poll_held_move）。
@@ -193,6 +199,13 @@ class Game:
     pilot_panel: PilotPanelState | None = None  # W8 驾驶员面板状态（R 键惰性创建）
     # W4 存档：战役状态引用（存档需 RP/名册/任务指针；读档后整体替换）。
     campaign: CampaignState | None = None
+    # 2.16 暂停（M2）：空格切换；暂停期 run_frame 跳过 service.tick 但事件路由照常，
+    # 指令入 command_buffer；恢复逐帧出队（每帧 1 条保序）。结算 overlay 走独立事件
+    # 循环（_show_settlement），空格=继续先于暂停路由，互斥不冲突。
+    paused: bool = False
+    command_buffer: list[TacticalOrder] = field(default_factory=list)
+    # 2.14 编队快捷键（M2）：Ctrl+1-9 创建（存选中 ID 集），1-9 召回全选。
+    formations: dict[int, list[str]] = field(default_factory=dict)
 
 
 def _bind_combat_hook(game: Game) -> None:
@@ -296,40 +309,53 @@ def _finish_selection_drag(game: Game, end_pos: tuple[float, float]) -> None:
         game.service.select_in_rect(start[0], start[1], end_pos[0], end_pos[1])
 
 
+def _dispatch_or_buffer(game: Game, order: TacticalOrder) -> bool:
+    """2.16 暂停指令路由单点：暂停期指令入 command_buffer（恢复逐帧出队保序），
+    非暂停经 dispatcher 直发。返回是否有指令被接受/缓冲。"""
+    if game.paused:
+        game.command_buffer.append(order)
+        return True
+    return game.dispatcher.dispatch(order, game.service)
+
+
 def _issue_context_order(game: Game, world: tuple[float, float]) -> None:
     """右键：一律 MOVE_TO_POINT（tile 中心）。
 
     点中敌方机甲同样移动过去——开火交给自动交战（射程内自动锁定），右键不再承担
-    攻击语义（用户反馈：开火应自动，不要右键点敌人）。
+    攻击语义（用户反馈：开火应自动，不要右键点敌人）。暂停期入缓冲（2.16）。
     """
     unit_ids = tuple(game.service.selected_ids)
     if not unit_ids:
         return
     tile = (int(world[0]) // TILE_SIZE_PX, int(world[1]) // TILE_SIZE_PX)
-    order = TacticalOrder(
-        order_type=OrderType.MOVE_TO_POINT,
-        unit_ids=unit_ids,
-        origin=OrderOrigin.PLAYER,
-        target_tile=tile,
-        target_unit_id=None,
+    _dispatch_or_buffer(
+        game,
+        TacticalOrder(
+            order_type=OrderType.MOVE_TO_POINT,
+            unit_ids=unit_ids,
+            origin=OrderOrigin.PLAYER,
+            target_tile=tile,
+            target_unit_id=None,
+        ),
     )
-    game.dispatcher.dispatch(order, game.service)
 
 
 def _cycle_fire_mode(game: Game) -> None:
-    """F 键：按主选中机甲姿态循环 FREE→HOLD→FREE，作用于全部选中单位。"""
+    """F 键：按主选中机甲姿态循环 FREE→HOLD→FREE，作用于全部选中单位（暂停期入缓冲）。"""
     primary = game.service.selected
     if primary is None:
         return
     next_order_type = OrderType.FIRE_FREE if primary.fire_mode is FireMode.HOLD else OrderType.FIRE_HOLD
-    order = TacticalOrder(
-        order_type=next_order_type,
-        unit_ids=tuple(game.service.selected_ids),
-        origin=OrderOrigin.PLAYER,
-        target_tile=None,
-        target_unit_id=None,
+    _dispatch_or_buffer(
+        game,
+        TacticalOrder(
+            order_type=next_order_type,
+            unit_ids=tuple(game.service.selected_ids),
+            origin=OrderOrigin.PLAYER,
+            target_tile=None,
+            target_unit_id=None,
+        ),
     )
-    game.dispatcher.dispatch(order, game.service)
 
 
 def _toggle_auto_command(game: Game) -> None:
@@ -352,13 +378,21 @@ def _clamp_tile(tile: tuple[int, int]) -> tuple[int, int]:
     return (max(0, min(MAP_TILES - 1, tile[0])), max(0, min(MAP_TILES - 1, tile[1])))
 
 
-def _dispatch_formation_move(service: BattleService, dispatcher: OrderDispatcher, dx: int, dy: int) -> int:
+def _dispatch_formation_move(
+    service: BattleService,
+    dispatcher: OrderDispatcher,
+    dx: int,
+    dy: int,
+    *,
+    sink: Callable[[TacticalOrder], None] | None = None,
+) -> int:
     """键盘移动：选中组沿方向移动 KEYBOARD_MOVE_TILES 格（编队平行偏移）。
 
     每机以**自身当前 tile** 为基点 + 方向×KEYBOARD_MOVE_TILES → 队形平行平移、
     目标天然互异（标准 RTS 相对队形移动）；仅当多机堆叠同 tile 导致目标撞点时，
     按移动方向横向逐格交替错开（0,+1,-1,+2,-2…，避免全挤同一点触发让路超时
     逃生阀）；目标越界钳制到地图内。返回下发指令数。
+    sink（2.16）：指令出口注入（None = dispatcher 直发；暂停期传入缓冲收集器）。
     """
     candidates = [service.get(uid) for uid in service.selected_ids]
     mechs = [m for m in candidates if m is not None and m.alive]
@@ -379,16 +413,17 @@ def _dispatch_formation_move(service: BattleService, dispatcher: OrderDispatcher
                 tile = candidate
                 break
         used.add(tile)
-        dispatcher.dispatch(
-            TacticalOrder(
-                order_type=OrderType.MOVE_TO_POINT,
-                unit_ids=(mech.id,),
-                origin=OrderOrigin.PLAYER,
-                target_tile=tile,
-                target_unit_id=None,
-            ),
-            service,
+        order = TacticalOrder(
+            order_type=OrderType.MOVE_TO_POINT,
+            unit_ids=(mech.id,),
+            origin=OrderOrigin.PLAYER,
+            target_tile=tile,
+            target_unit_id=None,
         )
+        if sink is None:
+            dispatcher.dispatch(order, service)
+        else:
+            sink(order)
         dispatched += 1
     return dispatched
 
@@ -423,6 +458,26 @@ def _quickload(game: Game) -> None:
     game.renderer.rebuild_terrain(game.service.elevation)
     update_camera(game)
     print("[PyMC2] 战局已读取")
+
+
+def _formation_index(key: int) -> int | None:
+    """K_1..K_9 → 编队号 1..9（其余键 None）。"""
+    if FORMATION_KEY_FIRST <= key <= FORMATION_KEY_LAST:
+        return key - FORMATION_KEY_FIRST + FORMATION_INDEX_FIRST
+    return None
+
+
+def _create_formation(game: Game, index: int) -> None:
+    """2.14 Ctrl+数字创建编队：存当前选中 ID 集（Ctrl 态不清框选——只记录不改动）。"""
+    game.formations[index] = list(game.service.selected_ids)
+
+
+def _recall_formation(game: Game, index: int) -> None:
+    """2.14 裸数字召回：编队成员全选（阵亡/已亡单位过滤；未定义编队不动现选）。"""
+    members = game.formations.get(index)
+    if not members:
+        return
+    game.service.selected_ids = [uid for uid in members if (unit := game.service.get(uid)) is not None and unit.alive]
 
 
 def handle_event(game: Game, event: pygame.event.Event) -> None:
@@ -494,9 +549,20 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             _toggle_auto_command(game)
         elif event.key == pygame.K_m:
             game.audio.toggle_mute()  # W7 静音开关（FR-3.4，键位空闲已核）
+        elif event.key == PAUSE_KEY:
+            game.paused = not game.paused  # 2.16 暂停切换（结算 overlay 路径先于本路由，互斥）
+        elif (index := _formation_index(event.key)) is not None:
+            if event.mod & pygame.KMOD_CTRL:
+                _create_formation(game, index)  # 2.14 创建（Ctrl 态不清框选）
+            else:
+                _recall_formation(game, index)  # 2.14 召回全选
         elif event.key in MOVE_KEY_DIRECTIONS:
             dx, dy = MOVE_KEY_DIRECTIONS[event.key]
-            _dispatch_formation_move(game.service, game.dispatcher, dx, dy)
+            if game.paused:
+                # 2.16：暂停期键盘移动同样入缓冲（sink 收集，恢复逐帧出队）。
+                _dispatch_formation_move(game.service, game.dispatcher, dx, dy, sink=game.command_buffer.append)
+            else:
+                _dispatch_formation_move(game.service, game.dispatcher, dx, dy)
 
 
 def _toggle_pilot_panel(game: Game) -> None:
@@ -561,7 +627,11 @@ def _poll_held_move(game: Game) -> None:
 
 
 def run_frame(game: Game, dt: float) -> None:
-    """处理输入、推进一帧并渲染。"""
+    """处理输入、推进一帧并渲染。
+
+    2.16 暂停（M2）：paused 时跳过 tick/AI/特效（战局冻结），事件路由照常（指令
+    入缓冲），相机照常（观察战场）；恢复后每帧出队 1 条缓冲指令（保序）。
+    """
     for event in pygame.event.get():
         handle_event(game, event)
     # W2 装配编辑器分支（FR-4.1）：lab 激活时战斗推进挂起，仅绘制装配界面。
@@ -572,6 +642,31 @@ def run_frame(game: Game, dt: float) -> None:
     if game.screen_state == "roster" and game.pilot_panel is not None:
         draw_pilot_panel(game.screen, game.pilot_panel)
         return
+    if game.paused:
+        update_camera(game, dt)  # 观察战场：暂停期相机照常
+        drag_rect_paused: tuple[float, float, float, float] | None = None
+        if game.drag_start is not None and game.drag_current is not None:
+            x0, y0 = game.drag_start
+            x1, y1 = game.drag_current
+            drag_rect_paused = (x0, y0, x1, y1)
+        game.renderer.render(
+            game.service,
+            game.camera.x,
+            game.camera.y,
+            drag_rect=drag_rect_paused,
+            auto_command=game.player_commander is not None,
+            show_hints=not game.demo_mode,
+            mission_id=game.mission_id,
+            requisition_points=game.requisition_points,
+            paused=True,
+        )
+        pygame.display.flip()
+        game.frames += 1
+        return
+    if game.command_buffer:
+        # 2.16 恢复逐帧出队：每帧 1 条，保序（DOD ≥3 条缓冲恢复语义）。
+        buffered = game.command_buffer.pop(0)
+        game.dispatcher.dispatch(buffered, game.service)
     _poll_held_move(game)
     if game.commander is not None:
         game.commander.update(game.service, game.dispatcher)
@@ -579,6 +674,7 @@ def run_frame(game: Game, dt: float) -> None:
         game.player_commander.update(game.service, game.dispatcher)
     game.service.tick(dt)
     game.fx.update(game.service, dt)  # W7：拖尾/烟雾/火焰自持发射 + 池推进（D6，tick 前 hook 已挂）
+    game.renderer.advance_animation(dt * 1000.0)  # M1 渲染层唯一时钟（水域/热量/闪烁）
     update_camera(game, dt)  # W7 自由相机：边缘滚动/拖拽（dt=帧时长）+ 钳制
     drag_rect: tuple[float, float, float, float] | None = None
     if game.drag_start is not None and game.drag_current is not None:
@@ -770,6 +866,9 @@ def main(argv: Sequence[str] = ()) -> int:
             roster_ids = " ".join(m.id for m in state.roster) or "无"
             print(f"== 任务开始 {mission.mission_id}: {mission.title}（名册 {roster_ids}）==")
             battle = chain.start_mission(state)
+            # 2.23 道路加速：默认地图道路十字（row10/col25）由组合根注入（判定规则
+            # 统一 terrain_rules.is_road_tile；直构战局/测试缺省 None 零改动）。
+            battle.road_tiles = default_road_tiles()
             _apply_terrain(battle, args.terrain, script.elevation)  # P1-A：地形高程（CLI + 脚本覆盖）
             context = ScriptContext(battle=battle, campaign=state)
             engine = ScriptEngine(script, context)

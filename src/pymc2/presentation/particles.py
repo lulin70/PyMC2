@@ -30,6 +30,8 @@ TRAIL_LIFE_S = 0.2  # 拖尾粒寿命（FR-2.1 短寿命渐隐）
 EXPLOSION_LIFE_S = 0.6  # 爆炸粒寿命（≥10 帧消散 @60fps）
 EXPLOSION_COUNT = 24  # 命中爆炸粒数（FR-2.2 数量可调）
 MISS_DUST_COUNT = 8  # 未命中尘土粒数（D6）
+FADE_MARKER_LIFE_S = 0.2  # 2.13 弹着标记淡出时长（DOD alpha 255→0 / 200ms）
+FADE_MARKER_SIZE_PX = 10.0  # 2.13 弹着标记直径（贴地圆形，大于尘土粒）
 SMOKE_HULL_RATIO = 0.5  # 受击冒烟阈值（FR-2.3，与 MECH_DAMAGED_HULL_RATIO 同口径）
 SMOKE_INTERVAL_S = 0.15  # 烟雾粒发射间隔（D6）
 SMOKE_LIFE_S = 1.1  # 烟雾粒寿命（上飘渐散）
@@ -44,6 +46,7 @@ PARTICLE_COLORS: dict[str, tuple[int, int, int]] = {
     "dust": (150, 135, 110),  # 未命中尘土
     "smoke": (105, 105, 105),  # 受创灰烟
     "fire": (255, 120, 40),  # 残骸火焰橙红
+    "fade_marker": (70, 45, 35),  # 2.13 弹着焦痕（贴地圆形标记）
 }
 _ALPHA_STEPS = 8  # 透明度量化档（预合成 surface 缓存键，防逐帧分配）
 _SIZE_QUANT = 2  # 尺寸量化 px（同上）
@@ -128,7 +131,11 @@ class FXDirector:
         self._surface_cache: dict[tuple[str, int, int], tuple[pygame.Surface, int]] = {}
 
     def on_event(self, kind: str, payload: dict) -> None:
-        """combat_hook 直连入口（契约表）：impact/destroy 发射；fire 由拖尾发射器自持。"""
+        """combat_hook 直连入口（契约表）：impact/destroy 发射；fire 由拖尾发射器自持。
+
+        miss 路径（2.13）：8 粒尘土迸发 + 1 枚贴地圆形弹着标记（fade_marker，
+        零速度静止 → 与上飘尘土并存不互相覆盖；池寿命衰减给出 255→0 线性淡出，
+        200ms 后移除——与 AnimationClock.alpha_fade 同式语义）。"""
         if kind == "impact":
             x = float(payload["impact_x"])
             y = float(payload["impact_y"])
@@ -136,6 +143,7 @@ class FXDirector:
                 self._spawn_burst(x, y, EXPLOSION_COUNT, "explosion", EXPLOSION_LIFE_S, 90.0, size=5.0)
             else:
                 self._spawn_burst(x, y, MISS_DUST_COUNT, "dust", EXPLOSION_LIFE_S * 0.5, 40.0, size=3.0)
+                self.pool.spawn("fade_marker", x, y, 0.0, 0.0, FADE_MARKER_LIFE_S, FADE_MARKER_SIZE_PX)
         elif kind == "destroy":
             x = float(payload.get("x", 0.0))
             y = float(payload.get("y", 0.0))

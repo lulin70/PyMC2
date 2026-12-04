@@ -18,10 +18,18 @@ from __future__ import annotations
 
 import bisect
 import math
+import os
 
 import pygame
 
 from pymc2.infrastructure.ase_parser import AseAnimTrack, AseMeshNode, AseScene, AseTrackSample
+
+# 2.34 UV 三角采样（M6）：面单点采样（基线）→ 三角 UV 重心插值（默认）。
+# 对比开关 PYMC2_UV_MODE=single|barycentric（bake 期一次性成本，运行时零差异）。
+UV_MODE_ENV = "PYMC2_UV_MODE"
+UV_MODE_SINGLE = "single"
+UV_MODE_BARYCENTRIC = "barycentric"
+DEFAULT_UV_MODE = UV_MODE_BARYCENTRIC
 
 # 朝向桶数（与 domain/entities/mech.py 的 HEADING_STEPS/heading_bucket 同口径：
 # 0=北顺时针 45°/步，8 桶朝向 ↔ 8 张帧；跨层不 import，一致性由测试锁定）。
@@ -38,6 +46,28 @@ _CANVAS_MARGIN_PX = 4
 # 杂项网格排除（灯光体积 Spot_*/SL*、命中标记 Hit_*——非机体部件，勘测 §2 要点 3）。
 EXCLUDED_NODE_PREFIXES = ("spot", "sl", "hit_")
 _FALLBACK_FACE_COLOR = (160, 160, 160)
+
+# 三角 UV 重心采样点（重心坐标权重，2.34）：3 顶点 + 3 边中点 + 重心，7 点均值
+# 近似逐像素 UV 贴图（32px 收益有限的原版口径，见 gap §2 2.34）。
+_BARYCENTRIC_WEIGHTS: tuple[tuple[float, float, float], ...] = (
+    (1.0, 0.0, 0.0),
+    (0.0, 1.0, 0.0),
+    (0.0, 0.0, 1.0),
+    (0.5, 0.5, 0.0),
+    (0.5, 0.0, 0.5),
+    (0.0, 0.5, 0.5),
+    (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0),
+)
+
+
+def uv_mode(env: str | None = None) -> str:
+    """UV 采样模式（2.34）：env ``PYMC2_UV_MODE=single|barycentric``，缺省 barycentric；
+    非法值回退缺省（bake 期读取一次，切换模式需新 bake 缓存）。"""
+    value = (env if env is not None else os.environ.get(UV_MODE_ENV, DEFAULT_UV_MODE)).strip().lower()
+    if value in (UV_MODE_SINGLE, UV_MODE_BARYCENTRIC):
+        return value
+    return DEFAULT_UV_MODE
+
 
 # 程序化脚影：半透明椭圆（与选中框/血条程序化风格一致），渲染层 blit 在精灵之下。
 SHADOW_COLOR = (12, 16, 20)
@@ -75,25 +105,55 @@ def _shade_of(normal: tuple[float, float, float]) -> float:
     return min(1.0, SHADE_AMBIENT + SHADE_DIFFUSE * lambert)
 
 
+def _sample_texture_uv(texture: pygame.Surface, u: float, v: float) -> tuple[int, int, int, int]:
+    """UV → 纹理采样（v 翻转：MAX v=0 底部），返回 (r, g, b, a)。"""
+    width, height = texture.get_size()
+    px = min(width - 1, max(0, int(u * width)))
+    py = min(height - 1, max(0, int((1.0 - v) * height)))
+    sampled = texture.get_at((px, py))
+    return (sampled.r, sampled.g, sampled.b, sampled.a)
+
+
 def _face_color(
     uvs: tuple[tuple[float, float], ...],
     texture: pygame.Surface | None,
     diffuses: tuple[tuple[float, float, float], ...],
     mtlid: int,
     shade: float,
+    mode: str = DEFAULT_UV_MODE,
 ) -> tuple[int, int, int]:
-    """面色：纹理按面 UV 均值单点采样（v 翻转：MAX v=0 底部），透明像素/无纹理回退
-    材质 diffuse；乘 shade 后逐通道 clamp。"""
+    """面色（2.34 双路径）：纹理按三角 UV 采样，透明像素/无纹理回退材质 diffuse；
+    乘 shade 后逐通道 clamp。
+
+    - single（基线）：面 UV 均值单点采样（存量路径逐字节一致）；
+    - barycentric（默认，2.34）：三角 UV 重心插值——7 个重心采样点（3 顶点 +
+      3 边中点 + 重心）均值，近似逐像素 UV 贴图（不透明样本均值；全透明回退
+      材质 diffuse）。
+    """
     base: tuple[int, int, int] | None = None
     if texture is not None and uvs:
-        u = sum(uv[0] for uv in uvs) / len(uvs)
-        v = sum(uv[1] for uv in uvs) / len(uvs)
-        width, height = texture.get_size()
-        px = min(width - 1, max(0, int(u * width)))
-        py = min(height - 1, max(0, int((1.0 - v) * height)))
-        sampled = texture.get_at((px, py))
-        if sampled.a >= 128:
-            base = (sampled.r, sampled.g, sampled.b)
+        if mode == UV_MODE_BARYCENTRIC and len(uvs) == 3:
+            samples = [
+                _sample_texture_uv(
+                    texture,
+                    sum(w[i] * uvs[i][0] for i in range(3)),
+                    sum(w[i] * uvs[i][1] for i in range(3)),
+                )
+                for w in _BARYCENTRIC_WEIGHTS
+            ]
+            opaque = [(s[0], s[1], s[2]) for s in samples if s[3] >= 128]
+            if opaque:
+                base = (
+                    round(sum(s[0] for s in opaque) / len(opaque)),
+                    round(sum(s[1] for s in opaque) / len(opaque)),
+                    round(sum(s[2] for s in opaque) / len(opaque)),
+                )
+        else:
+            u = sum(uv[0] for uv in uvs) / len(uvs)
+            v = sum(uv[1] for uv in uvs) / len(uvs)
+            r, g, b, a = _sample_texture_uv(texture, u, v)
+            if a >= 128:
+                base = (r, g, b)
     if base is None and diffuses:
         material = diffuses[mtlid] if 0 <= mtlid < len(diffuses) else diffuses[0]
         base = (int(material[0] * 255), int(material[1] * 255), int(material[2] * 255))
@@ -124,6 +184,7 @@ def _node_faces(
     cos_pitch: float,
     texture: pygame.Surface | None,
     diffuses: tuple[tuple[float, float, float], ...],
+    uv_sampling: str = DEFAULT_UV_MODE,
 ) -> list[tuple[float, tuple[tuple[float, float], ...], tuple[int, int, int]]]:
     """单节点全部有效面 → (深度, 投影三点, 颜色) 条目（深度大者远）。"""
     entries: list[tuple[float, tuple[tuple[float, float], ...], tuple[int, int, int]]] = []
@@ -137,7 +198,7 @@ def _node_faces(
         normal = (uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)
         shade = _shade_of(normal)
         depth = (a[1] + b[1] + c[1]) / 3.0 * cos_pitch - (a[2] + b[2] + c[2]) / 3.0 * sin_pitch
-        color = _face_color(_face_uvs(node, face_index), texture, diffuses, face.mtlid, shade)
+        color = _face_color(_face_uvs(node, face_index), texture, diffuses, face.mtlid, shade, uv_sampling)
         entries.append((depth, (projected[face.a], projected[face.b], projected[face.c]), color))
     return entries
 
@@ -162,12 +223,16 @@ def render_heading_frames(
     canvas_px: int,
     *,
     steps: int = HEADING_STEPS,
+    uv_sampling: str | None = None,
 ) -> tuple[pygame.Surface, ...]:
     """AseScene → steps 张朝向帧 Surface（k=0 北起顺时针 bucket 序，共用画布零漂移）。
 
     管线：逐 bucket 旋转 → 投影 → 面深度排序（画师算法）→ 超采样画布填色（同色
     描边封缝）→ smoothscale 回目标尺寸。节点名命中 EXCLUDED_NODE_PREFIXES 的杂项
-    网格（灯光/命中标记）不入光栅。"""
+    网格（灯光/命中标记）不入光栅。
+    uv_sampling（2.34）：UV 采样模式（None → env PYMC2_UV_MODE，缺省 barycentric；
+    bake 期一次性成本，运行时零差异）。"""
+    sampling = uv_mode() if uv_sampling is None else uv_mode(uv_sampling)
     pitch_rad = math.radians(CAMERA_PITCH_DEG)
     sin_pitch, cos_pitch = math.sin(pitch_rad), math.cos(pitch_rad)
     body_nodes = tuple(node for node in scene.nodes if not node.name.lower().startswith(EXCLUDED_NODE_PREFIXES))
@@ -180,7 +245,7 @@ def render_heading_frames(
         entries: list[tuple[float, tuple[tuple[float, float], ...], tuple[int, int, int]]] = []
         for node in body_nodes:
             rotated = _rotated_vertices(node.vertices, -step * step_angle)
-            entries.extend(_node_faces(node, rotated, sin_pitch, cos_pitch, texture, scene.material_diffuses))
+            entries.extend(_node_faces(node, rotated, sin_pitch, cos_pitch, texture, scene.material_diffuses, sampling))
         for _, points, _ in entries:
             for px, up in points:
                 extents = (

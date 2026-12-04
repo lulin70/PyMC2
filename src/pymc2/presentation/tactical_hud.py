@@ -17,10 +17,17 @@ import pygame
 from pymc2.domain.entities.mech import MAP_SIZE_PX, Faction, Mech, MechLocation
 from pymc2.domain.entities.mech_chassis import _MEDIUM_TEMPLATE  # noqa: SLF001 - 渲染层只读上限比例
 from pymc2.domain.entities.unit import Unit
+from pymc2.domain.systems.heat import MAX_HEAT as _MAX_HEAT
 
 MINIMAP_SIZE_PX = 208
 # fit 实测槽位（1024×768 画布参照系）：[Static6] x=212..227 / [Static7] x=0..4 之间。
 MAP_SLOT_POS_FIT = (4, 556)
+
+# 2.17 热量条几何（hull 条正下方的几何条形；绿→红随热量比渐变）。
+_HEAT_BAR_SIZE = (180, 5)
+_HEAT_BAR_BG = (40, 16, 16)
+_HEAT_BAR_LOW = (80, 200, 80)
+_HEAT_BAR_HIGH = (220, 80, 60)
 
 # 单位点/星标/视野框分色（D5：玩家绿、敌红、残骸灰、目标金星、视野框亮白）。
 _MINIMAP_BORDER = (140, 140, 140)
@@ -178,9 +185,16 @@ def draw_info_window(
     mech: Mech,
     font: pygame.font.Font | None,
     size: int = MINIMAP_SIZE_PX,
+    *,
+    heat_value: float | None = None,
+    heat_blink: bool = True,
 ) -> None:
-    """信息窗口每帧重绘（D6/D7）：header（id+hull 条）→ 8 部位人形图 → 武器列表。
+    """信息窗口每帧重绘（D6/D7）：header（id+hull 条）→ 热量条（2.17）→ 8 部位人形图
+    → 武器列表。
 
+    heat_value：热量条显示值（renderer 经 AnimationClock lerp 200ms 平滑后传入；
+    None → 直读 mech.heat.heat 存量口径）。heat_blink：shutdown 闪烁相位可见性
+    （False = 本相位熄灭，只画底槽；renderer frame_loop(2, 250) 驱动，2Hz）。
     字体缺失降级：色块/条照画，文本跳过（D8，与 V3 面板口径一致）。"""
     ox, oy = origin
     pygame.draw.rect(screen, _INFO_BG, (ox, oy, size, size))
@@ -196,6 +210,24 @@ def draw_info_window(
         (round(40 + 180 * ratio), round(60 + 120 * ratio), 60),
         (bar.x, bar.y, round(bar.w * ratio), bar.h),
     )
+    # 热量条（2.17）：hull 条正下方几何条形，绿→红随热量比渐变；shutdown 闪烁熄灭
+    # 相位只画底槽（frame_loop(2, 250) 相位由调用方折算成 heat_blink 传入）。
+    heat_bar = pygame.Rect(ox + 14, oy + 34, _HEAT_BAR_SIZE[0], _HEAT_BAR_SIZE[1])
+    pygame.draw.rect(screen, _HEAT_BAR_BG, heat_bar)
+    if heat_blink:
+        heat = mech.heat.heat if heat_value is None else max(0.0, heat_value)
+        heat_ratio = max(0.0, min(1.0, heat / _MAX_HEAT))
+        fill_w = round(heat_bar.w * heat_ratio)
+        if fill_w > 0:
+            pygame.draw.rect(
+                screen,
+                (
+                    round(_HEAT_BAR_LOW[0] + (_HEAT_BAR_HIGH[0] - _HEAT_BAR_LOW[0]) * heat_ratio),
+                    round(_HEAT_BAR_LOW[1] + (_HEAT_BAR_HIGH[1] - _HEAT_BAR_LOW[1]) * heat_ratio),
+                    round(_HEAT_BAR_LOW[2] + (_HEAT_BAR_HIGH[2] - _HEAT_BAR_LOW[2]) * heat_ratio),
+                ),
+                (heat_bar.x, heat_bar.y, fill_w, heat_bar.h),
+            )
     # 8 部位人形图：armor 左半条 / structure 右半条，自底向上按占比填充。
     displays = part_display(mech)
     area_x, area_y = ox + _PARTS_AREA[0], oy + _PARTS_AREA[1]
