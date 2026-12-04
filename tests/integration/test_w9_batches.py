@@ -1,10 +1,12 @@
-"""W9 批 A 集成测试（W9_TEST_PLAN §3 批 A 部分：I1/I2/I3/I5，4 例）。
+"""W9 批 A/B 集成测试（W9_TEST_PLAN §3：批 A I1/I2/I3/I5 + 批 B I6/I8，6 例）。
 
 - I1 空格仲裁：结算 overlay 路径先于暂停路由（互斥零串扰，M2 风险钉）；
 - I2 暂停批量指令：3 指令入缓冲 → 恢复逐帧出队保序；暂停期 tick 冻结（DOD）；
 - I3 编队创建召回：Ctrl+1 存 ID 集 → 按 1 全选一致；Ctrl 态不清框选（DOD）；
-- I5 批 A 性能：水域 + 热量 + 弹着标记满载 40 单位 P95 ≤33ms（分批复测条件）。
-I4 简报 / I6-I7 属批 B/C，勿在本文件实现。
+- I5 批 A 性能：水域 + 热量 + 弹着标记满载 40 单位 P95 ≤33ms（分批复测条件）；
+- I6 批 B 性能：雷达 + 破坏 + 森林满载 40 单位 P95 ≤33ms（分批复测条件）；
+- I8 破坏存读往返：crater 后快存快读 elevation 一致；LOS 判定恒等（批 B 主题）。
+I4 简报 / I7 / I9 属批 C / S5，勿在本文件实现。
 """
 
 from __future__ import annotations
@@ -17,12 +19,18 @@ import pygame
 import pytest
 
 import pymc2.main as main_module
-from pymc2.domain.entities.mech import Faction, FireMode, Mech, Weapon
+from pymc2.domain.elevation import MutableElevationGrid
+from pymc2.domain.entities.mech import MAP_TILES, Faction, FireMode, Mech, Weapon, WeaponType
 from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType
+from pymc2.domain.save_game import SaveGame, build_save, restore_battle
+from pymc2.domain.systems.ballistic import Projectile
 from pymc2.infrastructure.mission_pak import MissionTerrain, TerrainGrid, TerrainTile
 from pymc2.presentation.particles import PARTICLE_LIMIT
-from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX
+from pymc2.presentation.renderer import MINIMAP_SIZE_PX, WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX
+from pymc2.presentation.tactical_hud import world_to_minimap
 from pymc2.services.battle_service import BattleService, create_m2_battle
+from pymc2.services.campaign_state import CampaignState
+from pymc2.services.sensor_service import DEFAULT_SENSOR_RADIUS_TILES
 
 
 class StaticRng:
@@ -227,3 +235,145 @@ class TestBatchAPerformance:
         average = sum(samples) / len(samples)
         print(f"\n[frame-budget] W9-A 40 units + water/heat/marker: avg={average:.3f}ms P95={p95:.3f}ms (budget 33ms)")
         assert p95 <= 33.0, f"P95={p95:.2f}ms > 33ms（FR-D2 分批复测）"
+
+
+class _MissRng(random.Random):
+    """定向失弹 rng：random() 恒 1.0（必失）、uniform 恒中点（散布可预计算）。
+
+    继承 random.Random——getstate/setstate 天然可用（I8 存档往返）。"""
+
+    def random(self) -> float:
+        return 1.0
+
+    def uniform(self, a: float, b: float) -> float:
+        return (a + b) / 2
+
+
+def _tile_center(tile: tuple[int, int]) -> tuple[float, float]:
+    return (tile[0] * 32 + 16, tile[1] * 32 + 16)
+
+
+class TestBatchBPerformance:
+    def test_i6_radar_crater_forest_40_units_p95_under_33ms(self, screen: pygame.Surface) -> None:
+        """I6：雷达（逐帧 detect+LOS）+ 地形破坏（非 flat 高程 LOS/让路重算）+ 森林
+        集合满载 40 单位 P95 ≤33ms（FR-D2 分批复测条件；默认 UV barycentric 路径同帧覆盖）。"""
+        # 预破坏非 flat 高程（LOS/占位/雷达逐帧重算满载）
+        elevation = MutableElevationGrid([[2] * MAP_TILES for _ in range(MAP_TILES)])
+        elevation.crater((20, 20), radius=4)
+        elevation.crater((10, 16), radius=3)
+        elevation.crater((30, 22), radius=3)
+        forest_tiles = frozenset((tile_x, tile_y) for tile_x in range(2, 14) for tile_y in (4, 5, 6))
+        service = BattleService(rng=random.Random(23), elevation=elevation, forest_tiles=forest_tiles)
+        for index in range(20):
+            service.add_mech(
+                Mech(
+                    f"pp-{index:02d}",
+                    Faction.PLAYER,
+                    150.0 + (index % 5) * 24.0,
+                    120.0 + (index // 5) * 96.0,
+                    hull=120,
+                    weapon=Weapon("gun", 4, 600.0, 0.12),
+                )
+            )
+            service.add_mech(
+                Mech(
+                    f"ee-{index:02d}",
+                    Faction.ENEMY,
+                    550.0 + (index % 5) * 24.0,
+                    120.0 + (index // 5) * 96.0,
+                    hull=120,
+                    weapon=Weapon("gun", 4, 600.0, 0.12),
+                )
+            )
+        for mech in service.mechs.values():
+            mech.fire_mode = FireMode.HOLD  # 静默战局：焦点在感知/破坏/森林满载成本
+        service.selected_ids = ["pp-01", "pp-02"]
+        assert service.move_mech("pp-01", 200.0, 48.0)  # 移动中（非 flat 高程让路/爬升预测满载）
+        assert service.move_mech("pp-02", 260.0, 150.0)
+
+        renderer = main_module.Renderer(screen, elevation=service.elevation)
+        game = main_module.Game(screen=screen, service=service, renderer=renderer)
+        game.renderer.set_particle_layer(game.fx)
+        service.terrain_changed_hook = renderer.rebuild_terrain  # 2.18 破坏重算回调（create_game 同款接线）
+        game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 雷达三态逐帧满载
+        # 破坏触发路径满载：warmup 期一发 MISSILE 落点（crater → rebuild_terrain 一次）
+        service.projectiles.append(
+            Projectile(
+                attacker_id="pp-00",
+                target_id="ee-00",
+                x=200.0,
+                y=336.0,
+                impact_x=592.0,
+                impact_y=336.0,
+                damage=0,
+                will_hit=False,
+                speed_px_s=4000.0,
+                wtype=WeaponType.MISSILE,
+            )
+        )
+        terrain_before = renderer._terrain
+        for _ in range(6):  # 弹丸到达 + 破坏重算（一次性开销不入采样）
+            main_module.run_frame(game, 1 / 60)
+        assert renderer._terrain is not terrain_before  # rebuild 帧内触发（U16 集成口径）
+        assert service.elevation.elevation_at((18, 10)) == 1  # 弹着 tile (18,10) -1 级
+
+        samples: list[float] = []
+        for round_index in range(105):  # 前 5 帧预热（一次性烘焙不入样）
+            if round_index < 5:
+                main_module.run_frame(game, 1 / 60)
+                continue
+            start = time.perf_counter()
+            main_module.run_frame(game, 1 / 60)
+            samples.append((time.perf_counter() - start) * 1000.0)
+        samples.sort()
+        p95 = samples[int(0.95 * len(samples))]
+        average = sum(samples) / len(samples)
+        print(
+            f"\n[frame-budget] W9-B 40 units + radar/crater/forest: avg={average:.3f}ms P95={p95:.3f}ms (budget 33ms)"
+        )
+        assert p95 <= 33.0, f"P95={p95:.2f}ms > 33ms（FR-D2 分批复测）"
+        # 感知过滤功能锚点：远距敌（ee-19 距最近玩家 ≈13 tile > 5）minimap 敌点隐藏
+        enemy = service.get("ee-19")
+        assert enemy is not None
+        origin = (8, screen.get_height() - MINIMAP_SIZE_PX - 8)  # 无面板回退槽位（D8）
+        px, py = world_to_minimap(enemy.x, enemy.y)
+        hidden_pixel = screen.get_at((origin[0] + px, origin[1] + py))[:3]
+        assert hidden_pixel != (235, 75, 60) and hidden_pixel != (235, 165, 60)  # 红/雷达琥珀均不出现
+
+
+class TestCraterSaveRoundtrip:
+    def test_i8_crater_save_load_roundtrip_identity_and_rebuild(self, screen: pygame.Surface) -> None:
+        """I8：crater 后快存快读 elevation 一致；LOS 判定恒等；rebuild_terrain 帧内触发。"""
+        rows = [[0] * MAP_TILES for _ in range(MAP_TILES)]
+        rows[12][12] = 1  # 遮挡 tile（视线高 1.0 → 1 ≥ 1 挡）
+        service = BattleService(rng=_MissRng(1), elevation=MutableElevationGrid(rows))
+        service.add_mech(
+            Mech(
+                "px-01",
+                Faction.PLAYER,
+                *_tile_center((10, 10)),
+                weapon=Weapon("lrm", 10, 400.0, 0.0, wtype=WeaponType.MISSILE),
+            )
+        )
+        service.add_mech(Mech("ex-01", Faction.ENEMY, *_tile_center((13, 12)), weapon=Weapon("mlaser", 15, 360.0, 2.5)))
+        grid = service.elevation
+        assert isinstance(grid, MutableElevationGrid)
+        assert grid.has_line_of_sight((8, 12), (16, 12)) is False  # 破坏前 LOS 被挡
+        game = main_module.create_game(screen, service=service)  # create_game 挂 terrain_changed_hook
+        assert service.fire_at("px-01", "ex-01") is True  # LOS (10,10)→(13,12) 通；_MissRng 必失
+        for mech in service.mechs.values():
+            mech.fire_mode = FireMode.HOLD  # 静默：单发齐射落点确定性
+        terrain_before = game.renderer._terrain
+        for _ in range(40):
+            main_module.run_frame(game, 1 / 60)
+        assert game.renderer._terrain is not terrain_before  # 破坏重算 1 帧内触发
+        # _MissRng 失弹散布 = target + (cosπ, sinπ)×28px → 弹着 tile (12,12)
+        assert grid.elevation_at((12, 12)) == 0  # 1 → 0（-1 级钳 0 口径内）
+        assert grid.has_line_of_sight((8, 12), (16, 12)) is True  # 破坏后 LOS 打通
+        # 存读往返：elevation 快照一致（含破坏结果）；LOS/占位判定恒等；破坏语义可用
+        save = build_save(service, CampaignState(campaign_id="t"), service._rng)
+        loaded = restore_battle(SaveGame.from_dict(save.to_dict()), random.Random(5))
+        assert isinstance(loaded.elevation, MutableElevationGrid)
+        assert loaded.elevation.rows == grid.rows
+        assert loaded.elevation.elevation_at((12, 12)) == 0
+        assert loaded.elevation.has_line_of_sight((8, 12), (16, 12)) is True

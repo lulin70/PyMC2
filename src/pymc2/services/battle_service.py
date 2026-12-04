@@ -41,8 +41,23 @@ import random
 from collections.abc import Callable
 from typing import TYPE_CHECKING, NamedTuple
 
-from pymc2.domain.elevation import CLIMB_COST_PER_LEVEL, CLIMB_MAX_DELTA, ElevationGrid
-from pymc2.domain.entities.mech import TILE_SIZE_PX, Faction, FireMode, Mech, Weapon, heading_bucket
+from pymc2.domain.elevation import (
+    CLIMB_COST_PER_LEVEL,
+    CLIMB_MAX_DELTA,
+    ElevationGrid,
+    MutableElevationGrid,
+)
+from pymc2.domain.entities.mech import (
+    JUMP_MAX_TILES,
+    TILE_SIZE_PX,
+    Faction,
+    FireMode,
+    JumpPhase,
+    Mech,
+    Weapon,
+    WeaponType,
+    heading_bucket,
+)
 from pymc2.domain.entities.mech_chassis import MechLocation, make_medium_chassis
 from pymc2.domain.entities.pilot import Pilot
 from pymc2.domain.entities.unit import Unit
@@ -54,7 +69,7 @@ from pymc2.domain.systems.ballistic import (
     build_projectiles,
     resolve_shot,
 )
-from pymc2.domain.terrain_rules import ROAD_SPEED_MULTIPLIER
+from pymc2.domain.terrain_rules import FOREST_COVER_MULTIPLIER, ROAD_SPEED_MULTIPLIER
 
 if TYPE_CHECKING:
     from pymc2.services.order_dispatcher import OrderDispatcher
@@ -120,6 +135,7 @@ class BattleService:
         projectile_speed_px_s: float = DEFAULT_PROJECTILE_SPEED_PX_S,
         elevation: ElevationGrid | None = None,
         road_tiles: frozenset[tuple[int, int]] | None = None,
+        forest_tiles: frozenset[tuple[int, int]] | None = None,
     ) -> None:
         self.mechs: dict[str, Unit] = {}  # P2 泛化：字段名保留（存量调用零改动），值为任意 Unit
         self.projectiles: list[Projectile] = []
@@ -132,12 +148,20 @@ class BattleService:
         # 不变——回归钉前提）。判定规则统一走 terrain_rules.is_road_tile（pak
         # terrain_type 优先 / 十字回退），组合根按地图布局注入集合。
         self.road_tiles: frozenset[tuple[int, int]] | None = road_tiles
+        # 2.22 森林遮挡（批 A terrain_rules 注入式先例沿用）：森林 tile 集合注入
+        # （None/空集 = 命中率零改动——无 pak 回退明示为空集）。
+        self.forest_tiles: frozenset[tuple[int, int]] | None = forest_tiles
         # M6 任务脚本钩子：每帧 tick 末尾回调（None = 不启用，M1-M5 存量零影响）。
         # 返回值声明为 object 以兼容带返回值的回调（如 ScriptEngine.tick 返回触发 id 列表）。
         self.tick_hook: Callable[[BattleService], object] | None = None
         # W7 战斗表现钩子（D5，沿用 tick_hook 先例）：fire/impact/destroy 三事件在
         # 既有咽喉单点发出（None = 不启用，存量行为/测试零扰动；hook 异常不吞）。
         self.combat_hook: Callable[[str, dict], None] | None = None
+        # 2.18 地形破坏：crater 后的地形重算回调（None = 不启用；tick 尾统一 flush
+        # ——重算在 tick 尾，crater 数据即改（occupancy/LOS 同帧一致））。
+        self.terrain_changed_hook: Callable[[ElevationGrid], None] | None = None
+        self._terrain_dirty = False
+        self._cratered_tiles_this_tick: set[tuple[int, int]] = set()  # 同 tile 齐射去重
         # M7 自动交战：注入 dispatcher 后 FREE 机甲自动锁定射程内最近敌机甲
         # （None = 关闭，存量测试/直构战局零影响）。
         self.dispatcher: OrderDispatcher | None = None
@@ -193,7 +217,7 @@ class BattleService:
         return None
 
     def move_mech(self, mech_id: str, x: float, y: float) -> bool:
-        """下达移动指令（移动即解除警戒姿态；不可移动单位/强制关机/爬升超限被拒）。"""
+        """下达移动指令（移动即解除警戒姿态；不可移动单位/强制关机/跳跃中/爬升超限被拒）。"""
         mech = self.mechs.get(mech_id)
         if mech is None or not mech.alive:
             return False
@@ -201,11 +225,64 @@ class BattleService:
             return False
         if mech.heat.shutdown_active:
             return False
+        if isinstance(mech, Mech) and mech.jump_phase is not JumpPhase.NONE:
+            return False  # 2.29：跳跃中不可叠加移动指令（互斥路由）
         if not self._climb_permitted(mech, (x, y)):
             return False
         mech.guarding = False
         mech.move_to(x, y)
         return True
+
+    def jump_mech(self, mech_id: str, x: float, y: float) -> bool:
+        """2.29 跳跃指令：落点合法性校验后起跳；非法 → 拒绝且零副作用（不写冷却）。
+
+        校验链：仅 Mech（载具/炮塔无跳跃）/存活/未关机/与移动指令互斥（move_target
+        非空拒绝）/冷却就绪/位移 1..JUMP_MAX_TILES（≤4 tile，原地跳无意义）/落点
+        高差（climb_allowed，与爬升限制同口径）/落点占用（其他存活单位所在 tile）。
+        """
+        mech = self.mechs.get(mech_id)
+        if not isinstance(mech, Mech) or not mech.alive:
+            return False
+        if mech.heat.shutdown_active:
+            return False
+        if mech.move_target is not None:
+            return False  # 与移动指令并存拒绝（先 STOP 或等走完）
+        if not mech.jump_ready:
+            return False
+        dist_tiles = math.hypot(x - mech.x, y - mech.y) / TILE_SIZE_PX
+        if not 1.0 <= dist_tiles <= JUMP_MAX_TILES:
+            return False
+        target_tile = _tile_of(x, y)
+        if not self.elevation.climb_allowed(mech.tile, target_tile):
+            return False
+        for other in self.mechs.values():
+            if other is mech or not other.alive:
+                continue
+            if other.tile == target_tile:
+                return False  # 落点被其他存活单位占用
+        mech.begin_jump(x, y)
+        return True
+
+    def jump_toward(self, mech_id: str, target_tile: tuple[int, int]) -> bool:
+        """2.29 方向跳跃入口（J 键路由）：目标 tile 按方向钳制 ≤JUMP_MAX_TILES（超距
+        自动截短），再走 jump_mech 全量校验（互斥/冷却/高差/占用）；钳制后原地 → 拒绝
+        （零副作用）。"""
+        mech = self.mechs.get(mech_id)
+        if mech is None:
+            return False
+        tile_x, tile_y = mech.tile
+        dx = float(target_tile[0] - tile_x)
+        dy = float(target_tile[1] - tile_y)
+        dist = math.hypot(dx, dy)
+        if dist > JUMP_MAX_TILES:
+            scale = JUMP_MAX_TILES / dist
+            dx, dy = dx * scale, dy * scale
+        jump_tile = (tile_x + int(round(dx)), tile_y + int(round(dy)))
+        if jump_tile == mech.tile:
+            return False  # 钳制后原地：无意义跳跃（jump_mech 同口径拒绝）
+        jump_x = jump_tile[0] * TILE_SIZE_PX + TILE_SIZE_PX / 2
+        jump_y = jump_tile[1] * TILE_SIZE_PX + TILE_SIZE_PX / 2
+        return self.jump_mech(mech_id, jump_x, jump_y)
 
     def _climb_permitted(self, mech: Unit, target_px: tuple[float, float]) -> bool:
         """P1-A 爬升限制（无寻路简化）：目标 tile 高于当前 tile 超过 CLIMB_MAX_DELTA
@@ -304,7 +381,10 @@ class BattleService:
             return False
         if not self._has_line_of_sight(attacker, target):
             return False
-        result = resolve_shot(attacker, target, self._rng)
+        # 2.22 森林遮挡：target 所在 tile 在森林集 → 命中率 ×0.8（LOS/移动不变）；
+        # forest_tiles 空/None → 恒 1.0（×1.0 浮点恒等，存量路径逐字节不变）。
+        cover = FOREST_COVER_MULTIPLIER if (self.forest_tiles and target.tile in self.forest_tiles) else 1.0
+        result = resolve_shot(attacker, target, self._rng, cover_multiplier=cover)
         # M4 技能成长：开火即记账（uses 必增，命中加记 successes）。
         if attacker.pilot is not None:
             attacker.pilot.record_shot(result.hit)
@@ -342,7 +422,12 @@ class BattleService:
         return best
 
     def tick(self, dt: float) -> None:
-        """推进一帧：单位移动（含让路协商）、自动交战锁定、弹道飞行、到达结算伤害、脚本触发器评估。"""
+        """推进一帧：单位移动（含让路协商）、自动交战锁定、弹道飞行、到达结算伤害、脚本触发器评估。
+
+        2.18：本帧弹坑去重集先清零；破坏重算回调在弹道结算后（tick 尾）统一 flush
+        ——crater 数据即改（occupancy/LOS 实时一致），渲染重烘焙每帧至多一次。
+        """
+        self._cratered_tiles_this_tick.clear()
         snapshot = self._occupancy_snapshot(dt)
         for mech in self.mechs.values():
             self._advance_with_yield(mech, dt, snapshot)
@@ -355,6 +440,10 @@ class BattleService:
             else:
                 still_flying.append(projectile)
         self.projectiles = still_flying
+        if self._terrain_dirty:
+            self._terrain_dirty = False
+            if self.terrain_changed_hook is not None:
+                self.terrain_changed_hook(self.elevation)
         if self.tick_hook is not None:
             self.tick_hook(self)
 
@@ -530,6 +619,7 @@ class BattleService:
                 attacker = self.mechs.get(projectile.attacker_id)
                 if attacker is not None and attacker.pilot is not None:
                     attacker.pilot.record_kill()
+        self._crater_on_impact(projectile)  # 2.18：爆炸伤害落点触发弹坑（MISSILE 基准）
         # W7 D5：impact 事件命中与否均发（表现层爆炸/尘土分流）；击毁追加 destroy。
         if self.combat_hook is not None:
             self.combat_hook(
@@ -544,6 +634,22 @@ class BattleService:
             )
             if killed and target is not None:
                 self.combat_hook("destroy", {"target_id": target.id, "x": target.x, "y": target.y})
+
+    def _crater_on_impact(self, projectile: Projectile) -> None:
+        """2.18 爆炸弹坑（LRM/爆炸伤害落点基准 = MISSILE 弹种）：落点 tile 每帧至多
+        -1 级（齐射多发同 tile 去重）；仅可变高程网格（MutableElevationGrid）生效，
+        缺省只读网格零改动。crater 数据即改，重算回调在 tick 尾统一 flush。"""
+        if projectile.wtype is not WeaponType.MISSILE:
+            return
+        grid = self.elevation
+        if not isinstance(grid, MutableElevationGrid):
+            return
+        tile = _tile_of(projectile.impact_x, projectile.impact_y)
+        if tile in self._cratered_tiles_this_tick:
+            return
+        self._cratered_tiles_this_tick.add(tile)
+        if grid.crater(tile) > 0:
+            self._terrain_dirty = True
 
 
 def create_m1_battle(*, rng: ShotRng | None = None) -> BattleService:

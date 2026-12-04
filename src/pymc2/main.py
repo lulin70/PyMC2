@@ -37,7 +37,7 @@ from pathlib import Path
 
 import pygame
 
-from pymc2.domain.elevation import ElevationGrid, generate_hills
+from pymc2.domain.elevation import ElevationGrid, MutableElevationGrid, generate_hills
 from pymc2.domain.entities.mech import MAP_TILES, TILE_SIZE_PX, Faction, FireMode, Mech
 from pymc2.domain.loadout import LoadoutConfig
 from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType, TacticalOrder
@@ -58,11 +58,13 @@ from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, Rende
 from pymc2.services.ai_commander import AiCommander
 from pymc2.services.battle_service import BattleService, create_m2_battle
 from pymc2.services.campaign_state import CampaignState, start_campaign
+from pymc2.services.loot_service import collect_loot
 from pymc2.services.mission_chain import MissionChain, MissionResult
 from pymc2.services.mission_pak_builder import MissionPakBuildError, build_battle_from_mission_pak
 from pymc2.services.order_dispatcher import OrderDispatcher
 from pymc2.services.refit_service import HIRE_COST_RP, RefitService, assign_pilot
 from pymc2.services.save_service import SaveError, SaveService
+from pymc2.services.sensor_service import DEFAULT_SENSOR_RADIUS_TILES
 
 SAVE_KEY = pygame.K_o  # W4 快存（交互模式专属，--demo 忽略）
 LOAD_KEY = pygame.K_i  # W4 快读
@@ -72,6 +74,7 @@ _SAVE_SERVICE = SaveService()
 FIRE_MODE_KEY = pygame.K_f
 AUTO_COMMAND_KEY = pygame.K_q  # 托管开关（用户反馈：Q 键，A 回归左移；交互模式专属；--demo 双侧 AI 已就位，无效）
 PAUSE_KEY = pygame.K_SPACE  # 2.16 暂停切换（结算 overlay 独立循环先消费空格=继续，互斥）
+JUMP_KEY = pygame.K_j  # 2.29 JumpJet（原版按钮 ID=4 语义；键位空闲已核：J 未绑定）
 FORMATION_KEY_FIRST = pygame.K_1  # 2.14 编队：K_1..K_9（Ctrl+数字创建 / 裸数字召回；现无 K_1-9 绑定）
 FORMATION_KEY_LAST = pygame.K_9
 FORMATION_INDEX_FIRST = 1
@@ -254,6 +257,9 @@ def create_game(
     # （池空时零 blit → 默认渲染输出与存量逐字节一致，含 top 回归钉）。
     _bind_combat_hook(game)
     game.renderer.set_particle_layer(game.fx)
+    # 2.18 地形破坏：crater → tick 尾重烘焙回调（默认 flat/只读网格零触发，存量渲染
+    # 零改动；读档后重挂见 _quickload，与 _bind_combat_hook 同惯例）。
+    game.service.terrain_changed_hook = game.renderer.rebuild_terrain
     if asset_pack is not None:
         # 环境点缀（Wave V1）：非道路空 tile 确定性撒点（避开出生格）；纯装饰——
         # 不阻挡移动不参与命中，对齐让路协商语义。无资产包时保持原状零改动。
@@ -316,6 +322,18 @@ def _dispatch_or_buffer(game: Game, order: TacticalOrder) -> bool:
         game.command_buffer.append(order)
         return True
     return game.dispatcher.dispatch(order, game.service)
+
+
+def _issue_jump_order(game: Game) -> None:
+    """J 键跳跃（2.29）：选中机甲向鼠标世界位置方向跳跃（超距自动截短 ≤4 tile，
+    经 battle.jump_toward → jump_mech 校验——与移动指令互斥、冷却 5s）。
+    暂停期忽略（跳跃为即时状态变更，不入 2.16 指令缓冲）。"""
+    if game.paused or not game.service.selected_ids:
+        return
+    world = _world_pos(game, pygame.mouse.get_pos())
+    tile = (int(world[0]) // TILE_SIZE_PX, int(world[1]) // TILE_SIZE_PX)
+    for uid in list(game.service.selected_ids):
+        game.service.jump_toward(uid, tile)
 
 
 def _issue_context_order(game: Game, world: tuple[float, float]) -> None:
@@ -451,6 +469,7 @@ def _quickload(game: Game) -> None:
         return
     game.service = restore_battle(save, game.service._rng)
     _bind_combat_hook(game)  # W7 D5：读档重建 service 后 combat_hook 重挂（同帧双分发不悬空）
+    game.service.terrain_changed_hook = game.renderer.rebuild_terrain  # 2.18：破坏重算回调重挂
     game.campaign = CampaignState.from_dict(save.campaign)
     game.requisition_points = game.campaign.requisition_points
     game.mech_lab = None  # lab 状态闭包引用旧 service 单位，重置防悬空
@@ -547,6 +566,8 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             _cycle_fire_mode(game)
         elif event.key == AUTO_COMMAND_KEY:
             _toggle_auto_command(game)
+        elif event.key == JUMP_KEY:
+            _issue_jump_order(game)  # 2.29 JumpJet（J 键；互斥路由经 dispatcher/jump_mech）
         elif event.key == pygame.K_m:
             game.audio.toggle_mute()  # W7 静音开关（FR-3.4，键位空闲已核）
         elif event.key == PAUSE_KEY:
@@ -698,9 +719,11 @@ def run_frame(game: Game, dt: float) -> None:
 def _apply_terrain(battle_service: BattleService, terrain: str, script_elevation: ElevationGrid | None) -> None:
     """P1-A 地形高程接线：CLI --terrain hills 挂确定性丘陵；任务脚本 elevation 键
     显式声明时后挂覆盖（脚本优先于 CLI）；flat 且脚本无覆盖 → 保持全零平面
-    （存量战局零改动）。"""
+    （存量战局零改动）。
+    2.18：hills 路径重建为 MutableElevationGrid（rows 数值逐字节一致，is_flat 语义
+    不变）——丘陵战局弹坑破坏可用；脚本显式网格保持注入对象原样（身份断言前提）。"""
     if terrain == "hills":
-        battle_service.elevation = generate_hills()
+        battle_service.elevation = MutableElevationGrid(generate_hills().rows)
     if script_elevation is not None:
         battle_service.elevation = script_elevation
 
@@ -750,6 +773,7 @@ def _run_mission_pak_session(
     mode_label = "AI Demo" if args.demo else "Interactive"
     pygame.display.set_caption(f"PyMC2 - Mission Pak ({args.mission_pak.stem}) [{mode_label}]")
     game = create_game(screen, service=battle, asset_pack=asset_pack, demo_mode=args.demo, projection=args.projection)
+    game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 2.28 雷达三态（HUD 呈现）
     while game.running and not MissionChain.is_victory(battle) and not MissionChain.is_defeat(battle):
         if player_ai is not None:
             player_ai.update(battle, game.dispatcher)
@@ -877,6 +901,7 @@ def main(argv: Sequence[str] = ()) -> int:
             game = create_game(
                 screen, service=battle, asset_pack=asset_pack, demo_mode=args.demo, projection=args.projection
             )
+            game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 2.28 雷达三态（HUD 呈现）
             game.campaign = state  # W4 存档引用（RP/名册/任务指针）
             game.mission_id = mission.mission_id  # V3 面板任务名槽位
             while (
@@ -896,6 +921,9 @@ def main(argv: Sequence[str] = ()) -> int:
             for message in context.messages:
                 print(f"   [战报] {message}")
             result = chain.complete_mission(state, battle)
+            looted = collect_loot(state, battle, battle._rng)  # 2.19：结算期战利品逐台判定入库存
+            if looted:
+                print(f"   战利品入库：{'、'.join(looted)}")
             _print_settlement(state, result)
             _show_settlement(game, *_settlement_overlay(state, result), clock)
             if not game.running:

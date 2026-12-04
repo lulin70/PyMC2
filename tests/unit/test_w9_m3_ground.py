@@ -1,26 +1,32 @@
-"""W9 M3 移动与地形扩展单测（W9_TEST_PLAN §2.2 批 A 部分：U7-U9，3 例）。
+"""W9 M3 移动与地形扩展单测（W9_TEST_PLAN §2.2：U7-U16，10 例）。
 
-设计（docs/W9_DESIGN_20261204.md §1 M3）：2.23 道路加速（_climb_multiplier 同点
-×1.25、高程乘法复合）+ is_road_tile 统一判定 + 2.15 框选散开 3×3 网格。
-U10-JumpJet/crater 属批 B，勿在本文件实现。
+设计（docs/W9_DESIGN_20261204.md §1 M3）：批 A 道路加速/散开 + 批 B JumpJet
+三态状态机与 2.18 MutableElevationGrid 弹坑破坏（crater 不变量/边缘安全/重算回调）。
 """
 
 from __future__ import annotations
 
 import math
+import random
 
 import pytest
 
-from pymc2.domain.elevation import ElevationGrid
+from pymc2.domain.elevation import ElevationGrid, MutableElevationGrid
 from pymc2.domain.entities.mech import (
+    JUMP_COOLDOWN_S,
+    JUMP_MAX_TILES,
     MAP_TILES,
     TILE_SIZE_PX,
     Faction,
+    JumpPhase,
     Mech,
     Weapon,
+    WeaponType,
 )
+from pymc2.domain.save_game import build_save
 from pymc2.domain.terrain_rules import is_road_tile
 from pymc2.services.battle_service import BattleService
+from pymc2.services.campaign_state import CampaignState
 from pymc2.services.order_dispatcher import (
     _SPREAD_GRID,
     SPREAD_CELL_STEP_TILES,
@@ -35,6 +41,19 @@ def _tile_center(tile: tuple[int, int]) -> tuple[float, float]:
 
 def _mech(mech_id: str, tile: tuple[int, int], faction: Faction = Faction.PLAYER) -> Mech:
     return Mech(mech_id, faction, *_tile_center(tile), weapon=Weapon("ppc", 25, 420.0, 2.0))
+
+
+class _FixedRng:
+    """固定随机源：random() 恒 value / uniform(a,b) 恒中点（确定性单发判定）。"""
+
+    def __init__(self, value: float) -> None:
+        self.value = value
+
+    def random(self) -> float:
+        return self.value
+
+    def uniform(self, a: float, b: float) -> float:
+        return (a + b) / 2
 
 
 class TestRoadSpeed:
@@ -124,3 +143,194 @@ class TestBoxSelectSpread:
             assert (dx, dy) != (0, 0)
             assert dx % SPREAD_CELL_STEP_TILES == 0 and dy % SPREAD_CELL_STEP_TILES == 0
         assert SPREAD_MIN_UNITS == 3  # 散开生效下限（2 单位保存量堆叠回归钉）
+
+
+class TestSpreadDegenerate:
+    def test_u10_spread_more_than_nine_units_linear_extension(self) -> None:
+        """U10：单位数 >9 → 网格外沿 +x 线性补位不崩溃（落点互异、全部钳图内）。"""
+        service = BattleService()
+        spawn_tiles = (
+            (6, 6),
+            (8, 6),
+            (6, 8),
+            (8, 8),
+            (10, 6),
+            (10, 8),
+            (6, 4),
+            (8, 4),
+            (10, 4),
+            (12, 6),
+            (12, 8),
+            (14, 6),
+        )
+        ids = tuple(f"px-{index + 1:02d}" for index in range(len(spawn_tiles)))
+        for index, tile in enumerate(spawn_tiles):
+            service.add_mech(_mech(ids[index], tile))
+        dispatcher = OrderDispatcher()
+        assignments = dispatcher.spread_assignments(ids, (20, 10), service)
+        assert len(assignments) == 12
+        points = [point for _uid, point in assignments]
+        assert len(set(points)) == 12  # 落点互异（占位/已用格去重不重叠）
+        for point in points:
+            tile = (int(point[0]) // TILE_SIZE_PX, int(point[1]) // TILE_SIZE_PX)
+            assert 0 <= tile[0] < MAP_TILES and 0 <= tile[1] < MAP_TILES  # 补位钳制图内
+        # 全员指令下发生效（12 单位 ≥ SPREAD_MIN_UNITS 散开路径）
+        assert dispatcher.issue_move(ids, (20, 10), service) is True
+
+
+class TestJumpJet:
+    def test_u11_jump_parabola_states_cooldown_and_distance_cap(self) -> None:
+        """U11：位移 ≤4 tile；起/落 ≥2 帧状态（三态机）；冷却 5s 生效。"""
+        service = BattleService()
+        service.add_mech(_mech("px-01", (6, 10)))
+        mech = service.get("px-01")
+        assert mech is not None
+        # 位移 >4 tile（6→12 = 6 tile）拒绝且零副作用
+        assert service.jump_mech("px-01", *_tile_center((12, 10))) is False
+        assert mech.jump_phase is JumpPhase.NONE
+        assert mech.jump_cd_remaining == 0.0
+        # 合法 3 tile 起跳 → TAKEOFF，冷却写入，移动目标互斥为空
+        assert service.jump_mech("px-01", *_tile_center((9, 10))) is True
+        assert mech.jump_phase is JumpPhase.TAKEOFF
+        assert mech.jump_cd_remaining == pytest.approx(JUMP_COOLDOWN_S)
+        assert mech.move_target is None
+        # 起跳 ≥2 帧：首帧（1/60s）后仍在 TAKEOFF（JUMP_TAKEOFF_S=0.05s = 3 帧@60fps）
+        service.tick(1 / 60)
+        assert mech.jump_phase is JumpPhase.TAKEOFF
+        # 滞空：AIRBORNE、抛物线高度 >0、位移朝落点
+        for _ in range(4):
+            service.tick(1 / 60)
+        assert mech.jump_phase is JumpPhase.AIRBORNE
+        assert mech.jump_height_px > 0.0
+        assert mech.x > _tile_center((6, 10))[0]
+        # 落地收口：吸附落点（≤4 tile 位移构造性满足）、高度归零、三态归 NONE
+        while mech.jump_phase is not JumpPhase.NONE:
+            service.tick(1 / 60)
+        assert (mech.x, mech.y) == _tile_center((9, 10))
+        assert mech.jump_height_px == 0.0
+        # 冷却生效：期内再跳拒绝；冷却走完（300 帧 + 1）恢复可跳
+        assert service.jump_mech("px-01", *_tile_center((12, 10))) is False
+        for _ in range(int(JUMP_COOLDOWN_S * 60) + 1):
+            service.tick(1 / 60)
+        assert service.jump_mech("px-01", *_tile_center((12, 10))) is True
+
+    def test_u12_jump_invalid_landing_rejected_zero_side_effects(self) -> None:
+        """U12：高差超限/落点占用/移动互斥 → 拒绝且零副作用（不写冷却不改状态）。"""
+        # 高差超限：落点 3 级 vs 当前 0 级（Δ=3 > CLIMB_MAX_DELTA）
+        rows = [[0] * MAP_TILES for _ in range(MAP_TILES)]
+        rows[10][9] = 3
+        service = BattleService(elevation=ElevationGrid(rows))
+        service.add_mech(_mech("px-01", (6, 10)))
+        assert service.jump_mech("px-01", *_tile_center((9, 10))) is False
+        mech = service.get("px-01")
+        assert mech is not None
+        assert mech.jump_phase is JumpPhase.NONE and mech.jump_cd_remaining == 0.0
+        # 落点占用：静态敌占 (9,10)
+        occupied = BattleService()
+        occupied.add_mech(_mech("px-01", (6, 10)))
+        occupied.add_mech(_mech("ex-01", (9, 10), Faction.ENEMY))
+        assert occupied.jump_mech("px-01", *_tile_center((9, 10))) is False
+        # 互斥路由：移动中不可跳；跳跃中不可移动
+        moving = BattleService()
+        moving.add_mech(_mech("px-01", (6, 10)))
+        assert moving.move_mech("px-01", *_tile_center((8, 10))) is True
+        assert moving.jump_mech("px-01", *_tile_center((9, 10))) is False
+        jumping = BattleService()
+        jumping.add_mech(_mech("px-01", (6, 10)))
+        assert jumping.jump_mech("px-01", *_tile_center((9, 10))) is True
+        assert jumping.move_mech("px-01", *_tile_center((8, 10))) is False
+        # jump_toward 方向入口：超距目标自动截短 ≤4 tile（零越权位移）
+        toward = BattleService()
+        toward.add_mech(_mech("px-01", (6, 10)))
+        assert toward.jump_toward("px-01", (20, 10)) is True  # 14 tile 目标 → 截短
+        jumper = toward.get("px-01")
+        assert jumper is not None
+        assert jumper._jump_start == _tile_center((6, 10))
+        displacement = math.hypot(jumper._jump_target[0] - jumper.x, jumper._jump_target[1] - jumper.y)
+        assert displacement / TILE_SIZE_PX <= JUMP_MAX_TILES
+
+
+class TestMutableTerrain:
+    def test_u13_crater_center_and_radius_boundary(self) -> None:
+        """U13：中心 tile 高程 -1 级钳 0（LRM-20 DOD）；半径边界逐 tile 降级。"""
+        grid = MutableElevationGrid([[2] * MAP_TILES for _ in range(MAP_TILES)])
+        assert grid.crater((20, 20)) == 9  # 半径 1 → 3×3 邻域全降
+        for tile_y in (19, 20, 21):
+            for tile_x in (19, 20, 21):
+                assert grid.elevation_at((tile_x, tile_y)) == 1
+        assert grid.elevation_at((22, 20)) == 2  # 半径外不变
+        assert grid.elevation_at((18, 18)) == 2
+        # 半径 0：仅中心；逐次 -1 级（不越级）
+        single = MutableElevationGrid([[3] * MAP_TILES for _ in range(MAP_TILES)])
+        assert single.crater((10, 10), radius=0) == 1
+        assert single.elevation_at((10, 10)) == 2
+        assert single.elevation_at((11, 10)) == 3
+        single.crater((10, 10), radius=0)
+        assert single.elevation_at((10, 10)) == 1
+
+    def test_u14_crater_invariants_los_same_frame_and_save_snapshot(self) -> None:
+        """U14：破坏后 occupancy/LOS 同帧一致（LOS 实时读数组）；elevation 数组即存档快照。"""
+        rows = [[0] * MAP_TILES for _ in range(MAP_TILES)]
+        rows[10][7] = 1  # 遮挡 tile：视线高 1.0 → 1 ≥ 1 挡
+        grid = MutableElevationGrid(rows)
+        assert grid.has_line_of_sight((5, 10), (9, 10)) is False
+        assert grid.crater((7, 10), radius=0) == 1
+        assert grid.elevation_at((7, 10)) == 0
+        assert grid.has_line_of_sight((5, 10), (9, 10)) is True  # 同帧 LOS 一致（实时读数组）
+        # occupancy 不消费高程（占位快照每帧重建）——crater 后战局 tick 语义不变
+        service = BattleService(elevation=grid)
+        service.add_mech(_mech("px-01", (5, 10)))
+        service.add_mech(_mech("ex-01", (9, 10), Faction.ENEMY))
+        service.tick(1 / 60)  # 快照重建 + LOS 消费（锁定候选路径）零异常
+        assert service.get("px-01") is not None
+        # elevation 数组即存档快照：build_save 携带 crater 结果（零新字段）
+        save = build_save(service, CampaignState(campaign_id="t"), random.Random(1))
+        assert save.battle.elevation == [list(row) for row in grid.rows]
+        assert save.battle.elevation[10][7] == 0
+
+    def test_u15_crater_map_edge_and_zero_grid_safe(self) -> None:
+        """U15：地图边缘越界 tile 跳过；全零网格安全零改动；高程钳 0 不为负。"""
+        flat = MutableElevationGrid()  # 全零网格
+        assert flat.crater((20, 20)) == 0
+        assert flat.rows == ElevationGrid.flat().rows
+        edge = MutableElevationGrid([[3] * MAP_TILES for _ in range(MAP_TILES)])
+        assert edge.crater((0, 0)) == 4  # 越界 5 tile 跳过 → 仅图内 2×2 降级
+        assert edge.elevation_at((0, 0)) == 2 and edge.elevation_at((1, 1)) == 2
+        assert edge.elevation_at((2, 2)) == 3
+        assert edge.elevation_at((-1, 0)) == 0  # 地图外平面延伸语义不变
+        low = MutableElevationGrid([[1] * MAP_TILES for _ in range(MAP_TILES)])
+        assert low.crater((20, 20)) == 9
+        assert low.elevation_at((20, 20)) == 0  # 钳 0（不为负）
+        assert low.crater((20, 20)) == 0  # 已全零区域再炸零改动
+
+    def test_u16_crater_rebuild_callback_within_frame(self) -> None:
+        """U16：MISSILE 弹丸落点触发 crater → rebuild 回调同一 tick 尾一次触发。"""
+        # 注入固定 rng：齐射三发弹着点恒同（target 中心）→ 同 tile 同 tick 去重成立
+        service = BattleService(
+            rng=_FixedRng(0.0),
+            elevation=MutableElevationGrid([[2] * MAP_TILES for _ in range(MAP_TILES)]),
+        )
+        # 机甲仅挂 MISSILE 武器（chassis 槽即武器池——多武器选择器首取就绪项）
+        service.add_mech(
+            Mech(
+                "px-01",
+                Faction.PLAYER,
+                *_tile_center((6, 10)),
+                weapon=Weapon("lrm", 10, 400.0, 0.0, wtype=WeaponType.MISSILE),
+            )
+        )
+        service.add_mech(_mech("ex-01", (9, 10), Faction.ENEMY))
+        calls: list[ElevationGrid] = []
+        service.terrain_changed_hook = calls.append
+        assert service.fire_at("px-01", "ex-01") is True
+        assert len(service.projectiles) == 3  # MISSILE 三发齐射
+        for _ in range(30):
+            service.tick(1 / 60)
+        assert len(calls) == 1  # 同 tile 齐射去重 → 重算回调单次（1 帧内触发）
+        assert calls[0] is service.elevation
+        assert service.elevation.elevation_at((9, 10)) == 1  # 弹着 tile -1 级
+        assert service.elevation.elevation_at((8, 10)) == 1  # 半径内邻 tile 同降
+        # 无新弹坑帧不再回调（dirty 单次消费）
+        for _ in range(3):
+            service.tick(1 / 60)
+        assert len(calls) == 1

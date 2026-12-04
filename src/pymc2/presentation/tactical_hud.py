@@ -10,14 +10,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import pygame
 
-from pymc2.domain.entities.mech import MAP_SIZE_PX, Faction, Mech, MechLocation
+from pymc2.domain.entities.mech import MAP_SIZE_PX, TILE_SIZE_PX, Faction, Mech, MechLocation
 from pymc2.domain.entities.mech_chassis import _MEDIUM_TEMPLATE  # noqa: SLF001 - 渲染层只读上限比例
 from pymc2.domain.entities.unit import Unit
 from pymc2.domain.systems.heat import MAX_HEAT as _MAX_HEAT
+from pymc2.services.sensor_service import SensorState
 
 MINIMAP_SIZE_PX = 208
 # fit 实测槽位（1024×768 画布参照系）：[Static6] x=212..227 / [Static7] x=0..4 之间。
@@ -36,6 +38,9 @@ _MINIMAP_PLAYER = (90, 220, 90)
 _MINIMAP_ENEMY = (235, 75, 60)
 _MINIMAP_WRECK = (130, 130, 130)
 _MINIMAP_TARGET = (255, 210, 60)
+# 2.28 传感器雷达（M6）：雷达态敌点琥珀色（可视红/未知隐藏）；雷达范围圈淡蓝。
+_MINIMAP_RADAR = (235, 165, 60)
+_MINIMAP_SENSOR_RING = (96, 150, 220)
 
 # 信息窗口配色（程序化深底面板，风格对齐 V3 面板槽位文字）。
 _INFO_BG = (16, 20, 26)
@@ -137,10 +142,16 @@ def draw_minimap_overlay(
     units: list[Unit],
     target: Unit | None,
     size: int = MINIMAP_SIZE_PX,
+    sensor_states: Mapping[str, SensorState] | None = None,
+    sensor_radius_tiles: float | None = None,
 ) -> None:
     """战术地图每帧叠加（D4/D5）：底图 blit → 视野框 polygon → 单位点 → 目标星标。
 
-    底图只读（U6 回归钉）：所有动态元素直接画在 screen 上，不回写 base。"""
+    底图只读（U6 回归钉）：所有动态元素直接画在 screen 上，不回写 base。
+    2.28 传感器雷达（M6，纯感知层）：sensor_radius_tiles 提供时为存活玩家单位画
+    雷达范围圈（半径按 minimap 尺度折算）；sensor_states 提供时存活敌点按三态
+    过滤/变色——UNKNOWN（圈外）不画、RADAR 琥珀、VISIBLE 红（存量口径）。
+    两参数缺省 None = 存量输出逐字节不变。"""
     ox, oy = origin
     screen.blit(base, (ox, oy))
     pygame.draw.rect(screen, _MINIMAP_BORDER, (ox, oy, size, size), 1)
@@ -148,7 +159,14 @@ def draw_minimap_overlay(
     corners = [world_to_minimap(x, y, size) for x, y in viewport_corners_world]
     if len(corners) == 4:
         pygame.draw.polygon(screen, _MINIMAP_VIEW, [(ox + px, oy + py) for px, py in corners], 1)
-    # 单位点：玩家绿/敌红/残骸灰 3×3 方点（钳内防越槽）。
+    # 2.28 雷达范围圈：存活玩家单位淡蓝圈（世界半径 → 缩略图像素半径折算）。
+    if sensor_radius_tiles is not None:
+        ring_radius = max(1, round(sensor_radius_tiles * TILE_SIZE_PX * size / MAP_SIZE_PX))
+        for unit in units:
+            if unit.alive and unit.faction == Faction.PLAYER:
+                px, py = world_to_minimap(unit.x, unit.y, size)
+                pygame.draw.circle(screen, _MINIMAP_SENSOR_RING, (ox + px, oy + py), ring_radius, 1)
+    # 单位点：玩家绿/敌红/残骸灰 3×3 方点（钳内防越槽）；敌点三态过滤/变色（2.28）。
     for unit in units:
         px, py = world_to_minimap(unit.x, unit.y, size)
         if not unit.alive:
@@ -156,7 +174,10 @@ def draw_minimap_overlay(
         elif unit.faction == Faction.PLAYER:
             color = _MINIMAP_PLAYER
         else:
-            color = _MINIMAP_ENEMY
+            state = sensor_states.get(unit.id) if sensor_states is not None else None
+            if state is SensorState.UNKNOWN:
+                continue  # 圈外未知：敌点不显示（FR-B4）
+            color = _MINIMAP_RADAR if state is SensorState.RADAR else _MINIMAP_ENEMY
         pygame.draw.rect(screen, color, (ox + px - 1, oy + py - 1, 3, 3))
     # 攻击目标金色星标（4 角星，D5）。
     if target is not None:

@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from pymc2.domain.elevation import ElevationGrid
+from pymc2.domain.elevation import MutableElevationGrid
 from pymc2.domain.systems.ballistic import ShotRng
 from pymc2.services.battle_service import BattleService
 from pymc2.services.campaign_state import (
@@ -97,10 +97,13 @@ def build_save(service: BattleService, campaign: CampaignState, rng: ShotRng) ->
 
 
 def restore_battle(save: SaveGame, rng: ShotRng) -> BattleService:
-    """从存档重建 BattleService（新实例；dispatcher/tick_hook 由调用侧重挂）。"""
+    """从存档重建 BattleService（新实例；dispatcher/tick_hook 由调用侧重挂）。
+
+    2.18：高程重建为 MutableElevationGrid——elevation 数组即存档快照（含破坏结果），
+    读档后弹坑破坏语义可用（只读网格行为逐字节兼容：is_flat/LOS/climb 同口径）。"""
     service = BattleService(
         rng=rng,
-        elevation=ElevationGrid(save.battle.elevation),
+        elevation=MutableElevationGrid(save.battle.elevation),
         projectile_speed_px_s=save.battle.projectile_speed_px_s,
     )
     for unit_data in save.battle.units:

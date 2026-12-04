@@ -37,6 +37,7 @@ from pymc2.domain.entities.mech import (
     MAP_TILES,
     TILE_SIZE_PX,
     Faction,
+    JumpPhase,
     Mech,
     WeaponType,
 )
@@ -74,6 +75,7 @@ from pymc2.presentation.tactical_hud import (
     map_origin_with_panel,
 )
 from pymc2.services.battle_service import BattleService
+from pymc2.services.sensor_service import detect
 
 if TYPE_CHECKING:
     from pymc2.presentation.particles import FXDirector
@@ -449,6 +451,9 @@ class Renderer:
         self._clock = AnimationClock()
         # W6 战术地图底图（D2）：随地形烘焙，_apply_terrain_surface 内重建。
         self._minimap_base: pygame.Surface | None = None
+        # 2.28 传感器雷达（M6）：感知过滤半径（None = 关闭，minimap 输出与存量逐字节
+        # 一致；组合根 main 会话启用 DEFAULT_SENSOR_RADIUS_TILES）。
+        self.sensor_radius_tiles: float | None = None
         self._apply_terrain_surface(*self._build_terrain())
         self._decorations: tuple[Decoration, ...] = ()
         self._font: pygame.font.Font | None = None
@@ -1235,6 +1240,9 @@ class Renderer:
                 if candidate is not None and candidate.alive:
                     target = candidate
                     break
+        # 2.28 雷达三态（M6 纯感知层）：感知半径启用时逐帧 detect（输出不进 AI/命中
+        # 判定）；None = 关闭（minimap 输出与存量逐字节一致）。
+        sensor_states = detect(service, self.sensor_radius_tiles) if self.sensor_radius_tiles is not None else None
         draw_minimap_overlay(
             self.screen,
             origin=origin,
@@ -1242,6 +1250,8 @@ class Renderer:
             viewport_corners_world=corners,
             units=list(service.mechs.values()),
             target=target,
+            sensor_states=sensor_states,
+            sensor_radius_tiles=self.sensor_radius_tiles,
         )
         primary = service.selected
         if isinstance(primary, Mech):  # 信息窗口仅机甲（Vehicle/Turret 无部位模型）
@@ -1269,6 +1279,10 @@ class Renderer:
         sx, sy = self.world_to_screen(unit.x, unit.y, cam_x, cam_y)
         depth = self._unit_depth_scale(unit.y, cam_y)  # W5R：iso=透视 scale，top=1
         sy -= self._elev_offset(unit.tile, unit.y, cam_y)  # P1-A：随所在 tile 高程同步上移
+        # 2.29 JumpJet：跳跃中叠加抛物线视觉高度（起/落各 ≥2 帧程序化动画；
+        # NONE 时零偏移——存量输出逐字节不变）。
+        if isinstance(unit, Mech) and unit.jump_phase is not JumpPhase.NONE:
+            sy -= round(unit.jump_height_px)
         # M2 四轮（原版复现）：机甲屏幕高 = 世界高 × 透视 scale（iso）；top 恒 _MECH_SIZE_PX。
         # 资产帧基准 MECH_SPRITE_PX → 深度比 ratio = 世界屏高 / 帧基准。
         if self._iso:

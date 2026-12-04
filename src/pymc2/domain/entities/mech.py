@@ -55,6 +55,27 @@ class FireMode(Enum):
     HOLD = "hold"
 
 
+class JumpPhase(Enum):
+    """跳跃三态（2.29 JumpJet，MC2 原版按钮 ID=4 语义）：起跳 → 滞空 → 落地。
+
+    NONE = 未在跳跃（缺省，存量路径零消费零改动）。"""
+
+    NONE = "none"
+    TAKEOFF = "takeoff"
+    AIRBORNE = "airborne"
+    LANDING = "landing"
+
+
+# 2.29 JumpJet 参数（W9_DESIGN §1 M3）：位移 ≤4 tile；冷却 5s（S4 可调）；
+# 起跳/落地相位各 0.05s（60fps 下 3 帧 ≥2 帧程序化动画口径）。
+JUMP_MAX_TILES = 4.0
+JUMP_COOLDOWN_S = 5.0
+JUMP_TAKEOFF_S = 0.05
+JUMP_LANDING_S = 0.05
+JUMP_SPEED_TILES_S = 8.0  # 滞空水平速度（tile/s）：4 tile 满跳滞空 0.5s
+JUMP_ARC_PX = 48.0  # 抛物线视觉高度峰值（渲染层叠加偏移消费）
+
+
 class WeaponType(Enum):
     """武器三分类（P2，MC2 武器体系简化）：弹速/伤害剖面差异见 ballistic 模块常量表。
 
@@ -129,6 +150,16 @@ class Mech:
         self.attack_target_id: str | None = None
         # P4 朝向桶（0=北顺时针 45°/步）：移动方向/攻击目标方向决定，渲染层据此选帧。
         self.heading: int = 0
+        # 2.29 JumpJet 状态机（elapsed 驱动；NONE 时全部字段零消费，存量路径零改动）。
+        self.jump_phase = JumpPhase.NONE
+        self.jump_height_px = 0.0
+        self.jump_cd_remaining = 0.0
+        self._jump_start: tuple[float, float] = (0.0, 0.0)
+        self._jump_target: tuple[float, float] = (0.0, 0.0)
+        self._jump_elapsed = 0.0
+        self._jump_total_s = 0.0
+        self._jump_airborne_start_s = 0.0
+        self._jump_airborne_end_s = 0.0
 
     @property
     def position(self) -> tuple[float, float]:
@@ -198,19 +229,72 @@ class Mech:
         """下达移动指令（下个 tick 起以固定速度直线移动）。"""
         self.move_target = (x, y)
 
+    @property
+    def jump_ready(self) -> bool:
+        """可起跳：不在跳跃中且冷却结束（存活/关机/移动互斥校验在 battle 层）。"""
+        return self.jump_phase is JumpPhase.NONE and self.jump_cd_remaining <= 0.0
+
+    def begin_jump(self, x: float, y: float) -> None:
+        """起跳（battle 层落点校验通过后调用）：写入冷却，按距离定滞空时长。
+
+        三态窗口：TAKEOFF（JUMP_TAKEOFF_S）→ AIRBORNE（距离/滞空速度）→ LANDING
+        （JUMP_LANDING_S）；朝向即跳跃方向。"""
+        self.jump_phase = JumpPhase.TAKEOFF
+        self._jump_start = (self.x, self.y)
+        self._jump_target = (x, y)
+        self.heading = heading_bucket(x - self.x, y - self.y)
+        airborne_s = math.hypot(x - self.x, y - self.y) / (JUMP_SPEED_TILES_S * TILE_SIZE_PX)
+        self._jump_elapsed = 0.0
+        self._jump_airborne_start_s = JUMP_TAKEOFF_S
+        self._jump_airborne_end_s = JUMP_TAKEOFF_S + airborne_s
+        self._jump_total_s = self._jump_airborne_end_s + JUMP_LANDING_S
+        self.jump_height_px = 0.0
+        self.jump_cd_remaining = JUMP_COOLDOWN_S
+
     def tick(self, dt: float, *, move_speed_scale: float = 1.0) -> None:
-        """推进一帧：武器冷却 + 热量散热 + 朝目标点移动；阵亡后静止。
+        """推进一帧：武器冷却 + 热量散热 + 跳跃推进或朝目标点移动；阵亡后静止。
 
         move_speed_scale 为移动步长加成（P1-A 上坡耗时，战斗层按高程差计算传入；
         默认 1.0，实体自身无高程依赖，存量调用语义不变）。
+        2.29：跳跃期推进抛物线（不叠加常规移动——互斥语义）。
         """
         if not self.alive:
             return
         self.weapon.tick(dt)
         self.heat.tick_cooling(dt)
+        if self.jump_cd_remaining > 0.0:
+            self.jump_cd_remaining = max(0.0, self.jump_cd_remaining - dt)
+        if self.jump_phase is not JumpPhase.NONE:
+            self._advance_jump(dt)
+            return
         target = self.move_target
         if target is not None:
             self._advance_move(dt, target, move_speed_scale)
+
+    def _advance_jump(self, dt: float) -> None:
+        """跳跃一帧：elapsed 驱动三态推进（起/落各 JUMP_TAKEOFF/LANDING_S ≥2 帧
+        @60fps），滞空段线性插值位移，高度全程 sin(π·t/T) 抛物线（两端落地归零）。"""
+        self._jump_elapsed = min(self._jump_total_s, self._jump_elapsed + dt)
+        elapsed = self._jump_elapsed
+        if elapsed < self._jump_airborne_start_s:
+            self.jump_phase = JumpPhase.TAKEOFF
+        elif elapsed < self._jump_airborne_end_s:
+            self.jump_phase = JumpPhase.AIRBORNE
+        else:
+            self.jump_phase = JumpPhase.LANDING
+        if self.jump_phase is JumpPhase.AIRBORNE:
+            span = self._jump_airborne_end_s - self._jump_airborne_start_s
+            progress = (elapsed - self._jump_airborne_start_s) / span if span > 0 else 1.0
+            start_x, start_y = self._jump_start
+            target_x, target_y = self._jump_target
+            self.x = start_x + (target_x - start_x) * progress
+            self.y = start_y + (target_y - start_y) * progress
+        self.jump_height_px = JUMP_ARC_PX * math.sin(math.pi * min(1.0, elapsed / self._jump_total_s))
+        if elapsed >= self._jump_total_s:
+            # 落地收口：吸附落点（防浮点尾差），三态归 NONE，高度归零。
+            self.x, self.y = self._jump_target
+            self.jump_phase = JumpPhase.NONE
+            self.jump_height_px = 0.0
 
     def _advance_move(self, dt: float, target: tuple[float, float], speed_scale: float = 1.0) -> None:
         tx, ty = target

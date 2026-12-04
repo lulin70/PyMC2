@@ -11,7 +11,7 @@
   中立炮塔按 ENEMY 守卫——保证守卫交战语义可用，§6.7）；建筑/树/桥跳过。
 - **高程**：packet 0 tile 高程 → 40×40 **裁剪窗**（最大覆盖滑窗：确定性穷举全部窗位，
   取「入窗单位数最多，平局玩家方多者优先，再取西北角靠前」的窗；无候选时地图中心）
-  → 窗内 min-max 线性量化 0..ELEVATION_MAX（max==min → 全 0）→ ``ElevationGrid(rows)``；
+  → 窗内 min-max 线性量化 0..ELEVATION_MAX（max==min → 全 0）→ ``MutableElevationGrid(rows)``（2.18 破坏可用）；
   窗外单位跳过并记入 skipped_units（§6.2 固有失配）。
 - **像素坐标**：MC2 128 world units/tile = PyMC2 32 px/tile（×0.25）；MC2 tile
   (row, col) → PyMC2 tile (col−c0, row−r0)，单位落 tile 中心。
@@ -27,12 +27,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from pymc2.domain.elevation import ELEVATION_MAX, ElevationGrid
+from pymc2.domain.elevation import ELEVATION_MAX, MutableElevationGrid
 from pymc2.domain.entities.mech import MAP_TILES, TILE_SIZE_PX, Faction, Mech, Weapon
 from pymc2.domain.entities.turret import Turret
 from pymc2.domain.entities.unit import Unit
 from pymc2.domain.entities.vehicle import Vehicle
 from pymc2.domain.systems.ballistic import ShotRng
+from pymc2.domain.terrain_rules import forest_tiles_from_grid
 from pymc2.infrastructure.mission_pak import (
     OBJECT_CLASS_MECH,
     OBJECT_CLASS_TURRET,
@@ -127,6 +128,9 @@ def build_battle_from_mission_pak(
         raise MissionPakBuildError(f"{pak_path}: no units placed (all skipped or out of window)")
 
     service.elevation = quantize_window(mission, window)
+    # 2.22 森林遮挡：pak terrain_type 森林枚举优先（枚举未逆明 → 恒空集零改动——
+    # 批 A terrain_rules 注入式先例，逆向补 FOREST_TERRAIN_TYPES 常量即全链生效）。
+    service.forest_tiles = forest_tiles_from_grid(mission.terrain)
     min_elevation, max_elevation = _window_min_max(mission, window)
     return MissionPakBattle(
         service=service,
@@ -192,15 +196,16 @@ def _window_min_max(mission: MissionTerrain, window: tuple[int, int]) -> tuple[f
     return (min(values), max(values))
 
 
-def quantize_window(mission: MissionTerrain, window: tuple[int, int]) -> ElevationGrid:
-    """裁剪窗高程 → ElevationGrid：窗内 min-max 线性量化 0..ELEVATION_MAX（round 后钳制）。"""
+def quantize_window(mission: MissionTerrain, window: tuple[int, int]) -> MutableElevationGrid:
+    """裁剪窗高程 → MutableElevationGrid（2.18 破坏可用）：窗内 min-max 线性量化
+    0..ELEVATION_MAX（round 后钳制）；rows 数值与只读 ElevationGrid 逐字节一致。"""
     row0, col0 = window
     min_value, max_value = _window_min_max(mission, window)
     span = max_value - min_value
     rows: list[list[int]] = []
     for row_tiles in mission.terrain.tiles[row0 : row0 + MAP_TILES]:
         rows.append([_quantize(tile.elevation, min_value, span) for tile in row_tiles[col0 : col0 + MAP_TILES]])
-    return ElevationGrid(rows)
+    return MutableElevationGrid(rows)
 
 
 def _quantize(value: float, min_value: float, span: float) -> int:

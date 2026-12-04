@@ -24,6 +24,8 @@ ELEVATION_MAX = 3
 CLIMB_MAX_DELTA = 1
 CLIMB_COST_PER_LEVEL = 1.5  # 进入 tile 每高出 1 级的步进耗时乘数（Δ 级复利）
 EYE_HEIGHT_LEVELS = 1  # P1-B 视线眼高（级）：视线端点 = tile 高程 + 1（简化遮挡模型）
+# 2.18 弹坑半径（LRM-20 基准）：落点 Chebyshev 半径（1 → 3×3 邻域逐 tile -1 级）。
+CRATER_RADIUS_TILES = 1
 
 # 确定性丘陵生成参数（seed 风格对齐 renderer._DECORATION_SEED 的确定性撒点）。
 HILLS_SEED = 20261121
@@ -127,6 +129,39 @@ class ElevationGrid:
             if self.elevation_at((x, y)) >= sight_height:
                 return False
         return True
+
+
+class MutableElevationGrid(ElevationGrid):
+    """可变高程网格（2.18 地形破坏）：爆炸弹坑就地降级高程，其余只读语义不变。
+
+    不变量（W9_DESIGN §1 M3 / architect 评审条件）：crater 只改高程数组——占位快照
+    每帧重建、LOS 实时读数组 → crater 后同帧一致（重算回调在 tick 尾统一 flush）；
+    elevation 数组即存档快照（build_save 序列化 rows，零新字段）。
+    """
+
+    def __init__(self, rows: Sequence[Sequence[int]] | None = None) -> None:
+        super().__init__(rows)
+        self._mutable_rows: list[list[int]] = [list(row) for row in self._rows]
+
+    def crater(self, center: tuple[int, int], radius: int = CRATER_RADIUS_TILES) -> int:
+        """爆炸弹坑：Chebyshev 半径内 tile 高程 -1 级（钳 0，全零网格零改动）。
+
+        返回实际降级 tile 数；地图外 tile 跳过（边缘安全）；无降级时不重建快照
+        （rows 对象保持稳定）。"""
+        center_x, center_y = center
+        changed = 0
+        for tile_y in range(center_y - radius, center_y + radius + 1):
+            for tile_x in range(center_x - radius, center_x + radius + 1):
+                if not (0 <= tile_x < MAP_TILES and 0 <= tile_y < MAP_TILES):
+                    continue  # 地图边缘：越界 tile 跳过（平面延伸语义不变）
+                current = self._mutable_rows[tile_y][tile_x]
+                if current > 0:
+                    self._mutable_rows[tile_y][tile_x] = current - 1
+                    changed += 1
+        if changed:
+            self._rows = tuple(tuple(row) for row in self._mutable_rows)
+            self._max_elevation = max(max(row) for row in self._rows)
+        return changed
 
 
 def generate_hills(*, seed: int = HILLS_SEED) -> ElevationGrid:

@@ -258,6 +258,8 @@ class CampaignState:
 
     W8 FR-5.1 扩展：mission_globals = 准 ABL 脚本命名全局（str → int/float/bool），
     经 AblInterpreter.globals 绑定同 dict 实现存档恢复；缺键（旧档）默认空表。
+    W9 2.19 扩展：inventory = 战利品库存（装备名 list[str]）；序列化缺键默认空表
+    （W8 先例，旧档零迁移）。
     """
 
     campaign_id: str
@@ -265,26 +267,29 @@ class CampaignState:
     requisition_points: int = 0
     roster: list[Mech] = field(default_factory=list)
     mission_globals: dict[str, int | float | bool] = field(default_factory=dict)
+    inventory: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        """战役存档快照（名册逐台序列化 + ABL 脚本全局）。"""
+        """战役存档快照（名册逐台序列化 + ABL 脚本全局 + 战利品库存）。"""
         return {
             "campaign_id": self.campaign_id,
             "mission_index": self.mission_index,
             "requisition_points": self.requisition_points,
             "roster": [mech_to_dict(mech) for mech in self.roster],
             "mission_globals": dict(self.mission_globals),
+            "inventory": list(self.inventory),
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CampaignState:
-        """从存档重建战役状态（mission_globals 缺键 → 空表，旧档兼容 W4 零破坏）。"""
+        """从存档重建战役状态（mission_globals/inventory 缺键 → 空表，旧档兼容零破坏）。"""
         return cls(
             campaign_id=str(data["campaign_id"]),
             mission_index=int(data["mission_index"]),
             requisition_points=int(data["requisition_points"]),
             roster=[mech_from_dict(entry) for entry in data["roster"]],
             mission_globals={str(key): value for key, value in dict(data.get("mission_globals", {})).items()},
+            inventory=[str(item) for item in data.get("inventory", ())],
         )
 
 

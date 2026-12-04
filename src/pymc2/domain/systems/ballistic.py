@@ -118,16 +118,19 @@ def hit_probability(distance_px: float, weapon_range_px: float, *, skill_rank: f
     return min(1.0, base * skill_multiplier(skill_rank))
 
 
-def resolve_shot(attacker: Unit, target: Unit, rng: ShotRng) -> ShotResult:
-    """结算一次直射开火：命中率乘技能系数与热量精度惩罚，命中部位按权重随机。
+def resolve_shot(attacker: Unit, target: Unit, rng: ShotRng, *, cover_multiplier: float = 1.0) -> ShotResult:
+    """结算一次直射开火：命中率乘技能系数、热量精度惩罚与地形遮挡系数，命中部位按权重随机。
 
     W8 D5 消费闭环：技能 rank 改读 combat_skill_rank（显式分配 rank 换算与派生成长
     取 max）——缺省 rank 0（GREEN）时与旧派生路径数值逐字节一致（存量零改动）。
+    W9 2.22 森林遮挡：target 所在 tile 在森林集时战斗层传 cover_multiplier=0.8
+    （缺省 1.0，×1.0 浮点恒等——存量路径逐字节不变）。
     """
     distance = math.hypot(target.x - attacker.x, target.y - attacker.y)
     skill_rank = attacker.pilot.combat_skill_rank if attacker.pilot is not None else None
     probability = hit_probability(distance, attacker.weapon.range_px, skill_rank=skill_rank)
     probability *= attacker.heat.accuracy_multiplier
+    probability *= cover_multiplier
     if rng.random() < probability:
         return ShotResult(True, attacker.weapon.damage, target.x, target.y, roll_location(rng))
     angle = rng.uniform(0.0, math.tau)
