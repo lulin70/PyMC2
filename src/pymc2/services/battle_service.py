@@ -48,6 +48,7 @@ from pymc2.domain.elevation import (
     MutableElevationGrid,
 )
 from pymc2.domain.entities.mech import (
+    HEADING_STEPS,
     JUMP_MAX_TILES,
     TILE_SIZE_PX,
     Faction,
@@ -60,7 +61,9 @@ from pymc2.domain.entities.mech import (
 )
 from pymc2.domain.entities.mech_chassis import MechLocation, make_medium_chassis
 from pymc2.domain.entities.pilot import Pilot
+from pymc2.domain.entities.turret import Turret
 from pymc2.domain.entities.unit import Unit
+from pymc2.domain.entities.vehicle import VEHICLE_HEADING_STEPS, Vehicle
 from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType, TacticalOrder
 from pymc2.domain.systems.ballistic import (
     DEFAULT_PROJECTILE_SPEED_PX_S,
@@ -448,21 +451,28 @@ class BattleService:
             self.tick_hook(self)
 
     def _update_attack_headings(self) -> None:
-        """P4 攻击朝向：有锁定目标且无移动意图的存活机甲转向目标（MC2 原版转向开火）。
+        """P4 攻击朝向 + 2.30 载具/炮塔朝向：锁定目标且无移动意图的存活单位转向目标
+        （MC2 原版转向开火）。
 
-        优先级：移动方向 > 攻击目标（移动朝向已由 Mech._advance_move 本帧更新，此处
-        仅补静止待击状态）；让路冻结帧 move_target 在推进后已还原 → 本方法跳过，
-        朝向保持最后移动方向。仅 Mech 接入（载具/炮塔不在 P4 范围，
-        docs/P4_DESIGN_20261121.md §8 偏离 5）。"""
+        优先级：移动方向 > 攻击目标（移动朝向已由实体 tick 本帧更新，此处仅补静止
+        待击状态）；让路冻结帧 move_target 在推进后已还原 → 本方法跳过，朝向保持
+        最后移动方向。桶数口径：机甲 16 桶（HEADING_STEPS）；载具车体 8 桶
+        （VEHICLE_HEADING_STEPS，heading_bucket//2 折算）+ 炮塔条 16 桶独立字段；
+        炮塔车体固定（heading 不消费）。"""
         for unit in self.mechs.values():
-            if not isinstance(unit, Mech) or not unit.alive:
-                continue
-            if unit.move_target is not None or unit.attack_target_id is None:
+            if not unit.alive or unit.move_target is not None or unit.attack_target_id is None:
                 continue
             target = self.mechs.get(unit.attack_target_id)
             if target is None or not target.alive:
                 continue
-            unit.heading = heading_bucket(target.x - unit.x, target.y - unit.y)
+            bucket = heading_bucket(target.x - unit.x, target.y - unit.y)
+            if isinstance(unit, Mech):
+                unit.heading = bucket
+            elif isinstance(unit, Turret):
+                unit.turret_heading = bucket  # 炮塔条独立于固定车体（2.30）
+            elif isinstance(unit, Vehicle):
+                unit.heading = bucket // (HEADING_STEPS // VEHICLE_HEADING_STEPS)
+                unit.turret_heading = bucket
 
     def _advance_with_yield(self, mech: Unit, dt: float, snapshot: _OccupancySnapshot) -> None:
         """单机推进（含让路）：被阻挡时本帧冻结移动（位置与目标保持，武器/散热照常）。
@@ -619,6 +629,8 @@ class BattleService:
                 attacker = self.mechs.get(projectile.attacker_id)
                 if attacker is not None and attacker.pilot is not None:
                     attacker.pilot.record_kill()
+                if isinstance(target, Mech):
+                    target.begin_fall()  # 2.20：击毁 → Fall 倒地状态机（渲染层开关消费）
         self._crater_on_impact(projectile)  # 2.18：爆炸伤害落点触发弹坑（MISSILE 基准）
         # W7 D5：impact 事件命中与否均发（表现层爆炸/尘土分流）；击毁追加 destroy。
         if self.combat_hook is not None:

@@ -25,6 +25,10 @@ CAMPAIGN_ID_DEMO = "demo"
 STARTING_REQUISITION_POINTS = 30
 STARTING_ROSTER_HULL = 100
 
+# 2.32 战役口径（W9_DESIGN §1 M4）：原版货币命名对齐——展示层（面板槽位/结算/
+# 简报三处）单点引用本常量；存储键保持 requisition_points（旧档零迁移）。
+C_BILLS = "C-Bills"
+
 # 起始名册武器（口径与 create_m2_battle 双机甲一致）。
 PLAYER_PPC = ("ppc", 25, 420.0, 2.0)
 PLAYER_MLASER = ("mlaser", 15, 380.0, 1.5)

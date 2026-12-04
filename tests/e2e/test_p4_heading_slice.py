@@ -119,7 +119,7 @@ def test_heading_frames_in_battle(heading_game: main_module.Game) -> None:
     # --- 步骤 1：开局自动交战锁定东向目标（ex-01 在同排 384px < 射程 420）→ 朝向目标东桶 ---
     main_module.run_frame(game, 1 / 60)
     assert px.attack_target_id == "ex-01"
-    assert px.heading == 2  # 目标正东 → bucket 2
+    assert px.heading == 4  # 目标正东 → bucket 4（W9 2.21 16 桶口径）
     assert arrow_pixels(game.screen, PX01_CENTER) > 0  # 渲染走朝向帧（箭头紫，非静态卡绿）
     assert game.renderer._heading_frames_active(px)
     saved.append(save_screenshot(game.screen, "01_attack_facing_east.png"))
@@ -130,7 +130,7 @@ def test_heading_frames_in_battle(heading_game: main_module.Game) -> None:
     for _ in range(15):
         main_module.run_frame(game, 1 / 30)
         assert px.move_target is not None  # 164px/81.6px/s ≈ 2.0s，前 0.5s 必在移动中
-        assert px.heading == 4  # 移动方向决定朝向：正南 → bucket 4
+        assert px.heading == 8  # 移动方向决定朝向：正南 → bucket 8（16 桶口径）
     assert arrow_pixels(game.screen, (PX01_CENTER[0], int(px.y))) > 0  # 移动中朝向帧生效
     saved.append(save_screenshot(game.screen, "02_moving_facing_south.png"))
     for _ in range(90):
@@ -160,7 +160,7 @@ def test_fallback_without_ase_keeps_static_card(static_game: main_module.Game) -
     px = game.service.get("px-01")
     assert px is not None
     main_module.run_frame(game, 1 / 60)
-    assert px.heading == 2  # 域状态照常（朝目标东）
+    assert px.heading == 4  # 域状态照常（朝目标东，16 桶口径）
     assert not game.renderer._heading_frames_active(px)
     # 静态卡命中：中心像素 = fixture 绿色；且无脚影（影区像素 = 纯草地混合前后一致由集成覆盖）
     assert game.screen.get_at(PX01_CENTER)[:3] == STATIC_CARD_COLOR[:3]

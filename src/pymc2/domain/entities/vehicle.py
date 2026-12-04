@@ -18,11 +18,13 @@ import math
 from dataclasses import replace
 
 from pymc2.domain.entities.mech import (
+    HEADING_STEPS,
     TILE_SIZE_PX,
     Faction,
     FireMode,
     Weapon,
     WeaponType,
+    heading_bucket,
 )
 from pymc2.domain.entities.mech_chassis import MechLocation
 from pymc2.domain.entities.pilot import Pilot
@@ -30,6 +32,9 @@ from pymc2.domain.systems.heat import HeatSystem
 
 VEHICLE_MOVE_SPEED_PX_S = 120.0
 VEHICLE_DEFAULT_HP = 80
+# 2.30 载具车体朝向桶数（8 向方位标识，45°/步）：独立于机甲 16 桶口径；
+# heading_bucket 16 桶值整除折算（//2）保持同源量化（零向量恒 0）。
+VEHICLE_HEADING_STEPS = 8
 
 
 class Vehicle:
@@ -60,6 +65,11 @@ class Vehicle:
         self.fire_mode = FireMode.FREE
         self.guarding = False
         self.attack_target_id: str | None = None
+        # 2.30 朝向标识：heading = 车体 8 向方位（0=北顺时针 45°/步，渲染层程序化梯形
+        # 消费）；turret_heading = 炮塔条 16 桶朝向（独立于车体，攻击目标方向决定）。
+        # 炮塔（Turret 子类）车体固定：heading 恒 0 不消费，仅炮塔条转动。
+        self.heading: int = 0
+        self.turret_heading: int = 0
 
     @property
     def position(self) -> tuple[float, float]:
@@ -125,7 +135,9 @@ class Vehicle:
         self.move_target = (x, y)
 
     def tick(self, dt: float, *, move_speed_scale: float = 1.0) -> None:
-        """推进一帧：武器冷却 + （恒 0 的）散热 + 朝目标点移动；阵亡后静止。"""
+        """推进一帧：武器冷却 + （恒 0 的）散热 + 朝目标点移动；阵亡后静止。
+
+        2.30：移动方向决定车体 8 向方位（同帧含到达吸附帧，与机甲朝向同式）。"""
         if not self.alive:
             return
         self.weapon.tick(dt)
@@ -137,6 +149,7 @@ class Vehicle:
         dx = tx - self.x
         dy = ty - self.y
         dist = math.hypot(dx, dy)
+        self.heading = heading_bucket(dx, dy) // (HEADING_STEPS // VEHICLE_HEADING_STEPS)
         step = self.move_speed_px_s * (1.0 - self.mobility_penalty) * move_speed_scale * dt
         if dist <= step:
             self.x, self.y = tx, ty

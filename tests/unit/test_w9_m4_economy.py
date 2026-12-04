@@ -1,8 +1,8 @@
-"""W9 M4 随机与经济单测（W9_TEST_PLAN §2.3：U17-U21 + U23，6 例）。
+"""W9 M4 随机与经济单测（W9_TEST_PLAN §2.3：U17-U23，7 例）。
 
 2.19 战利品掉落（RNG 注入强制/白名单/库存序列化）+ 2.22 森林遮挡（×0.8 十采样
-/空集回退/pak 枚举优先）+ U23 战役链三连（mission_chain 现有功能程序化，FR-C4 口径）。
-U22（C-Bills 展示映射）属 2.32 批 C 范围，本批不实现（测试计划 §2.3 表映射）。
+/空集回退/pak 枚举优先）+ U23 战役链三连（mission_chain 现有功能程序化，FR-C4 口径）
++ U22 C-Bills 展示映射（2.32 批 C：单点常量/存储键零迁移，测试计划 §2.3 表映射）。
 """
 
 from __future__ import annotations
@@ -22,10 +22,13 @@ from pymc2.domain.terrain_rules import (
     is_forest_tile,
 )
 from pymc2.infrastructure.mission_pak import TerrainGrid, TerrainTile
+from pymc2.main import _settlement_overlay
+from pymc2.presentation.briefing import build_briefing_data
+from pymc2.presentation.renderer import currency_slot_text
 from pymc2.services.battle_service import BattleService
-from pymc2.services.campaign_state import CampaignState, start_campaign
+from pymc2.services.campaign_state import C_BILLS, CampaignState, start_campaign
 from pymc2.services.loot_service import LOOT_DROP_CHANCE, LootService
-from pymc2.services.mission_chain import MissionChain
+from pymc2.services.mission_chain import MissionChain, MissionResult
 
 
 def _tile_center(tile: tuple[int, int]) -> tuple[float, float]:
@@ -222,3 +225,31 @@ class TestMissionChainThreeMissions:
             assert state.mission_index == index + 1  # 指针串行推进
         assert not chain.has_next(state)
         assert len(state.roster) == 2  # 幸存者携带回写（零损失名册原样）
+
+
+class TestCBillsDisplayMapping:
+    def test_u22_cbills_single_point_mapping_and_storage_key_unchanged(self) -> None:
+        """U22：展示层单点输出 "C-Bills"（面板槽位/结算/简报同源 C_BILLS）；
+        存储键保持 requisition_points（旧档零迁移）。"""
+        assert C_BILLS == "C-Bills"
+        assert currency_slot_text(130) == "C-Bills: 130"  # 面板槽位单点映射
+        # 结算 overlay 同源（窗口结算展示面）
+        state = start_campaign()
+        state.requisition_points = 130
+        result = MissionResult(
+            mission_id="m1_river_crossing",
+            victory=True,
+            rp_reward=25,
+            rp_salvage=9,
+            lost_unit_ids=[],
+            survivor_ids=[],
+        )
+        _title, lines = _settlement_overlay(state, result)
+        assert any(f"{C_BILLS} +25 reward +9 salvage = 130" in line for line in lines)
+        # 简报账本行同源（2.33 三区块，draw_briefing 消费）
+        briefing = build_briefing_data("m1", "渡河突破口", None, (), None, state.requisition_points)
+        assert briefing.c_bills == 130
+        # 存储键零迁移：to_dict 键名保持 requisition_points；旧档缺新键加载不炸
+        data = state.to_dict()
+        assert "requisition_points" in data and "c_bills" not in data
+        assert CampaignState.from_dict(data).requisition_points == 130

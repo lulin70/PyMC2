@@ -102,7 +102,7 @@ def test_e1_isometric_walk_frame_sequence(walk_game: main_module.Game, monkeypat
         captures.append(snap(game.screen))
     distinct = len(set(captures))
     assert distinct >= 4  # FR-2.3：cycle 内 ≥4 可辨帧
-    assert px.heading == 2  # 东移 → 东桶（朝向帧选桶口径不变）
+    assert px.heading == 4  # 东移 → 东桶（朝向帧选桶口径不变；16 桶口径）
     saved = save_screenshot(game.screen, "walk_iso_moving.png")
     assert saved.exists()
 

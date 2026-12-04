@@ -350,17 +350,17 @@ class TestMechHeadingFrames:
         assert pack.scaled_mech_heading_sprite("px-01", 0, 32) is first
 
     def test_heading_wraps_modulo_steps(self, ase_root: Path, pygame_context: None) -> None:
-        """heading 以 HEADING_STEPS 取模（8 桶循环），越界桶安全回绕。"""
+        """heading 以 HEADING_STEPS 取模（16 桶循环），越界桶安全回绕。"""
         pack = MC2AssetPack.load(ase_root)
         base = pack.scaled_mech_heading_sprite("px-01", 0, 32)
-        wrapped = pack.scaled_mech_heading_sprite("px-01", 8, 32)
+        wrapped = pack.scaled_mech_heading_sprite("px-01", 16, 32)
         assert base is not None and wrapped is not None
         assert pygame.image.tobytes(base, "RGBA") == pygame.image.tobytes(wrapped, "RGBA")
 
     def test_headings_differ_per_bucket(self, ase_root: Path, pygame_context: None) -> None:
         pack = MC2AssetPack.load(ase_root)
         north = pack.scaled_mech_heading_sprite("px-01", 0, 32)
-        east = pack.scaled_mech_heading_sprite("px-01", 2, 32)
+        east = pack.scaled_mech_heading_sprite("px-01", 4, 32)
         assert north is not None and east is not None
         assert pygame.image.tobytes(north, "RGBA") != pygame.image.tobytes(east, "RGBA")
 

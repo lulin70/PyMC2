@@ -50,16 +50,18 @@ from pymc2.domain.scripting.mission_script import (
 from pymc2.domain.terrain_rules import default_road_tiles
 from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
 from pymc2.presentation.audio import AudioBus
+from pymc2.presentation.briefing import BriefingData, build_briefing_data, draw_briefing, is_confirm_key
 from pymc2.presentation.camera_ctl import CameraController
 from pymc2.presentation.mech_lab import MechLabState, draw_mech_lab, handle_mech_lab_event
 from pymc2.presentation.particles import FXDirector
 from pymc2.presentation.pilot_panel import PilotPanelState, draw_pilot_panel, handle_pilot_event
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, Renderer, plan_decorations
+from pymc2.presentation.tactical_hud import bake_minimap
 from pymc2.services.ai_commander import AiCommander
 from pymc2.services.battle_service import BattleService, create_m2_battle
-from pymc2.services.campaign_state import CampaignState, start_campaign
+from pymc2.services.campaign_state import C_BILLS, CampaignState, start_campaign
 from pymc2.services.loot_service import collect_loot
-from pymc2.services.mission_chain import MissionChain, MissionResult
+from pymc2.services.mission_chain import MissionChain, MissionDef, MissionResult
 from pymc2.services.mission_pak_builder import MissionPakBuildError, build_battle_from_mission_pak
 from pymc2.services.order_dispatcher import OrderDispatcher
 from pymc2.services.refit_service import HIRE_COST_RP, RefitService, assign_pilot
@@ -197,9 +199,13 @@ class Game:
     requisition_points: int | None = None
     # W2 装配编辑器：屏幕状态分派（FR-4.1 L 键切换；lab 激活时战斗输入/推进挂起，
     # 战局状态不变）。
-    screen_state: str = "battle"  # "battle" | "mech_lab" | "roster"（W8 D6 驾驶员面板）
+    screen_state: str = "battle"  # "battle" | "mech_lab" | "roster" | "briefing"（2.33）
     mech_lab: MechLabState | None = None
     pilot_panel: PilotPanelState | None = None  # W8 驾驶员面板状态（R 键惰性创建）
+    # 2.33 任务简报（M2）：screen_state="briefing" 时渲染三区块；RETURN/空格确认进
+    # battle。briefing 态事件路由先于暂停路由（handle_event 分派顺序），空格确认与
+    # 2.16 暂停互斥零串扰（批 A 结算 overlay 先例同款）。
+    briefing: BriefingData | None = None
     # W4 存档：战役状态引用（存档需 RP/名册/任务指针；读档后整体替换）。
     campaign: CampaignState | None = None
     # 2.16 暂停（M2）：空格切换；暂停期 run_frame 跳过 service.tick 但事件路由照常，
@@ -536,6 +542,13 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         if game.pilot_panel is not None:
             handle_pilot_event(game.pilot_panel, event)
         return
+    # 2.33 任务简报事件路由（M2）：briefing 激活时拦截全部输入，仅放行确认键
+    # （RETURN/小键盘回车/空格 → 进 battle）。路由先于暂停/战斗输入，空格确认与
+    # 暂停互斥（结算 overlay 先例同款；QUIT 已在最前统一处理）。
+    if game.screen_state == "briefing":
+        if event.type == pygame.KEYDOWN and is_confirm_key(event.key):
+            game.screen_state = "battle"  # 确认进战斗（briefing 态收口）
+        return
     if event.type == pygame.MOUSEMOTION:
         if game.drag_start is not None:
             game.drag_current = _world_pos(game, event.pos)
@@ -663,6 +676,12 @@ def run_frame(game: Game, dt: float) -> None:
     if game.screen_state == "roster" and game.pilot_panel is not None:
         draw_pilot_panel(game.screen, game.pilot_panel)
         return
+    # 2.33 简报分支（M2）：briefing 激活时战斗推进挂起，仅绘制三区块（确认进 battle）。
+    if game.screen_state == "briefing" and game.briefing is not None:
+        draw_briefing(game.screen, game.briefing)
+        pygame.display.flip()
+        game.frames += 1
+        return
     if game.paused:
         update_camera(game, dt)  # 观察战场：暂停期相机照常
         drag_rect_paused: tuple[float, float, float, float] | None = None
@@ -774,6 +793,7 @@ def _run_mission_pak_session(
     pygame.display.set_caption(f"PyMC2 - Mission Pak ({args.mission_pak.stem}) [{mode_label}]")
     game = create_game(screen, service=battle, asset_pack=asset_pack, demo_mode=args.demo, projection=args.projection)
     game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 2.28 雷达三态（HUD 呈现）
+    game.renderer.fall_enabled = True  # 2.20 Fall 倒地动画（注入式激活，回归钉默认关口径）
     while game.running and not MissionChain.is_victory(battle) and not MissionChain.is_defeat(battle):
         if player_ai is not None:
             player_ai.update(battle, game.dispatcher)
@@ -810,15 +830,39 @@ def _defeat_is_terminal(state: CampaignState, result: MissionResult) -> bool:
 
 
 def _settlement_overlay(state: CampaignState, result: MissionResult) -> tuple[str, tuple[str, ...]]:
-    """窗口内结算画面文案（ASCII，对齐 HUD 提示行惯例）。"""
+    """窗口内结算画面文案（ASCII，对齐 HUD 提示行惯例）。
+
+    2.32：货币口径 = C_BILLS 单点映射（与面板槽位/简报三处一致）；存储键
+    requisition_points 不变。"""
     title = "MISSION ACCOMPLISHED" if result.victory else "MISSION FAILED"
     lost = " ".join(result.lost_unit_ids) or "none"
     lines = (
-        f"{result.mission_id}  RP +{result.rp_reward} reward +{result.rp_salvage} salvage = {state.requisition_points}",
+        f"{result.mission_id}  {C_BILLS} +{result.rp_reward} reward +{result.rp_salvage} salvage"
+        f" = {state.requisition_points}",
         f"LOSSES: {lost}",
         "PRESS ENTER / SPACE / CLICK TO CONTINUE",
     )
     return title, lines
+
+
+def _open_briefing(
+    game: Game,
+    mission: MissionDef,
+    objectives: object | None,
+    c_bills: int,
+) -> None:
+    """2.33 开局简报（M2）：三区块数据组装（缩略图复用 bake_minimap 底图 / 敌军
+    情报 = 存活敌方单位表 / 目标 = ObjectiveSet）→ screen_state 切 briefing。
+    战斗推进在确认前挂起（run_frame briefing 分支），AI 指令同样待确认后下发。"""
+    enemies = tuple(
+        (unit.id, unit.hull_ratio)
+        for unit in game.service.mechs.values()
+        if unit.faction is Faction.ENEMY and unit.alive
+    )
+    minimap = game.renderer.minimap_base
+    thumb = None if minimap is None else bake_minimap(minimap)
+    game.briefing = build_briefing_data(mission.mission_id, mission.title, thumb, enemies, objectives, c_bills)
+    game.screen_state = "briefing"
 
 
 def _show_settlement(
@@ -902,17 +946,21 @@ def main(argv: Sequence[str] = ()) -> int:
                 screen, service=battle, asset_pack=asset_pack, demo_mode=args.demo, projection=args.projection
             )
             game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 2.28 雷达三态（HUD 呈现）
+            game.renderer.fall_enabled = True  # 2.20 Fall 倒地动画（注入式激活，回归钉默认关口径）
             game.campaign = state  # W4 存档引用（RP/名册/任务指针）
             game.mission_id = mission.mission_id  # V3 面板任务名槽位
+            if not args.demo:  # 2.33 开局简报（交互模式；--demo 无人确认，跳过防阻塞）
+                _open_briefing(game, mission, script.objectives, state.requisition_points)
             while (
                 game.running
                 and context.outcome is None
                 and not chain.is_victory(battle)
                 and not chain.is_defeat(battle)
             ):
-                if player_ai is not None:
-                    player_ai.update(battle, game.dispatcher)
-                enemy_ai.update(battle, game.dispatcher)
+                if game.screen_state == "battle":  # 2.33：简报确认前战斗推进/AI 指令挂起
+                    if player_ai is not None:
+                        player_ai.update(battle, game.dispatcher)
+                    enemy_ai.update(battle, game.dispatcher)
                 game.requisition_points = state.requisition_points  # V3 面板 RP 槽位（每帧回写）
                 dt = min(clock.tick(60) / 1000.0, MAX_FRAME_DT_S)
                 run_frame(game, dt)

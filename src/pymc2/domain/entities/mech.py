@@ -26,19 +26,19 @@ MAP_TILES = 40
 MAP_SIZE_PX = MAP_TILES * TILE_SIZE_PX
 MOVE_SPEED_PX_S = 96.0
 
-# P4 朝向桶数（0=北/−y 顺时针每 45°；与 infrastructure/mesh_render.HEADING_STEPS
-# 同口径——8 桶朝向 ↔ 8 张预渲染帧，跨层引用经测试锁定而非 import）。
-HEADING_STEPS = 8
+# W9 2.21 朝向桶数（0=北/−y 顺时针每 22.5°；与 infrastructure/mesh_render.HEADING_STEPS
+# 同口径——16 桶朝向 ↔ 16 张预渲染帧，跨层引用经测试锁定而非 import）。
+HEADING_STEPS = 16
 
 
 def heading_bucket(dx: float, dy: float) -> int:
-    """世界位移向量 → 朝向桶（0=北/−y 顺时针 45°/步；零向量恒 0）。
+    """世界位移向量 → 朝向桶（0=北/−y 顺时针 22.5°/步；零向量恒 0）。
 
-    deg = degrees(atan2(dx, −dy))（北 0、东 90）；floor((deg+22.5)/45) 归 8 桶。"""
+    deg = degrees(atan2(dx, −dy))（北 0、东 90）；floor((deg+11.25)/22.5) 归 16 桶。"""
     if dx == 0.0 and dy == 0.0:
         return 0
     deg = math.degrees(math.atan2(dx, -dy))
-    return int(math.floor((deg + 22.5) / 45.0)) % HEADING_STEPS
+    return int(math.floor((deg + 11.25) / 22.5)) % HEADING_STEPS
 
 
 class Faction(Enum):
@@ -74,6 +74,13 @@ JUMP_TAKEOFF_S = 0.05
 JUMP_LANDING_S = 0.05
 JUMP_SPEED_TILES_S = 8.0  # 滞空水平速度（tile/s）：4 tile 满跳滞空 0.5s
 JUMP_ARC_PX = 48.0  # 抛物线视觉高度峰值（渲染层叠加偏移消费）
+
+# 2.20 Fall 倒地动画（W9_DESIGN §1 M5）：击毁 → 倒地 ≥1s（机体旋转 90° + 高度沉降，
+# 渲染层消费；结束后切现有残骸+火焰链路——链路零改动）。实体只记状态机时序，
+# 旋转/沉降的视觉合成在 renderer（mesh_render 帧与精灵两路径各自实现）。
+FALL_DURATION_S = 1.0
+FALL_ROTATION_DEG = 90.0
+FALL_SINK_PX = 12.0
 
 
 class WeaponType(Enum):
@@ -148,8 +155,12 @@ class Mech:
         self.fire_mode = FireMode.FREE
         self.guarding = False
         self.attack_target_id: str | None = None
-        # P4 朝向桶（0=北顺时针 45°/步）：移动方向/攻击目标方向决定，渲染层据此选帧。
+        # P4 朝向桶（0=北顺时针 22.5°/步）：移动方向/攻击目标方向决定，渲染层据此选帧。
         self.heading: int = 0
+        # 2.20 Fall 倒地动画状态机（击毁置位，tick 推进 ≥FALL_DURATION_S 后收口；
+        # 未击毁恒 False——存量路径零消费零改动。不入存档：读档即残骸终态）。
+        self.falling: bool = False
+        self.fall_elapsed_s: float = 0.0
         # 2.29 JumpJet 状态机（elapsed 驱动；NONE 时全部字段零消费，存量路径零改动）。
         self.jump_phase = JumpPhase.NONE
         self.jump_height_px = 0.0
@@ -234,6 +245,20 @@ class Mech:
         """可起跳：不在跳跃中且冷却结束（存活/关机/移动互斥校验在 battle 层）。"""
         return self.jump_phase is JumpPhase.NONE and self.jump_cd_remaining <= 0.0
 
+    def begin_fall(self) -> None:
+        """2.20 击毁倒地：destroy 咽喉单点调用（battle 层），启动 Fall 状态机。
+
+        重复调用无害（elapsed 归零重放——同帧多发齐射去重口径与 crater 一致）。"""
+        self.falling = True
+        self.fall_elapsed_s = 0.0
+
+    @property
+    def fall_progress(self) -> float | None:
+        """Fall 动画进度 0.0-1.0（渲染层消费）；未在倒地返回 None（存量路径零改动）。"""
+        if not self.falling:
+            return None
+        return min(1.0, self.fall_elapsed_s / FALL_DURATION_S)
+
     def begin_jump(self, x: float, y: float) -> None:
         """起跳（battle 层落点校验通过后调用）：写入冷却，按距离定滞空时长。
 
@@ -257,8 +282,13 @@ class Mech:
         move_speed_scale 为移动步长加成（P1-A 上坡耗时，战斗层按高程差计算传入；
         默认 1.0，实体自身无高程依赖，存量调用语义不变）。
         2.29：跳跃期推进抛物线（不叠加常规移动——互斥语义）。
+        2.20：倒地期只推进 Fall 时序（位置/朝向/冷却全冻结，≥1s 后收口）。
         """
         if not self.alive:
+            if self.falling:
+                self.fall_elapsed_s = min(FALL_DURATION_S, self.fall_elapsed_s + dt)
+                if self.fall_elapsed_s >= FALL_DURATION_S:
+                    self.falling = False  # 倒地收口 → 渲染层切残骸（链路零改动）
             return
         self.weapon.tick(dt)
         self.heat.tick_cooling(dt)

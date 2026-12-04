@@ -1,11 +1,11 @@
 """机甲网格 8 朝向软件光栅（P4 画面补齐）：正交投影俯视 + 固定倾角 + 平面着色。
 
-输入 ase_parser 产出的世界坐标网格（AseScene），绕 z 轴按 8 桶朝向（45° 步进）旋转，
+输入 ase_parser 产出的世界坐标网格（AseScene），绕 z 轴按 16 桶朝向（22.5° 步进）旋转，
 按面深度排序（画师算法）填色，输出 (机甲, 朝向) 预渲染 Surface——调用方缓存后零
 运行时成本。参数勘测见 docs/P4_DESIGN_20261121.md §4：
 
 - 坐标系：MAX z 轴向上，y+ 为机首（北）；pygame 世界 x 东 y 南，北 = 屏幕 −y。
-  bucket k 朝向 = mesh 绕 z 轴旋转 −k·45°（俯视顺时针：北→东→南→西）。
+  bucket k 朝向 = mesh 绕 z 轴旋转 −k·22.5°（俯视顺时针：北→东→南→西）。
 - 投影：screen_x = x；screen_up = y·sinθ + z·cosθ（θ=CAMERA_PITCH_DEG，pygame y 向下
   取负）。深度 = y·cosθ − z·sinθ（视向 d=(0, cosθ, −sinθ)，大者远先画）。
 - 着色：法线双面化后 shade = ambient + diffuse·max(0, n̂·L)；面色 = 面 UV 均值采样
@@ -32,8 +32,10 @@ UV_MODE_BARYCENTRIC = "barycentric"
 DEFAULT_UV_MODE = UV_MODE_BARYCENTRIC
 
 # 朝向桶数（与 domain/entities/mech.py 的 HEADING_STEPS/heading_bucket 同口径：
-# 0=北顺时针 45°/步，8 桶朝向 ↔ 8 张帧；跨层不 import，一致性由测试锁定）。
-HEADING_STEPS = 8
+# 0=北顺时针 22.5°/步，16 桶朝向 ↔ 16 张帧；跨层不 import，一致性由测试锁定。
+# W9 2.21：8→16 单常量改动——W5 相位烘焙管线 stem 缓存口径不变，桶索引经
+# nearest_heading_frame 重算）。
+HEADING_STEPS = 16
 CAMERA_PITCH_DEG = 45.0
 _LIGHT_RAW = (-0.35, -0.45, 0.82)
 _norm = math.sqrt(sum(c * c for c in _LIGHT_RAW))
@@ -207,7 +209,7 @@ def _canvas_transform(extents: tuple[float, float, float, float], canvas_px: int
     """全局投影 bbox → (scale, origin_cx, origin_cy) 单位坐标 → 画布像素仿射参数。
 
     内容 bbox 中心水平居中（blit center 对齐语义）；screen_up 取负后顶部贴 margin；
-    8 帧共用同一变换 → 帧间零漂移。"""
+    各帧共用同一变换 → 帧间零漂移。"""
     min_x, max_x, min_up, max_up = extents
     content_w = max(max_x - min_x, 1e-6)
     content_h = max(max_up - min_up, 1e-6)
@@ -268,6 +270,27 @@ def render_heading_frames(
             canvas = pygame.transform.smoothscale(canvas, (canvas_px, canvas_px))
         frames.append(canvas)
     return tuple(frames)
+
+
+def nearest_heading_frame(frames: tuple[pygame.Surface, ...], heading: int) -> pygame.Surface | None:
+    """朝向选帧（2.21）：精确桶命中直取；缺桶（帧集不全）取环形最近可用桶回退
+    （无跳帧口径——DOD 相邻桶回退）。空帧集返回 None（调用方回退静态卡路径）。
+
+    全量帧集（HEADING_STEPS 张，官方 .ase 预渲染常态）与 ``frames[heading % len]``
+    逐字节等价；回退分支只覆盖部分帧集（旧缓存/异常烘焙）的防御路径。"""
+    if not frames:
+        return None
+    index = heading % HEADING_STEPS
+    if index < len(frames):
+        return frames[index]
+    for offset in range(1, HEADING_STEPS):
+        left = (index - offset) % HEADING_STEPS
+        right = (index + offset) % HEADING_STEPS
+        if left < len(frames):
+            return frames[left]
+        if right < len(frames):
+            return frames[right]
+    return frames[0]
 
 
 def mech_shadow_surface(size_px: int) -> pygame.Surface:

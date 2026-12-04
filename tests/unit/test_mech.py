@@ -54,22 +54,22 @@ class TestMovement:
 
 
 class TestHeading:
-    """P4 朝向：8 桶量化表、移动方向更新、静止保持；与渲染帧数常量同口径。"""
+    """P4 朝向：16 桶量化表（W9 2.21）、移动方向更新、静止保持；与渲染帧数常量同口径。"""
 
     def test_bucket_table_clockwise_from_north(self) -> None:
-        # (dx, dy) → bucket：北 0 顺时针 45°/步（pygame 世界 y 南为正，北 = −y）。
+        # (dx, dy) → bucket：北 0 顺时针 22.5°/步（pygame 世界 y 南为正，北 = −y）。
         assert heading_bucket(0.0, -1.0) == 0  # 北
-        assert heading_bucket(1.0, -1.0) == 1  # 东北
-        assert heading_bucket(1.0, 0.0) == 2  # 东
-        assert heading_bucket(1.0, 1.0) == 3  # 东南
-        assert heading_bucket(0.0, 1.0) == 4  # 南
-        assert heading_bucket(-1.0, 1.0) == 5  # 西南
-        assert heading_bucket(-1.0, 0.0) == 6  # 西
-        assert heading_bucket(-1.0, -1.0) == 7  # 西北
+        assert heading_bucket(1.0, -1.0) == 2  # 东北
+        assert heading_bucket(1.0, 0.0) == 4  # 东
+        assert heading_bucket(1.0, 1.0) == 6  # 东南
+        assert heading_bucket(0.0, 1.0) == 8  # 南
+        assert heading_bucket(-1.0, 1.0) == 10  # 西南
+        assert heading_bucket(-1.0, 0.0) == 12  # 西
+        assert heading_bucket(-1.0, -1.0) == 14  # 西北
 
     def test_bucket_boundaries_round_to_nearest(self) -> None:
-        assert heading_bucket(0.1, -1.0) == 0  # 22.5° 扇区内归北
-        assert heading_bucket(1.0, -0.1) == 2  # 67.5° 开外归东
+        assert heading_bucket(0.1, -1.0) == 0  # 11.25° 扇区内归北
+        assert heading_bucket(1.0, -0.1) == 4  # ~84°（78.75° 开外）归东
         assert heading_bucket(0.0, 0.0) == 0  # 零向量恒北
 
     def test_bucket_always_in_range(self) -> None:
@@ -89,16 +89,16 @@ class TestHeading:
         mech2 = make_mech()
         mech2.move_to(160.0, 100.0)  # 东移
         mech2.tick(0.5)
-        assert mech2.heading == 2
+        assert mech2.heading == 4
 
     def test_heading_kept_after_arrival(self) -> None:
         mech = make_mech()
         mech.move_to(160.0, 100.0)  # 东移一步到位
         mech.tick(1.0)
         assert mech.move_target is None
-        assert mech.heading == 2  # 到达吸附帧保持最后移动方向
+        assert mech.heading == 4  # 到达吸附帧保持最后移动方向
         mech.tick(1.0)  # 静止 tick 不改朝向
-        assert mech.heading == 2
+        assert mech.heading == 4
 
     def test_dead_mech_heading_untouched(self) -> None:
         mech = make_mech()
@@ -108,8 +108,8 @@ class TestHeading:
         assert mech.heading == 0
 
     def test_heading_steps_match_render_frames(self) -> None:
-        """跨层一致性锁：domain 朝向桶数 = 光栅帧数（8 桶 ↔ 8 帧，不 import 靠测试锁定）。"""
-        assert HEADING_STEPS == RENDER_HEADING_STEPS == 8
+        """跨层一致性锁：domain 朝向桶数 = 光栅帧数（16 桶 ↔ 16 帧，不 import 靠测试锁定）。"""
+        assert HEADING_STEPS == RENDER_HEADING_STEPS == 16
 
 
 class TestWeaponCooldown:

@@ -65,6 +65,7 @@ from pymc2.infrastructure.mesh_render import (
     HEADING_STEPS,
     WALK_PHASE_COUNT,
     bake_walk_mesh_phases,
+    nearest_heading_frame,
     render_heading_frames,
 )
 
@@ -422,10 +423,10 @@ class MC2AssetPack:
         self._scaled_cache: dict[tuple[str, bool, int], pygame.Surface | None] = {}
         self._unit_resolve_cache: dict[tuple[str, bool], pygame.Surface | None] = {}
         self._unit_scaled_cache: dict[tuple[str, bool, int], pygame.Surface | None] = {}
-        # P4 机甲朝向帧：stem → 8 帧原生 Surface（None=负缓存）/ (kind, heading, size) → 缩放帧。
+        # P4 机甲朝向帧：stem → 16 帧原生 Surface（None=负缓存）/ (kind, heading, size) → 缩放帧。
         self._ase_frames: dict[str, tuple[pygame.Surface, ...] | None] = {}
         self._ase_scaled: dict[tuple[str, int, int], pygame.Surface | None] = {}
-        # W5 行走动画：walk stem → 相位×8朝向帧（None=负缓存）/ (kind, heading, phase, size) → 缩放帧。
+        # W5 行走动画：walk stem → 相位×16朝向帧（None=负缓存）/ (kind, heading, phase, size) → 缩放帧。
         self._ase_walk_phases: dict[str, tuple[tuple[pygame.Surface, ...], ...] | None] = {}
         self._ase_walk_scaled: dict[tuple[str, int, int, int], pygame.Surface | None] = {}
         self._walk_stems_baked: set[str] = set()  # 已烘焙 walk stem（上限计数，D7）
@@ -609,7 +610,7 @@ class MC2AssetPack:
         ``Data/TGL/<stem>.ase`` 时返回该朝向帧的缩放 Surface；未命中（无 .ase 文件 /
         解析失败 / 无网格）→ None（渲染层回退存量静态卡路径，输出不变）。
 
-        缓存三级：``_ase_frames``（stem → 8 帧原生，None 负缓存防重复扫描）、
+        缓存三级：``_ase_frames``（stem → 16 帧原生，None 负缓存防重复扫描）、
         ``_ase_scaled``（(kind, heading, size) → 帧结果）。lazy 构建（首次调用才扫
         Data/TGL），无资产环境恒 None。"""
         key = chassis_kind.strip().lower()
@@ -622,7 +623,11 @@ class MC2AssetPack:
         for name in _sprite_name_candidates(key):
             frames = self._ase_frame_set(name)
             if frames:
-                frame = frames[heading % HEADING_STEPS]
+                # 2.21：16 桶选帧（全量帧集与取模等价；缺桶环形最近回退）。
+                selected = nearest_heading_frame(frames, heading)
+                if selected is None:  # frames 非空时不可达（空帧集防御）
+                    continue
+                frame = selected
                 if frame.get_size() != (size_px, size_px):
                     frame = pygame.transform.smoothscale(frame, (size_px, size_px))
                 break
@@ -651,7 +656,10 @@ class MC2AssetPack:
         for name in _sprite_name_candidates(key):
             phases = self._ase_walk_phase_set(name + ASE_WALK_STEM_SUFFIX)
             if phases is not None:
-                native = phases[phase][heading % HEADING_STEPS]
+                # 2.21：16 桶选帧（全量帧集与取模等价；缺桶环形最近回退）。
+                native = nearest_heading_frame(phases[phase], heading)
+                if native is None:  # 相位帧集非空时不可达（空帧集防御）
+                    continue
                 frame = (
                     pygame.transform.smoothscale(native, (size_px, size_px))
                     if native.get_size() != (size_px, size_px)
@@ -662,7 +670,7 @@ class MC2AssetPack:
         return frame
 
     def _ase_walk_phase_set(self, stem: str) -> tuple[tuple[pygame.Surface, ...], ...] | None:
-        """walk stem → 相位 × 8 朝向原生帧（lazy 解析 + bake + 预渲染，负缓存驻留）。
+        """walk stem → 相位 × 16 朝向原生帧（lazy 解析 + bake + 预渲染，负缓存驻留）。
 
         stem 上限（ASE_WALK_MAX_STEMS）：超限不再烘焙新 stem → None（回退静态帧）。"""
         cached = self._ase_walk_phases.get(stem)
@@ -703,7 +711,7 @@ class MC2AssetPack:
         return phases
 
     def _ase_frame_set(self, stem: str) -> tuple[pygame.Surface, ...] | None:
-        """stem → 8 朝向原生帧（lazy 解析 + 预渲染，结果/负缓存均驻留）。"""
+        """stem → 16 朝向原生帧（lazy 解析 + 预渲染，结果/负缓存均驻留）。"""
         cached = self._ase_frames.get(stem)
         if cached is not None:
             return cached
@@ -720,7 +728,7 @@ class MC2AssetPack:
             except (AseParseError, OSError, ValueError):  # 单文件损坏跳过 → 回退静态卡
                 frames = None
             if frames is not None and len(frames) != HEADING_STEPS:
-                frames = None  # 帧数不足按未命中处理（朝向选帧需全量 8 帧）
+                frames = None  # 帧数不足按未命中处理（朝向选帧需全量 16 帧）
         self._ase_frames[stem] = frames
         return frames
 

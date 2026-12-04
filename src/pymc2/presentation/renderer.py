@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import random
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
@@ -33,6 +34,8 @@ import pygame
 
 from pymc2.domain.elevation import ELEVATION_MAX, ElevationGrid
 from pymc2.domain.entities.mech import (
+    FALL_ROTATION_DEG,
+    FALL_SINK_PX,
     MAP_SIZE_PX,
     MAP_TILES,
     TILE_SIZE_PX,
@@ -43,6 +46,7 @@ from pymc2.domain.entities.mech import (
 )
 from pymc2.domain.entities.turret import Turret
 from pymc2.domain.entities.unit import Unit
+from pymc2.domain.entities.vehicle import VEHICLE_HEADING_STEPS, Vehicle
 from pymc2.domain.scripting.objective import ObjectiveSet, ObjectiveStatus, ObjectiveType  # W1 HUD
 from pymc2.domain.systems.ballistic import Projectile
 from pymc2.domain.terrain_rules import ROAD_COL, ROAD_ROW, water_tiles_from_grid
@@ -75,6 +79,7 @@ from pymc2.presentation.tactical_hud import (
     map_origin_with_panel,
 )
 from pymc2.services.battle_service import BattleService
+from pymc2.services.campaign_state import C_BILLS
 from pymc2.services.sensor_service import detect
 
 if TYPE_CHECKING:
@@ -149,6 +154,42 @@ def panel_base_offset(screen_size: tuple[int, int]) -> tuple[int, int]:
     1280×720 → (128, −48)：面板底边贴窗口底边。"""
     width, height = screen_size
     return ((width - PANEL_FIT_CANVAS[0]) // 2, height - PANEL_FIT_CANVAS[1])
+
+
+def currency_slot_text(amount: int) -> str:
+    """2.32 战役口径单点映射（U22 断言面）：RP 账本存储键不变，展示层统一
+    ``C-Bills``（面板槽位/结算/简报三处同源常量 C_BILLS）。"""
+    return f"{C_BILLS}: {amount}"
+
+
+def _heading_direction(heading: int, steps: int) -> tuple[float, float]:
+    """朝向桶 → 屏幕单位方向向量（0=北/−y 顺时针；俯视方位角 = heading·(360/steps)°）。"""
+    angle = math.radians(heading * (360.0 / steps))
+    return (math.sin(angle), -math.cos(angle))
+
+
+def vehicle_body_polygon(half: int, heading: int) -> list[tuple[float, float]]:
+    """2.30 载具车体 8 向方位标识（程序化梯形，纯函数）：车头窄、车尾宽的俯视梯形，
+    按 heading（0=北顺时针 45°/步）旋转到屏幕坐标（0=−y 北）。8 向均匀可辨。"""
+    long_side = half * 1.0
+    nose_w = half * 0.5  # 车头收窄 → 方向可辨
+    rear_w = half * 0.9
+    local = (
+        (-nose_w, -long_side),
+        (nose_w, -long_side),
+        (rear_w, long_side),
+        (-rear_w, long_side),
+    )
+    angle = math.radians((heading % VEHICLE_HEADING_STEPS) * (360.0 / VEHICLE_HEADING_STEPS))
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    return [(px * cos_a - py * sin_a, px * sin_a + py * cos_a) for px, py in local]
+
+
+def turret_barrel_end(half: int, heading: int) -> tuple[float, float]:
+    """2.30 炮塔条端点（纯函数）：条长 = half×1.2，按 heading（0=北顺时针 22.5°/步，
+    机甲 16 桶同口径）指向——独立于车体/基座方位。"""
+    dx, dy = _heading_direction(heading, 16)
+    return (dx * half * 1.2, dy * half * 1.2)
 
 
 # Wave V1 地形合成：2lanedirt 序列帧语义（按边缘连通性勘测）——0000=竖直直道
@@ -454,6 +495,10 @@ class Renderer:
         # 2.28 传感器雷达（M6）：感知过滤半径（None = 关闭，minimap 输出与存量逐字节
         # 一致；组合根 main 会话启用 DEFAULT_SENSOR_RADIUS_TILES）。
         self.sensor_radius_tiles: float | None = None
+        # 2.20 Fall 倒地动画（M5）：注入式激活（批 A 道路/批 B 雷达先例沿用）——
+        # 默认关（False = 击毁即残骸，W7/M3/V2 destroy 残骸像素回归钉零扰动）；
+        # 组合根 main 会话启用。实体 Fall 状态机常开，本开关只控制渲染消费。
+        self.fall_enabled: bool = False
         self._apply_terrain_surface(*self._build_terrain())
         self._decorations: tuple[Decoration, ...] = ()
         self._font: pygame.font.Font | None = None
@@ -743,6 +788,11 @@ class Renderer:
     def set_decorations(self, decorations: tuple[Decoration, ...]) -> None:
         """注入环境点缀（create_game 按确定性 seed 撒点后传入；渲染层纯 blit 不影响玩法）。"""
         self._decorations = decorations
+
+    @property
+    def minimap_base(self) -> pygame.Surface | None:
+        """W6 战术地图底图只读快照（2.33 简报缩略复用 bake_minimap 的数据源）。"""
+        return self._minimap_base
 
     @property
     def is_isometric(self) -> bool:
@@ -1203,11 +1253,12 @@ class Renderer:
                 self._font.render(" | ".join(strip_parts), True, _LABEL_COLOR),
                 (strip_x + _PANEL_SLOT_PAD_X, strip_y + 1),
             )
-        # RP 槽位：[ResourcePoints] 锚点（RP 未注入则不画）。
+        # RP 槽位：[ResourcePoints] 锚点（RP 未注入则不画）。2.32：展示层单点映射
+        # C-Bills（currency_slot_text），存储键 requisition_points 不变。
         if requisition_points is not None and layout.rp_text_pos is not None:
             rp_x, rp_y = self._panel_pos(*layout.rp_text_pos)
             self.screen.blit(
-                self._font.render(f"RP: {requisition_points}", True, _LABEL_COLOR),
+                self._font.render(currency_slot_text(requisition_points), True, _LABEL_COLOR),
                 (rp_x, rp_y),
             )
         # 键位提示槽位：[HelpText] 底对齐锚点（show_hints 才画；面板模式提示收进面板）。
@@ -1275,7 +1326,12 @@ class Renderer:
         炮塔=阵营色圆形基座（固定工事几何区分）；描边/选中框/血条/残骸共用存量绘制。
         P4：机甲命中 .ase 朝向帧时（_unit_sprite 朝向分支）先铺程序化半透明椭圆脚影
         （mesh_render.mech_shadow_surface，与选中框/血条程序化风格一致）；静态卡路径
-        不加脚影——存量像素输出不变。"""
+        不加脚影——存量像素输出不变。
+        2.30：载具程序化回退改 8 向梯形车体（heading 方位标识）+ 炮塔条
+        （turret_heading 独立）；炮塔基座圆形照旧 + 炮塔条。官方 TGA 命中仍走
+        存量 blit 路径（零改动）。
+        2.20：fall_enabled 且机甲倒地中 → Fall 分支（旋转 90° + 沉降合成），结束
+        （falling 收口）后自然落回存量残骸分支——残骸+火焰链路零改动。"""
         sx, sy = self.world_to_screen(unit.x, unit.y, cam_x, cam_y)
         depth = self._unit_depth_scale(unit.y, cam_y)  # W5R：iso=透视 scale，top=1
         sy -= self._elev_offset(unit.tile, unit.y, cam_y)  # P1-A：随所在 tile 高程同步上移
@@ -1293,40 +1349,54 @@ class Renderer:
             ratio = 1.0
         half = int(unit_h) // 2
         rect = pygame.Rect(sx - half, sy - half, int(unit_h), int(unit_h))
-        sprite = self._unit_sprite(unit, ratio) if unit.alive else None
-        if unit.alive and sprite is not None:
-            if isinstance(unit, Mech) and self._heading_frames_active(unit):
-                shadow = mech_shadow_surface(sprite.get_width())
-                # W4 脚影方向偏移（FR-2.1）：影随光照反方向（东南）偏移；
-                # iso 偏移按 scale/2 世界语义缩放（屏上 ≈15px@中心档）。
-                shadow_k = depth / 2.0 if self._iso else 1.0
-                self.screen.blit(
-                    shadow,
-                    shadow.get_rect(
-                        center=(
-                            sx + int(SHADOW_OFFSET_PX[0] * shadow_k),
-                            sy + sprite.get_height() // 4 + int(SHADOW_OFFSET_PX[1] * shadow_k),
-                        )
-                    ),
-                )
-            # MC2 资产命中：精灵按格子尺寸缩放绘制；阵营描边/选中框/血条仍程序化。
-            sprite_rect = sprite.get_rect(center=(sx, sy))
-            self.screen.blit(sprite, sprite_rect)
-            pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, sprite_rect, 2)
-            if selected:
-                pygame.draw.rect(self.screen, _SELECTION_COLOR, sprite_rect.inflate(8, 8), 2)
+        # 2.20：fall_enabled 且机甲倒地中 → Fall 分支（旋转 90° + 沉降合成）；
+        # 收口（falling=False）后自然落回存量残骸分支——残骸+火焰链路零改动。
+        falling_mech: Mech | None = None
+        fall_progress = 0.0
+        if self.fall_enabled and isinstance(unit, Mech):
+            progress = unit.fall_progress
+            if progress is not None:
+                falling_mech = unit
+                fall_progress = progress
+        if falling_mech is not None:
+            self._draw_fall_unit(falling_mech, sx, sy, half, ratio, fall_progress)
         elif unit.alive:
-            # W4 程序化脚影（FR-2.1 无资产生效）：椭圆影随光照反方向偏移，先影后体。
-            shadow = mech_shadow_surface(_MECH_SIZE_PX)
-            shadow_rect = shadow.get_rect(center=(sx + SHADOW_OFFSET_PX[0], sy + half // 2 + SHADOW_OFFSET_PX[1]))
-            self.screen.blit(shadow, shadow_rect)
-            if isinstance(unit, Turret):
-                pygame.draw.circle(self.screen, _FACTION_COLORS[unit.faction], (sx, sy), half)
+            sprite = self._unit_sprite(unit, ratio)
+            if sprite is not None:
+                if isinstance(unit, Mech) and self._heading_frames_active(unit):
+                    shadow = mech_shadow_surface(sprite.get_width())
+                    # W4 脚影方向偏移（FR-2.1）：影随光照反方向（东南）偏移；
+                    # iso 偏移按 scale/2 世界语义缩放（屏上 ≈15px@中心档）。
+                    shadow_k = depth / 2.0 if self._iso else 1.0
+                    self.screen.blit(
+                        shadow,
+                        shadow.get_rect(
+                            center=(
+                                sx + int(SHADOW_OFFSET_PX[0] * shadow_k),
+                                sy + sprite.get_height() // 4 + int(SHADOW_OFFSET_PX[1] * shadow_k),
+                            )
+                        ),
+                    )
+                # MC2 资产命中：精灵按格子尺寸缩放绘制；阵营描边/选中框/血条仍程序化。
+                sprite_rect = sprite.get_rect(center=(sx, sy))
+                self.screen.blit(sprite, sprite_rect)
+                pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, sprite_rect, 2)
+                if selected:
+                    pygame.draw.rect(self.screen, _SELECTION_COLOR, sprite_rect.inflate(8, 8), 2)
             else:
-                pygame.draw.rect(self.screen, _FACTION_COLORS[unit.faction], rect)
-            pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, rect, 2)
-            if selected:
-                pygame.draw.rect(self.screen, _SELECTION_COLOR, rect.inflate(8, 8), 2)
+                # W4 程序化脚影（FR-2.1 无资产生效）：椭圆影随光照反方向偏移，先影后体。
+                shadow = mech_shadow_surface(_MECH_SIZE_PX)
+                shadow_rect = shadow.get_rect(center=(sx + SHADOW_OFFSET_PX[0], sy + half // 2 + SHADOW_OFFSET_PX[1]))
+                self.screen.blit(shadow, shadow_rect)
+                if isinstance(unit, Turret):
+                    self._draw_turret_body(unit, sx, sy, half, selected)
+                elif isinstance(unit, Vehicle):
+                    self._draw_vehicle_body(unit, sx, sy, half, selected)
+                else:
+                    pygame.draw.rect(self.screen, _FACTION_COLORS[unit.faction], rect)
+                    pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, rect, 2)
+                    if selected:
+                        pygame.draw.rect(self.screen, _SELECTION_COLOR, rect.inflate(8, 8), 2)
         else:
             # 摧毁残骸：深灰块 + 交叉裂纹（机甲全毁爆炸的几何表现）。
             pygame.draw.rect(self.screen, _WRECK_COLOR, rect)
@@ -1334,6 +1404,66 @@ class Renderer:
             pygame.draw.line(self.screen, _MECH_BORDER_COLOR, rect.bottomleft, rect.topright, 2)
         self._draw_health_bar(unit, sx, sy - half - 10)
         self._draw_label(unit.id, sx, sy - half - 26)
+
+    def _draw_vehicle_body(self, unit: Vehicle, sx: int, sy: int, half: int, selected: bool) -> None:
+        """2.30 载具程序化车体：8 向梯形方位标识（heading）+ 炮塔条（turret_heading
+        独立于车体）。炮塔条先画（车体覆盖枢轴段，条尖伸出鼻端——中心像素保持
+        阵营色，p2/p3 程序化回退钉口径）。TGA 帧命中不走本分支（存量 blit 零改动）。"""
+        self._draw_turret_barrel(sx, sy, half, unit.turret_heading)
+        body = [(sx + round(px), sy + round(py)) for px, py in vehicle_body_polygon(half, unit.heading)]
+        pygame.draw.polygon(self.screen, _FACTION_COLORS[unit.faction], body)
+        pygame.draw.polygon(self.screen, _MECH_BORDER_COLOR, body, 2)
+        if selected:
+            pygame.draw.rect(
+                self.screen, _SELECTION_COLOR, pygame.Rect(sx - half, sy - half, half * 2, half * 2).inflate(8, 8), 2
+            )
+
+    def _draw_turret_body(self, unit: Turret, sx: int, sy: int, half: int, selected: bool) -> None:
+        """2.30 炮塔程序化几何：炮塔条（turret_heading 独立转动）先画 + 圆形基座
+        （固定工事，存量口径；中心像素保持阵营色）。"""
+        self._draw_turret_barrel(sx, sy, half, unit.turret_heading)
+        pygame.draw.circle(self.screen, _FACTION_COLORS[unit.faction], (sx, sy), half)
+        pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, pygame.Rect(sx - half, sy - half, half * 2, half * 2), 2)
+        if selected:
+            pygame.draw.rect(
+                self.screen, _SELECTION_COLOR, pygame.Rect(sx - half, sy - half, half * 2, half * 2).inflate(8, 8), 2
+            )
+
+    def _draw_turret_barrel(self, sx: int, sy: int, half: int, heading: int) -> None:
+        """炮塔条（2.30）：基座中心 → turret_heading 方向的短粗线条（16 桶）。"""
+        end = turret_barrel_end(half, heading)
+        pygame.draw.line(
+            self.screen,
+            _MECH_BORDER_COLOR,
+            (sx, sy),
+            (sx + round(end[0]), sy + round(end[1])),
+            3,
+        )
+
+    def _draw_fall_unit(self, unit: Mech, sx: int, sy: int, half: int, ratio: float, progress: float) -> None:
+        """2.20 Fall 倒地合成（progress 0→1）：机体旋转 FALL_ROTATION_DEG×progress +
+        高度沉降 FALL_SINK_PX×progress。mesh_render 帧/静态卡精灵路径=整面旋转 blit；
+        程序化路径=阵营色方块逐角旋转。收口（falling=False）后落回存量残骸分支。"""
+        angle = FALL_ROTATION_DEG * progress
+        sink = round(FALL_SINK_PX * progress)
+        sprite = self._unit_sprite(unit, ratio)
+        if sprite is not None:
+            rotated = pygame.transform.rotate(sprite, angle)
+            self.screen.blit(rotated, rotated.get_rect(center=(sx, sy + sink)))
+            pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, rotated.get_rect(center=(sx, sy + sink)), 2)
+            return
+        # 程序化路径：阵营色方块四角绕中心旋转（旋转 90° 方块观感=倒地姿态）。
+        corners = []
+        for lx, ly in ((-half, -half), (half, -half), (half, half), (-half, half)):
+            rad = math.radians(angle)
+            corners.append(
+                (
+                    sx + round(lx * math.cos(rad) - ly * math.sin(rad)),
+                    sy + sink + round(lx * math.sin(rad) + ly * math.cos(rad)),
+                )
+            )
+        pygame.draw.polygon(self.screen, _FACTION_COLORS[unit.faction], corners)
+        pygame.draw.polygon(self.screen, _MECH_BORDER_COLOR, corners, 2)
 
     @staticmethod
     def _depth_scaled(sprite: pygame.Surface, depth: float) -> pygame.Surface:

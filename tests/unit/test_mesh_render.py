@@ -73,23 +73,23 @@ class TestRenderHeadingFrames:
     def test_opposite_headings_differ(self) -> None:
         frames = render_small(arrow_scene())
         north = pygame.image.tobytes(frames[0], "RGBA")
-        south = pygame.image.tobytes(frames[4], "RGBA")
-        east = pygame.image.tobytes(frames[2], "RGBA")
+        south = pygame.image.tobytes(frames[8], "RGBA")
+        east = pygame.image.tobytes(frames[4], "RGBA")
         assert north != south  # 对向朝向画面互异
         assert north != east
 
     def test_directional_centroid_shifts_with_heading(self) -> None:
-        """方向可辨性（画布 8 帧全局归一 → 以质心相对偏移断言，非画布半区质量）：
+        """方向可辨性（画布全局归一 → 以质心相对偏移断言，非画布半区质量）：
         箭头网格尖朝桶向、宽底在后 → 面积质心偏向尾侧，对向桶质心偏移互异。"""
         frames = render_small(arrow_scene())
-        col2, row2 = opaque_centroid(frames[2])
-        col6, row6 = opaque_centroid(frames[6])
-        # 面积质心偏向宽底（尾侧）：东向帧（尖朝东、底在西）质心列 < 西向帧。
-        assert col2 < col6
-        col0, row0 = opaque_centroid(frames[0])
         col4, row4 = opaque_centroid(frames[4])
+        col12, row12 = opaque_centroid(frames[12])
+        # 面积质心偏向宽底（尾侧）：东向帧（尖朝东、底在西）质心列 < 西向帧。
+        assert col4 < col12
+        col0, row0 = opaque_centroid(frames[0])
+        col8, row8 = opaque_centroid(frames[8])
         # 南向帧（尖朝下、底在上）质心行号更小（偏上）→ 与北向帧互异（朝向可辨）。
-        assert row4 < row0
+        assert row8 < row0
 
     def test_texture_sampling_colors_faces(self) -> None:
         """提供纹理时面色取自纹理采样（uniform 紫 → 面 ≈ 紫×shade，区别于材质灰）。"""
