@@ -52,6 +52,7 @@ from pymc2.presentation.audio import AudioBus
 from pymc2.presentation.camera_ctl import CameraController
 from pymc2.presentation.mech_lab import MechLabState, draw_mech_lab, handle_mech_lab_event
 from pymc2.presentation.particles import FXDirector
+from pymc2.presentation.pilot_panel import PilotPanelState, draw_pilot_panel, handle_pilot_event
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, Renderer, plan_decorations
 from pymc2.services.ai_commander import AiCommander
 from pymc2.services.battle_service import BattleService, create_m2_battle
@@ -59,11 +60,12 @@ from pymc2.services.campaign_state import CampaignState, start_campaign
 from pymc2.services.mission_chain import MissionChain, MissionResult
 from pymc2.services.mission_pak_builder import MissionPakBuildError, build_battle_from_mission_pak
 from pymc2.services.order_dispatcher import OrderDispatcher
-from pymc2.services.refit_service import HIRE_COST_RP, RefitService
+from pymc2.services.refit_service import HIRE_COST_RP, RefitService, assign_pilot
 from pymc2.services.save_service import SaveError, SaveService
 
 SAVE_KEY = pygame.K_o  # W4 快存（交互模式专属，--demo 忽略）
 LOAD_KEY = pygame.K_i  # W4 快读
+ROSTER_KEY = pygame.K_r  # W8 驾驶员面板（D6；键位冲突核对：WASD/方向键/F/Q/L/O/I/M 已占，R 空闲）
 _SAVE_SERVICE = SaveService()
 
 FIRE_MODE_KEY = pygame.K_f
@@ -186,8 +188,9 @@ class Game:
     requisition_points: int | None = None
     # W2 装配编辑器：屏幕状态分派（FR-4.1 L 键切换；lab 激活时战斗输入/推进挂起，
     # 战局状态不变）。
-    screen_state: str = "battle"  # "battle" | "mech_lab"
+    screen_state: str = "battle"  # "battle" | "mech_lab" | "roster"（W8 D6 驾驶员面板）
     mech_lab: MechLabState | None = None
+    pilot_panel: PilotPanelState | None = None  # W8 驾驶员面板状态（R 键惰性创建）
     # W4 存档：战役状态引用（存档需 RP/名册/任务指针；读档后整体替换）。
     campaign: CampaignState | None = None
 
@@ -416,6 +419,7 @@ def _quickload(game: Game) -> None:
     game.campaign = CampaignState.from_dict(save.campaign)
     game.requisition_points = game.campaign.requisition_points
     game.mech_lab = None  # lab 状态闭包引用旧 service 单位，重置防悬空
+    game.pilot_panel = None  # W8 面板槽位闭包同理重置（读档后重建）
     game.renderer.rebuild_terrain(game.service.elevation)
     update_camera(game)
     print("[PyMC2] 战局已读取")
@@ -449,6 +453,15 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         if game.mech_lab is not None:
             handle_mech_lab_event(game.mech_lab, event)
         return
+    # W8 驾驶员面板事件路由（D6/I7）：roster 激活时拦截全部输入，仅放行 R 退出
+    # （对齐 mech_lab 分派模式：战斗输入挂起、战局状态不变）。
+    if game.screen_state == "roster":
+        if event.type == pygame.KEYDOWN and event.key == ROSTER_KEY:
+            game.screen_state = "battle"
+            return
+        if game.pilot_panel is not None:
+            handle_pilot_event(game.pilot_panel, event)
+        return
     if event.type == pygame.MOUSEMOTION:
         if game.drag_start is not None:
             game.drag_current = _world_pos(game, event.pos)
@@ -469,6 +482,8 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
     if event.type == pygame.KEYDOWN:
         if event.key == pygame.K_l:
             _toggle_mech_lab(game)  # W2 装配编辑器（FR-4.1）
+        elif event.key == ROSTER_KEY:
+            _toggle_pilot_panel(game)  # W8 驾驶员面板（D6，键位空闲已核）
         elif event.key == SAVE_KEY and not game.demo_mode:
             _quicksave(game)  # W4 存档（FR-4.1）
         elif event.key == LOAD_KEY and not game.demo_mode:
@@ -482,6 +497,27 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         elif event.key in MOVE_KEY_DIRECTIONS:
             dx, dy = MOVE_KEY_DIRECTIONS[event.key]
             _dispatch_formation_move(game.service, game.dispatcher, dx, dy)
+
+
+def _toggle_pilot_panel(game: Game) -> None:
+    """W8 驾驶员面板开关（D6）：R 键进入/退出；退出战局状态不变。
+
+    首次进入惰性创建状态：槽位两态（FR-4.2 口径）——战役名册优先（整备期分配，
+    E1/E2 主路径），无名册（mission-pak 沙盒）→ 参战玩家机甲；换绑一律经服务层
+    assign_pilot 包装（headless 直测同路径，I9）。
+    """
+    if game.screen_state == "roster":
+        game.screen_state = "battle"
+        return
+    if game.campaign is not None and game.campaign.roster:
+        units = list(game.campaign.roster)
+    else:
+        units = [m for m in game.service.mechs.values() if isinstance(m, Mech) and m.faction is Faction.PLAYER]
+    if game.pilot_panel is None:
+        game.pilot_panel = PilotPanelState(units, on_assign=lambda mech, pilot: assign_pilot(mech, pilot, units))
+    else:
+        game.pilot_panel.units = units  # 读档/换战后槽位表刷新（旧引用防悬空）
+    game.screen_state = "roster"
 
 
 def _toggle_mech_lab(game: Game) -> None:
@@ -531,6 +567,10 @@ def run_frame(game: Game, dt: float) -> None:
     # W2 装配编辑器分支（FR-4.1）：lab 激活时战斗推进挂起，仅绘制装配界面。
     if game.screen_state == "mech_lab" and game.mech_lab is not None:
         draw_mech_lab(game.screen, game.mech_lab)
+        return
+    # W8 驾驶员面板分支（D6/I7）：roster 激活时战斗推进挂起，仅绘制面板（战局状态不变）。
+    if game.screen_state == "roster" and game.pilot_panel is not None:
+        draw_pilot_panel(game.screen, game.pilot_panel)
         return
     _poll_held_move(game)
     if game.commander is not None:

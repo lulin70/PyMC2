@@ -11,6 +11,7 @@ MC2 参照：logistics 层整备厂。规则口径：
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 
 from pymc2.domain.entities.mech import Faction, Mech
 from pymc2.domain.entities.mech_chassis import BodyPart, MechChassis
@@ -94,3 +95,20 @@ class RefitService:
                 if suffix.isdigit():
                     highest = max(highest, int(suffix))
         return max(highest, len(state.roster)) + 1
+
+
+def assign_pilot(mech: Mech, pilot: Pilot, units: Iterable[Mech] | None = None) -> bool:
+    """服务层驾驶员换绑（W8 FR-4.2/4.5，设计 §3 契约）：pilot 绑到 mech。
+
+    名册与战斗副本两态通用（ roster Mech / battle Mech 同构绑定）；units 提供时
+    先解除该 pilot 在其他单位上的旧绑定（避免同驾双机）。阵亡目标拒绝（False）。
+    面板拖拽换绑的交换编排在 presentation 层（先取被换者再两次本调用）。
+    """
+    if not mech.alive:
+        return False
+    if units is not None:
+        for unit in units:
+            if unit is not mech and unit.pilot is pilot:
+                unit.pilot = None
+    mech.pilot = pilot
+    return True

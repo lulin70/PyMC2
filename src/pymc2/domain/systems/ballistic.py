@@ -119,9 +119,13 @@ def hit_probability(distance_px: float, weapon_range_px: float, *, skill_rank: f
 
 
 def resolve_shot(attacker: Unit, target: Unit, rng: ShotRng) -> ShotResult:
-    """结算一次直射开火：命中率乘技能系数与热量精度惩罚，命中部位按权重随机。"""
+    """结算一次直射开火：命中率乘技能系数与热量精度惩罚，命中部位按权重随机。
+
+    W8 D5 消费闭环：技能 rank 改读 combat_skill_rank（显式分配 rank 换算与派生成长
+    取 max）——缺省 rank 0（GREEN）时与旧派生路径数值逐字节一致（存量零改动）。
+    """
     distance = math.hypot(target.x - attacker.x, target.y - attacker.y)
-    skill_rank = attacker.pilot.gunnery_rank if attacker.pilot is not None else None
+    skill_rank = attacker.pilot.combat_skill_rank if attacker.pilot is not None else None
     probability = hit_probability(distance, attacker.weapon.range_px, skill_rank=skill_rank)
     probability *= attacker.heat.accuracy_multiplier
     if rng.random() < probability:

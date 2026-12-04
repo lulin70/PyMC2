@@ -40,8 +40,9 @@ class TestPilotSerialization:
         assert Pilot.from_dict(pilot.to_dict()).gunnery_rank == pilot.gunnery_rank
 
     def test_unknown_skill_key_raises(self) -> None:
-        bad = {"name": "x", "kills": 0, "skill_stats": {"piloting": {"uses": 1, "successes": 0}}}
-        with pytest.raises(ValueError, match="piloting"):
+        # W8 D5 扩展三技能后 piloting/sensors 为合法键；未知键仍显式报错（意图不变）。
+        bad = {"name": "x", "kills": 0, "skill_stats": {"debugging": {"uses": 1, "successes": 0}}}
+        with pytest.raises(ValueError, match="debugging"):
             Pilot.from_dict(bad)
 
     def test_fresh_pilot_roundtrip_is_empty_counts(self) -> None:

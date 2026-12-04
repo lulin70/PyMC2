@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pymc2.domain.elevation import ElevationGrid, generate_hills
+from pymc2.domain.scripting.abl import attach_script_engine  # W8 I1：双引擎互斥挂载守卫
 from pymc2.domain.scripting.objective import ObjectiveSet  # W1 任务 2：目标系统集成
 from pymc2.domain.scripting.trigger import (
     ACTION_KINDS,
@@ -188,8 +189,12 @@ class ScriptEngine:
         self._last_fire_ticks: dict[str, int] = {}
 
     def attach(self, battle: BattleService) -> None:
-        """挂到战局：battle_service.tick 每帧末尾回调本引擎（触发器评估驱动点）。"""
-        battle.tick_hook = self.tick
+        """挂到战局：battle_service.tick 每帧末尾回调本引擎（触发器评估驱动点）。
+
+        W8 双引擎互斥守卫（I1）：经 attach_script_engine 挂载——tick_hook 已被占用
+        （Trigger DSL 或 ABL）时显式报错；fresh battle 挂载行为与存量逐字节一致。
+        """
+        attach_script_engine(battle, self.tick)
 
     def tick(self, battle: BattleService) -> list[str]:
         """评估一帧：按登记序评估触发器，返回本帧触发的 trigger_id（PyCC2 模式）。
