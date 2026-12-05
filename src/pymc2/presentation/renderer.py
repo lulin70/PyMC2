@@ -499,6 +499,9 @@ class Renderer:
         self._water_tile_cache: dict[tuple[int, int], pygame.Surface] = {}
         self._water_alpha_cache: dict[tuple[int, int], pygame.Surface] = {}
         self._foam_cache: dict[int, pygame.Surface] = {}
+        # W9 E2：iso 透视缩放水贴片缓存（来源档, tier/边向, 缩放边长）——与地形行带
+        # 同源 scale_at；top 不消费（零改动）。
+        self._water_iso_cache: dict[tuple[object, ...], pygame.Surface] = {}
         # W9 D4：fall 接地尘土发射留痕（每机甲每次倒地一发）。
         self._fall_dust_done: set[str] = set()
         # W9 D5：崖壁纵向渐变遮罩缓存 (shade, band_h) / 弹坑 SUB 遮罩缓存。
@@ -929,6 +932,7 @@ class Renderer:
         self._altitude = altitude
         self._strip_cam_quant = (-1, -1)
         self._strip_cache.clear()
+        self._water_iso_cache.clear()  # W9 E2：缩放边长随档变化 → 水贴片缓存失效
 
     def set_particle_layer(self, layer: FXDirector | None) -> None:
         """W7 特效层注入（D6）：None（默认）→ 渲染输出与存量逐字节一致。"""
@@ -1059,7 +1063,9 @@ class Renderer:
     def _draw_water_tiles(self, cam_x: float, cam_y: float) -> None:
         """2.12 水域 tile 逐帧绘制（M1；W9 D1 波纹/深浅分层/岸线泡沫）：地形层
         之上、装饰/单位之下；视口裁剪 + 高程同步（水域恒低地）。空集零 blit →
-        存量渲染逐字节不变。"""
+        存量渲染逐字节不变。W9 E2：isometric 下贴片按深度透视缩放——横向 ×scale、
+        纵向取透视足迹（上下缘各按该行 scale 投影，相邻行 tile 精确拼接，无双混叠），
+        与地形行带同源对齐；top 恒等存量。"""
         if not self._water_tiles:
             return
         frame = self.water_frame_index()
@@ -1069,21 +1075,55 @@ class Renderer:
             asset_index = frame % len(self._water_frames)
         half = TILE_SIZE_PX // 2
         blit = self.screen.blit
+        iso = self._iso
+        cam_cy = cam_y + ISO_ANCHOR_Y
         for tile_x, tile_y in self._water_tiles:
             wx = tile_x * TILE_SIZE_PX + half
             wy = tile_y * TILE_SIZE_PX + half
             sx, sy = self.world_to_screen(wx, wy, cam_x, cam_y)
-            if sx < -TILE_SIZE_PX or sy < -TILE_SIZE_PX or sx > WINDOW_WIDTH_PX or sy > WINDOW_HEIGHT_PX:
+            if iso:
+                s = scale_at(float(wy), cam_cy, self._altitude)
+                width = max(1, int(TILE_SIZE_PX * s))
+                top = int(
+                    ISO_ANCHOR_Y + (wy - half - cam_cy) * scale_at(float(wy - half), cam_cy, self._altitude) * GROUND_K
+                )
+                bottom = int(
+                    ISO_ANCHOR_Y + (wy + half - cam_cy) * scale_at(float(wy + half), cam_cy, self._altitude) * GROUND_K
+                )
+                height = max(1, bottom - top)
+                blit_x, blit_y = sx - width // 2, top
+            else:
+                width = height = TILE_SIZE_PX
+                blit_x, blit_y = sx - half, sy - half
+            if sx < -width or sy < -height or sx > WINDOW_WIDTH_PX or sy > WINDOW_HEIGHT_PX:
                 continue  # 视口外裁剪（水域集合有限，逐 tile 判定成本可忽略）
-            sy -= self._elev_offset((tile_x, tile_y), float(wy), cam_y)
+            blit_y -= self._elev_offset((tile_x, tile_y), float(wy), cam_y)
             tier = self._water_tier((tile_x, tile_y))
             if asset_frame is not None:
                 surface = self._tier_alpha_frame(asset_frame, asset_index, tier)
+                cache_key: tuple[object, ...] = ("a", asset_index, tier, width, height)
             else:
                 surface = self._water_tile_surface(frame, tier)
-            blit(surface, (sx - half, sy - half))
-            for edge in self._water_land_edges((tile_x, tile_y)):
-                blit(self._water_foam_strip(edge), (sx - half, sy - half))
+                cache_key = ("t", frame, tier, width, height)
+            if iso:
+                surface = self._scaled_water_surface(cache_key, surface, width, height)
+            blit(surface, (blit_x, blit_y))
+            for land_edge in self._water_land_edges((tile_x, tile_y)):
+                foam = self._water_foam_strip(land_edge)
+                if iso:
+                    foam = self._scaled_water_surface(("f", land_edge, width, height), foam, width, height)
+                blit(foam, (blit_x, blit_y))
+
+    def _scaled_water_surface(
+        self, key: tuple[object, ...], source: pygame.Surface, width: int, height: int
+    ) -> pygame.Surface:
+        """iso 水贴片透视缩放副本（W9 E2）：键含帧档/深浅档/尺寸——同键只缩一次。"""
+        cached = self._water_iso_cache.get(key)
+        if cached is not None and cached.get_size() == (width, height):
+            return cached
+        scaled = pygame.transform.smoothscale(source, (width, height))
+        self._water_iso_cache[key] = scaled
+        return scaled
 
     @property
     def last_cam(self) -> tuple[float, float]:
@@ -1095,6 +1135,7 @@ class Renderer:
         行带透视缩放（_draw_terrain_iso）；top 恒等存量（逐字节一致）。"""
         self._terrain, self._terrain_y_offset = base, offset
         self._strip_cache.clear()  # 底图重建（含 W4 读档）→ 条带缓存失效
+        self._water_iso_cache.clear()  # W9 E2：水域集合/底图重建 → 水贴片缓存失效
         # W6 战术地图底图（D2）：取世界区（terrace 预留以下）一次降采样，随地形重建。
         # W9 D6：水域 tile 画入底图（与主图同判定源）——战术 minimap 与简报缩略受益。
         self._minimap_base = bake_minimap(base, y_offset=offset, water_tiles=self._water_tiles or None)
