@@ -45,7 +45,11 @@ from pymc2.domain.entities.turret import Turret
 from pymc2.domain.entities.vehicle import VEHICLE_HEADING_STEPS, Vehicle
 from pymc2.domain.save_game import SaveGame, build_save, restore_battle
 from pymc2.domain.scripting.objective import Objective, ObjectiveSet, ObjectiveType
-from pymc2.domain.terrain_rules import FOREST_COVER_MULTIPLIER, default_road_tiles
+from pymc2.domain.terrain_rules import (
+    FOREST_COVER_MULTIPLIER,
+    default_road_tiles,
+    water_tiles_from_grid,
+)
 from pymc2.infrastructure.mesh_render import nearest_heading_frame
 from pymc2.infrastructure.mission_pak import MissionTerrain, TerrainGrid, TerrainTile
 from pymc2.presentation.briefing import build_briefing_data
@@ -317,16 +321,30 @@ def test_e2_batch_a_visual_water_heat_marker_road(screen: pygame.Surface) -> Non
     game.service.terrain_changed_hook = game.renderer.rebuild_terrain
     _center_mouse()
 
-    # --- 水域（FR-A4）：4 帧 250ms 循环；跨帧边界渲染像素切换 ---
+    # --- 水域（FR-A4；W9 D1 断言升格）：4 帧 250ms 循环；波峰波谷亮度差 ≥30 ---
+    # （单点像素可能恰逢正弦波节 → 差异幅度按探针区域最大通道差计量）
     assert WATER_FRAME_COUNT == 4 and WATER_FRAME_INTERVAL_MS == 250
     assert game.renderer.water_frame_index() == 0
     game.renderer.render(game.service, 0.0, 0.0)
-    frame0_pixel = game.screen.get_at(_WATER_PROBE)[:3]
+    frame0_pixels = [
+        game.screen.get_at((x, y))[:3]
+        for x in range(_WATER_PROBE[0] - 16, _WATER_PROBE[0] + 16, 2)
+        for y in range(_WATER_PROBE[1] - 12, _WATER_PROBE[1] + 12, 2)
+    ]
     game.renderer.advance_animation(WATER_FRAME_INTERVAL_MS)
     game.renderer.advance_animation(WATER_FRAME_INTERVAL_MS)
     assert game.renderer.water_frame_index() == 2
     game.renderer.render(game.service, 0.0, 0.0)
-    assert game.screen.get_at(_WATER_PROBE)[:3] != frame0_pixel  # 帧切换可辨
+    frame2_pixels = [
+        game.screen.get_at((x, y))[:3]
+        for x in range(_WATER_PROBE[0] - 16, _WATER_PROBE[0] + 16, 2)
+        for y in range(_WATER_PROBE[1] - 12, _WATER_PROBE[1] + 12, 2)
+    ]
+    peak_diff = max(
+        max(abs(a - b) for a, b in zip(pixel0, pixel2, strict=True))
+        for pixel0, pixel2 in zip(frame0_pixels, frame2_pixels, strict=True)
+    )
+    assert peak_diff >= 30  # 帧间差异幅度阈值（D1：波纹肉眼可辨，非字节差存在即可）
     game.renderer.advance_animation(WATER_FRAME_INTERVAL_MS * 2)  # 累计 1000ms → 回卷
     assert game.renderer.water_frame_index() == 0  # 4 帧循环闭合
     assert save_screenshot(game.screen, "e2_1_water_frames.png").exists()
@@ -582,8 +600,10 @@ def test_e4_fall_animation_then_wreck_flame(screen: pygame.Surface) -> None:
     enemy = battle.get("ex-01")
     assert enemy is not None
     assert enemy.alive is False and enemy.falling is True  # 倒地状态机置位
-    assert game.screen.get_at((588, 330))[:3] == (210, 70, 60)  # 倒地机体（非残骸色）
+    assert game.screen.get_at((588, 330))[:3] == (210, 70, 60)  # 倒地起始帧机体（非残骸色）
     assert game.fx.pool.count_kind("fire") > 0  # destroy 火焰发射器并存
+    for _ in range(54):  # 推进至 fall 进度 ≈0.9（W9 D4：中间帧角点倾倒 + 接地尘土入镜）
+        main_module.run_frame(game, FRAME_DT)
     assert save_screenshot(game.screen, "e4_2_fall_mid.png").exists()
     for _ in range(int(FALL_DURATION_S / 0.05) + 6):  # ≥1s 收口
         main_module.run_frame(game, 0.05)
@@ -630,6 +650,14 @@ def test_e4_briefing_blocks_confirm_into_battle(screen: pygame.Surface) -> None:
     for mech in battle.mechs.values():
         mech.fire_mode = FireMode.HOLD
     game = main_module.create_game(screen, service=battle)
+    # W9 D6：m1 渡河场景构局——注入水域 tile（行 0-2，E2 同款合成 pak），简报缩略
+    # 与战术 minimap 同源画出水色（set_water_tiles 单点 → 底图重烘焙）。
+    water_tiles = tuple(
+        tuple(TerrainTile(elevation=0.0, texture_id=None, terrain_type=None, water=row < 3) for _ in range(40))
+        for row in range(40)
+    )
+    water_terrain = MissionTerrain(terrain=TerrainGrid(vertices_per_side=41, tiles=water_tiles), objects=())
+    game.renderer.set_water_tiles(water_tiles_from_grid(water_terrain.terrain))
     _center_mouse()
     main_module.run_frame(game, FRAME_DT)
     objectives = ObjectiveSet(objectives=[Objective("obj-1", ObjectiveType.PRIMARY, "DESTROY ENEMY FORCE")])

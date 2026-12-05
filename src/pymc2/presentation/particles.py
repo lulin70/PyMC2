@@ -46,8 +46,11 @@ PARTICLE_COLORS: dict[str, tuple[int, int, int]] = {
     "dust": (150, 135, 110),  # 未命中尘土
     "smoke": (105, 105, 105),  # 受创灰烟
     "fire": (255, 120, 40),  # 残骸火焰橙红
-    "fade_marker": (70, 45, 35),  # 2.13 弹着焦痕（贴地圆形标记）
+    "fade_marker": (96, 56, 34),  # 2.13 弹着焦痕（W9 D3：暗橙棕贴地实心圆）
 }
+# W9 D3 贴地分层：fade_marker 画在单位层之下（地面印记），其余粒子在单位层之上
+# （烟/火/尘土遮单位合理）——draw_ground 与 draw 双通道共用同一渲染循环。
+GROUND_PARTICLE_KINDS = frozenset({"fade_marker"})
 _ALPHA_STEPS = 8  # 透明度量化档（预合成 surface 缓存键，防逐帧分配）
 _SIZE_QUANT = 2  # 尺寸量化 px（同上）
 
@@ -200,11 +203,23 @@ class FXDirector:
                 size,
             )
 
+    def draw_ground(self, renderer: Renderer) -> None:
+        """贴地粒子绘制（W9 D3）：fade_marker 画在单位层之下（地面印记，不遮
+        单位/名牌）。渲染时序：renderer 在单位之前调用本通道；空池零 blit——
+        默认注入下渲染输出与基线逐字节一致（D6/D8 回归钉前提）。"""
+        self._draw_kinds(renderer, GROUND_PARTICLE_KINDS)
+
     def draw(self, renderer: Renderer) -> None:
         """渲染尾段绘制（契约表）：世界→屏幕经 renderer.world_to_screen，尺寸按
         深度缩放；预合成小 surface blit（D4 帧预算对策）。空池零 blit——
         默认注入下渲染输出与基线逐字节一致（D6/D8 回归钉前提）。
+        W9 D3：贴地 kind（GROUND_PARTICLE_KINDS）不在本通道（draw_ground 消费）。
         热路径（512 粒满载）局部变量提空 + top 投影内联变换（FR-4.3）。"""
+        self._draw_kinds(renderer, None)
+
+    def _draw_kinds(self, renderer: Renderer, only_kinds: frozenset[str] | None) -> None:
+        """粒子绘制循环（draw/draw_ground 共用）：only_kinds=None = 全部 kind；
+        给定集合 = 只画该集合（None 集合语义不可用——None 表示无过滤）。"""
         pool = self.pool
         count = pool.count
         if count == 0:
@@ -214,26 +229,35 @@ class FXDirector:
         lifes, max_lifes, sizes = pool.life, pool.max_life, pool.size
         blit = renderer.screen.blit
         surface_cache = self._surface_cache
+        skip_ground = only_kinds is None  # 空气通道跳过贴地 kind（draw_ground 消费）
         if renderer.is_isometric:
             world_to_screen = renderer.world_to_screen
             elev_offset = renderer._elev_offset
             tile_of_px = renderer._tile_of_px
             depth_scale = renderer._unit_depth_scale
             for index in range(count):
+                kind = kinds[index]
+                if kind in GROUND_PARTICLE_KINDS and skip_ground:
+                    continue
+                if only_kinds is not None and kind not in only_kinds:
+                    continue
                 x = xs[index]
                 y = ys[index]
                 sx, sy = world_to_screen(x, y, cam_x, cam_y)
                 sy -= elev_offset(tile_of_px(x, y), y, cam_y)  # 随 tile 高程上移
                 fade = lifes[index] / max_lifes[index] if max_lifes[index] > 0.0 else 0.0
-                surface, half = self._particle(
-                    (kinds[index], sizes[index] * depth_scale(y, cam_y), fade), surface_cache
-                )
+                surface, half = self._particle((kind, sizes[index] * depth_scale(y, cam_y), fade), surface_cache)
                 blit(surface, (sx - half, sy - half))
         else:  # top：恒等变换 + depth=1（_unit_depth_scale 语义内联，免逐粒方法调用）
             flat = renderer._render_flat
             elev_offset = renderer._elev_offset
             tile_of_px = renderer._tile_of_px
             for index in range(count):
+                kind = kinds[index]
+                if kind in GROUND_PARTICLE_KINDS and skip_ground:
+                    continue
+                if only_kinds is not None and kind not in only_kinds:
+                    continue
                 x = xs[index]
                 y = ys[index]
                 sx = int(x - cam_x)
@@ -241,7 +265,7 @@ class FXDirector:
                 if not flat:
                     sy -= elev_offset(tile_of_px(x, y), y, cam_y)
                 fade = lifes[index] / max_lifes[index] if max_lifes[index] > 0.0 else 0.0
-                surface, half = self._particle((kinds[index], sizes[index], fade), surface_cache)
+                surface, half = self._particle((kind, sizes[index], fade), surface_cache)
                 blit(surface, (sx - half, sy - half))
 
     def _particle(

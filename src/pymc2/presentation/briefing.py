@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 import pygame
 
+from pymc2.presentation.fonts import ascii_fallback_text, load_ui_font
 from pymc2.services.campaign_state import C_BILLS
 
 # 确认键位（RETURN 主键 / 小键盘回车 / 空格——结算 overlay 同款三键惯例）。
@@ -81,13 +82,25 @@ def build_briefing_data(
     )
 
 
-def _ensure_font() -> pygame.font.Font | None:
-    """按次探测字体（Font 构造轻量；无字体/模块重启环境降级为无文字区块，结算遮罩同口径）。"""
-    try:
-        pygame.font.init()
-        return pygame.font.Font(None, 18)
-    except Exception:  # noqa: BLE001 - 无字体环境降级
-        return None
+def _ensure_font() -> tuple[pygame.font.Font | None, bool]:
+    """字体解析单点（W9 D2 走 presentation.fonts）：返回 (字体, 是否 CJK 字形)。
+
+    系统 CJK 字体命中 → 中文任务名渲染为真实字形（原豆腐块缺陷修复）；打包/CI
+    无 CJK 环境 → 回退 pygame 默认字体，中文文案由调用方 ASCII 化。字体构造轻量
+    且模块级缓存一次；无字体/模块重启环境降级为无文字区块（结算遮罩同口径）。"""
+    font, has_cjk = load_ui_font(18)
+    return font, has_cjk
+
+
+def _title_line(data: BriefingData, has_cjk: bool) -> str:
+    """简报标题行（W9 D2）：有 CJK 字形 → 原样含任务名；无 → 任务名 ASCII 化
+    （中文段剔除；纯中文标题折叠为空 → 只留 mission_id，不出现豆腐块残段）。"""
+    if has_cjk:
+        suffix = f" - {data.title}"
+    else:
+        folded = ascii_fallback_text(data.title).strip()
+        suffix = f" - {folded}" if folded else ""
+    return f"MISSION BRIEFING: {data.mission_id}{suffix}"
 
 
 def draw_briefing(screen: pygame.Surface, data: BriefingData) -> None:
@@ -96,10 +109,10 @@ def draw_briefing(screen: pygame.Surface, data: BriefingData) -> None:
     （briefing 态事件路由），本函数纯呈现。"""
     pygame.draw.rect(screen, _BRIEFING_BG, _PANEL_RECT)
     pygame.draw.rect(screen, _BRIEFING_BORDER, _PANEL_RECT, 2)
-    font = _ensure_font()
+    font, has_cjk = _ensure_font()
     if font is None:
         return
-    title = font.render(f"MISSION BRIEFING: {data.mission_id} - {data.title}", True, _BRIEFING_TITLE)
+    title = font.render(_title_line(data, has_cjk), True, _BRIEFING_TITLE)
     screen.blit(title, title.get_rect(midtop=(_PANEL_RECT.centerx, _PANEL_RECT.y + 14)))
     ledger = font.render(f"{C_BILLS}: {data.c_bills}", True, _BRIEFING_TEXT)
     screen.blit(ledger, ledger.get_rect(midtop=(_PANEL_RECT.centerx, _PANEL_RECT.y + 40)))

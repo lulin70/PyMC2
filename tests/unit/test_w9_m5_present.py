@@ -229,11 +229,17 @@ class TestFallDualPath:
         assert surface.get_at((300, 300))[:3] == STATIC_CARD_COLOR[:3]  # 精灵路径（非残骸色）
 
     def test_u27_procedural_path_without_assets(self, screen: pygame.Surface) -> None:
-        """无资产：阵营色方块逐角旋转（同式旋转+沉降），非残骸色。"""
-        surface = self._fall_render(screen, None, 0.5)
-        assert surface.get_at((300, 300))[:3] == (70, 130, 230)  # 阵营色（程序化路径）
-        column = [surface.get_at((300, y))[:3] for y in range(284, 297)]
-        assert any(pixel == (70, 130, 230) for pixel in column)  # 旋转角点外扩（24px 方块 √2≈17px）
+        """无资产：阵营色方块绕底部角点倾倒（W9 D4 返工——中心旋转对方块因对称
+        不可辨，退役）。0.5 进度：旋转后机体中心可辨且越出站位左缘；1.0 进度：
+        躺倒于角点西侧地面（站位中心已空，倾倒观感成立）。"""
+        surface = self._fall_render(screen, None, 0.5)  # angle 45° / sink 6px
+        # 枢轴 = 底右角点 (312, 318)；45° 旋转后机体中心 ≈ (295, 318)
+        assert surface.get_at((295, 318))[:3] == (70, 130, 230)  # 阵营色（程序化路径）
+        column = [surface.get_at((282, y))[:3] for y in range(306, 330)]
+        assert any(pixel == (70, 130, 230) for pixel in column)  # 倾倒越出站位左缘（288）
+        lying = self._fall_render(screen, None, 1.0)  # angle 90° / sink 12px
+        assert lying.get_at((300, 336))[:3] == (70, 130, 230)  # 躺倒于枢轴西侧地面
+        assert lying.get_at((300, 300))[:3] != (70, 130, 230)  # 站位中心已空（倒地可辨）
 
     def test_u27_fall_constants(self) -> None:
         """程序化口径常量：旋转 90° + 沉降幅度（设计 M5）。"""

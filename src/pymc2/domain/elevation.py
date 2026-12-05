@@ -142,12 +142,27 @@ class MutableElevationGrid(ElevationGrid):
     def __init__(self, rows: Sequence[Sequence[int]] | None = None) -> None:
         super().__init__(rows)
         self._mutable_rows: list[list[int]] = [list(row) for row in self._rows]
+        # W9 视觉返工 D5：弹坑留痕（渲染层弹坑形态渐变的数据源；不入存档——
+        # 读档即残骸/地形终态语义，弹坑高程快照已含破坏结果，观感层可重建性次要）。
+        self._crater_tiles: set[tuple[int, int]] = set()
+        self._crater_centers: list[tuple[int, int, int]] = []
+
+    @property
+    def crater_tiles(self) -> frozenset[tuple[int, int]]:
+        """实际被 crater() 降级过的 tile 集合（渲染层弹坑覆盖消费；只读视图）。"""
+        return frozenset(self._crater_tiles)
+
+    @property
+    def crater_centers(self) -> tuple[tuple[int, int, int], ...]:
+        """crater() 落点记录 (cx, cy, radius)（渲染层径向渐变基准；只读快照）。"""
+        return tuple(self._crater_centers)
 
     def crater(self, center: tuple[int, int], radius: int = CRATER_RADIUS_TILES) -> int:
         """爆炸弹坑：Chebyshev 半径内 tile 高程 -1 级（钳 0，全零网格零改动）。
 
         返回实际降级 tile 数；地图外 tile 跳过（边缘安全）；无降级时不重建快照
-        （rows 对象保持稳定）。"""
+        （rows 对象保持稳定）。W9 D5：实际降级 tile 与落点记入弹坑留痕（渲染
+        消费；零降级不记录）。"""
         center_x, center_y = center
         changed = 0
         for tile_y in range(center_y - radius, center_y + radius + 1):
@@ -157,10 +172,12 @@ class MutableElevationGrid(ElevationGrid):
                 current = self._mutable_rows[tile_y][tile_x]
                 if current > 0:
                     self._mutable_rows[tile_y][tile_x] = current - 1
+                    self._crater_tiles.add((tile_x, tile_y))
                     changed += 1
         if changed:
             self._rows = tuple(tuple(row) for row in self._mutable_rows)
             self._max_elevation = max(max(row) for row in self._rows)
+            self._crater_centers.append((center_x, center_y, radius))
         return changed
 
 

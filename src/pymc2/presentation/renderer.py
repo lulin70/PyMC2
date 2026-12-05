@@ -96,15 +96,28 @@ _ROAD_DASH_COLOR = (110, 110, 116)
 _ROAD_ROW = ROAD_ROW
 _ROAD_COL = ROAD_COL
 
-# 2.12 水域动画（M1）：4 帧循环 250ms；程序化回退色的 4 档明度步进。
+# 2.12 水域动画（M1；W9 D1 返工）：4 帧循环 250ms；正弦相位波纹（帧间波峰波谷
+# 亮度差 ≥30）+ 半透明叠加（alpha 分层）+ 深浅两档（邻陆=浅水）+ 岸线泡沫条。
 WATER_FRAME_COUNT = 4
 WATER_FRAME_INTERVAL_MS = 250
-_WATER_FALLBACK_BASE = (44, 84, 150)
-_WATER_FALLBACK_STEP = 12
+_WATER_DEEP_BASE = (26, 58, 110)  # 深水基色（4 邻全水域/图外）
+_WATER_SHALLOW_BASE = (48, 92, 156)  # 浅水基色（贴岸 tile）
+_WATER_ALPHA_DEEP = 200  # 半透明叠加率（水面下透出地形纹理）
+_WATER_ALPHA_SHALLOW = 220
+_WATER_RIPPLE_AMP = 22  # 波纹亮度振幅（峰谷 44，叠加后帧间差 ≥30——E2 阈值断言）
+_WATER_WAVE_PERIOD_PX = 32  # 波纹空间周期（对角向，tile 整除 → 相邻 tile 缝合无缝）
+_WATER_FOAM_COLOR = (222, 236, 244)  # 岸线泡沫浅色
+_WATER_FOAM_ALPHA = 235
 # 2.17 热量条动画（M1）：显示值 200ms 线性插值；shutdown 闪烁 2 帧 250ms（2Hz）。
 HEAT_LERP_MS = 200
 SHUTDOWN_BLINK_FRAMES = 2
 SHUTDOWN_BLINK_INTERVAL_MS = 250
+# 2.18 弹坑形态（W9 D5）：径向 3 档色阶（中心→边缘）按坑深缩放 + 坑缘描边压暗。
+_CRATER_BODY_SHADE = (14, 8, 4)
+_CRATER_RIM_SHADE = 26
+# 2.20 Fall 接地尘土（W9 D4）：发射进度阈值与落点确定性偏移簇。
+FALL_DUST_PROGRESS = 0.85
+_FALL_DUST_OFFSETS = ((-6.0, -2.0), (6.0, -3.0), (-10.0, 1.0), (10.0, 2.0), (-3.0, 3.0), (4.0, 4.0))
 
 _MECH_SIZE_PX = 24
 # W5R 资产帧基准：机甲 TGA 帧统一缩到 64px 后由深度比 ratio 缩放
@@ -482,7 +495,15 @@ class Renderer:
             water_tiles_from_grid(mission_terrain.terrain) if mission_terrain is not None else frozenset()
         )
         self._water_frames: tuple[pygame.Surface, ...] | None = None
-        self._water_fallback_frames: dict[int, pygame.Surface] = {}
+        # W9 D1：程序化水 tile 缓存（帧, 深浅档）/ 资产帧半透明副本缓存 / 泡沫条缓存。
+        self._water_tile_cache: dict[tuple[int, int], pygame.Surface] = {}
+        self._water_alpha_cache: dict[tuple[int, int], pygame.Surface] = {}
+        self._foam_cache: dict[int, pygame.Surface] = {}
+        # W9 D4：fall 接地尘土发射留痕（每机甲每次倒地一发）。
+        self._fall_dust_done: set[str] = set()
+        # W9 D5：崖壁纵向渐变遮罩缓存 (shade, band_h) / 弹坑 SUB 遮罩缓存。
+        self._cliff_gradient_cache: dict[tuple[int, int], pygame.Surface] = {}
+        self._crater_overlay_cache: dict[tuple[int, int, tuple[int, ...]], pygame.Surface] = {}
         # W1 任务 2：HUD 目标面板（objectives 提供三分类目标状态）
         self._objectives = objectives
         # 2.17 热量条显示值（unit id → lerp 平滑值，AnimationClock 驱动）。
@@ -621,7 +642,103 @@ class Renderer:
                             special_flags=pygame.BLEND_RGB_ADD,
                         )
                     shade = min(_CLIFF_SHADE_MAX, round(_CLIFF_SHADE_PER_LEVEL * (e - e_south)))
-                    surface.fill((shade, shade, shade), band_rect, special_flags=pygame.BLEND_RGB_SUB)
+                    # W9 D5：崖壁压暗改纵向渐变（上/中段全量阴影、下段线性过渡回
+                    # 崖壁纹理色）——消近黑矩形硬底边；条带中部像素仍为全量阴影
+                    # （P1-A 崖壁像素钉采样口径不变）。
+                    surface.blit(
+                        self._cliff_gradient_surface(shade, band_h),
+                        band_rect.topleft,
+                        special_flags=pygame.BLEND_RGB_SUB,
+                    )
+        # W9 D5：弹坑形态覆盖（径向 3 档色阶 + 坑缘描边；无 crater 留痕零改动）。
+        self._apply_crater_overlays(surface, offset)
+        return surface
+
+    def _cliff_gradient_surface(self, shade: int, band_h: int) -> pygame.Surface:
+        """崖壁纵向渐变 SUB 遮罩（W9 D5，缓存键 (shade, band_h)）：行 0..band_h//2
+        全量 shade（含条带中部——P1-A 像素钉采样行），其下线性减弱到底行趋 0
+        （渐变回崖壁纹理色）。band_h 恒偶（平滑高差 ×16）。"""
+        key = (shade, band_h)
+        cached = self._cliff_gradient_cache.get(key)
+        if cached is not None:
+            return cached
+        surface = pygame.Surface((TILE_SIZE_PX, band_h))
+        half = band_h // 2
+        for row in range(band_h):
+            value = shade if row <= half else round(shade * (1.0 - (row - half) / (band_h - half)))
+            surface.fill((value, value, value), pygame.Rect(0, row, TILE_SIZE_PX, 1))
+        self._cliff_gradient_cache[key] = surface
+        return surface
+
+    def _apply_crater_overlays(self, surface: pygame.Surface, offset: int) -> None:
+        """弹坑形态覆盖（W9 D5）：MutableElevationGrid.crater 留痕 tile 上叠径向
+        渐变压暗（中心深 → 边缘 3 档色阶过渡到地形色，强度按坑深缩放）+ 贴陆
+        坑缘 2px 深色描边。offset = 版面顶部预留（bake 期显式传入——首次构造时
+        实例属性 _terrain_y_offset 尚未落位）。只读 ElevationGrid 无留痕 → 零
+        改动；flat 网格 crater 钳 0 无降级 → 空留痕零改动。"""
+        grid = self._elevation
+        crater_tiles = getattr(grid, "crater_tiles", None)
+        if not crater_tiles or grid is None:
+            return
+        centers = getattr(grid, "crater_centers", ())
+        blit = surface.blit
+        for tile_x, tile_y in sorted(crater_tiles):
+            tile = (tile_x, tile_y)
+            shift = round(self._render_elevation(tile) * ELEVATION_STEP_PX)
+            top = pygame.Rect(
+                tile_x * TILE_SIZE_PX,
+                round(tile_y * TILE_SIZE_PX - shift + offset),
+                TILE_SIZE_PX,
+                TILE_SIZE_PX,
+            )
+            own = grid.elevation_at(tile)
+            depth = max(1, min(3, max(grid.elevation_at(n) for n in self._cross_neighbors(tile)) - own))
+            band = 0
+            if centers:
+                t = min(math.hypot(tile_x - cx, tile_y - cy) / (radius + 0.5) for cx, cy, radius in centers)
+                band = min(2, int(t * 3))
+            rim = self._crater_rim_edges(tile, crater_tiles)
+            blit(self._crater_overlay_surface(band, depth, rim), top.topleft, special_flags=pygame.BLEND_RGB_SUB)
+
+    @staticmethod
+    def _cross_neighbors(tile: tuple[int, int]) -> tuple[tuple[int, int], ...]:
+        """tile 十字四邻（越界坐标原样返回，elevation_at 越界视为 0）。"""
+        tile_x, tile_y = tile
+        return ((tile_x, tile_y - 1), (tile_x, tile_y + 1), (tile_x - 1, tile_y), (tile_x + 1, tile_y))
+
+    @staticmethod
+    def _crater_rim_edges(tile: tuple[int, int], crater_tiles: frozenset[tuple[int, int]]) -> tuple[int, ...]:
+        """弹坑 tile 贴陆（图内非弹坑 tile）的边向（0=N/1=E/2=S/3=W；图外不算陆）。"""
+        tile_x, tile_y = tile
+        edges = []
+        for x, y, edge in (
+            (tile_x, tile_y - 1, 0),
+            (tile_x + 1, tile_y, 1),
+            (tile_x, tile_y + 1, 2),
+            (tile_x - 1, tile_y, 3),
+        ):
+            if 0 <= x < MAP_TILES and 0 <= y < MAP_TILES and (x, y) not in crater_tiles:
+                edges.append(edge)
+        return tuple(edges)
+
+    def _crater_overlay_surface(self, band: int, depth: int, rim_edges: tuple[int, ...]) -> pygame.Surface:
+        """弹坑 SUB 遮罩（W9 D5，缓存键 (档位, 坑深, 缘向)）：3 档径向色阶压暗 +
+        坑缘 2px 描边（弹坑内逐 tile 距离分档已由 band 编码，本面按档位给强度）。"""
+        key = (band, depth, rim_edges)
+        cached = self._crater_overlay_cache.get(key)
+        if cached is not None:
+            return cached
+        shade = min(60, _CRATER_BODY_SHADE[band] * depth)
+        surface = pygame.Surface((TILE_SIZE_PX, TILE_SIZE_PX))
+        surface.fill((shade, shade, shade))
+        rim_shade = min(90, _CRATER_RIM_SHADE * depth)
+        for edge in rim_edges:
+            if edge in (0, 2):  # 北/南缘：水平描边条
+                rect = pygame.Rect(0, 0 if edge == 0 else TILE_SIZE_PX - 2, TILE_SIZE_PX, 2)
+            else:  # 东/西缘：竖直描边条
+                rect = pygame.Rect(0 if edge == 3 else TILE_SIZE_PX - 2, 0, 2, TILE_SIZE_PX)
+            surface.fill((rim_shade, rim_shade, rim_shade), rect)
+        self._crater_overlay_cache[key] = surface
         return surface
 
     def _build_textured_terrain_surface(self, assets: MC2AssetPack) -> pygame.Surface:
@@ -843,45 +960,113 @@ class Renderer:
         self._heat_display[unit_id] = shown
         return shown
 
-    def _water_frame_surface(self, frame: int) -> pygame.Surface | None:
-        """水域当前帧 surface：资产 water 族池 4 帧循环；无资产 → 程序化 4 档明度
-        蓝色 tile（确定性动画）。返回 None = 无可绘帧（水域层跳过）。"""
+    def _water_asset_frame(self, frame: int) -> pygame.Surface | None:
+        """水域资产帧（pack water 族池循环，缩至 tile 尺寸）；无资产/池空 → None
+        （走程序化波纹路径）。"""
         assets = self._assets
-        if assets is not None:
-            if self._water_frames is None:
-                pool = assets.ground_pool("water")
-                self._water_frames = tuple(
-                    pygame.transform.smoothscale(surface, (TILE_SIZE_PX, TILE_SIZE_PX))
-                    if surface.get_size() != (TILE_SIZE_PX, TILE_SIZE_PX)
-                    else surface
-                    for surface in pool
-                )
-            frames = self._water_frames
-            if frames:
-                return frames[frame % len(frames)]
+        if assets is None:
             return None
-        cached = self._water_fallback_frames.get(frame)
-        if cached is None:
-            step = (frame % WATER_FRAME_COUNT) * _WATER_FALLBACK_STEP
-            cached = pygame.Surface((TILE_SIZE_PX, TILE_SIZE_PX))
-            cached.fill(
-                (
-                    min(255, _WATER_FALLBACK_BASE[0] + step),
-                    min(255, _WATER_FALLBACK_BASE[1] + step),
-                    min(255, _WATER_FALLBACK_BASE[2] + step),
-                )
+        if self._water_frames is None:
+            pool = assets.ground_pool("water")
+            self._water_frames = tuple(
+                pygame.transform.smoothscale(surface, (TILE_SIZE_PX, TILE_SIZE_PX))
+                if surface.get_size() != (TILE_SIZE_PX, TILE_SIZE_PX)
+                else surface
+                for surface in pool
             )
-            self._water_fallback_frames[frame] = cached
+        frames = self._water_frames
+        if frames:
+            return frames[frame % len(frames)]
+        return None
+
+    def _water_tile_surface(self, frame: int, tier: int) -> pygame.Surface:
+        """程序化水 tile（W9 D1，缓存键 (帧, 深浅档)）：对角正弦相位波纹——条纹
+        相位随帧推进 1/4 周期（4 帧循环肉眼可见的水面流动）；tier 1=浅水/0=深水
+        两档基色 + 半透明 alpha（叠在地形纹理上）。空间周期取 tile 整除值 → 相邻
+        tile 波纹缝合无缝。"""
+        key = (frame, tier)
+        cached = self._water_tile_cache.get(key)
+        if cached is not None:
+            return cached
+        base = _WATER_SHALLOW_BASE if tier else _WATER_DEEP_BASE
+        alpha = _WATER_ALPHA_SHALLOW if tier else _WATER_ALPHA_DEEP
+        surface = pygame.Surface((TILE_SIZE_PX, TILE_SIZE_PX), pygame.SRCALPHA)
+        for py in range(TILE_SIZE_PX):
+            for px in range(TILE_SIZE_PX):
+                phase = math.tau * (px + py) / _WATER_WAVE_PERIOD_PX - math.tau * frame / WATER_FRAME_COUNT
+                delta = round(_WATER_RIPPLE_AMP * math.sin(phase))
+                surface.set_at(
+                    (px, py), (_clamp8(base[0] + delta), _clamp8(base[1] + delta), _clamp8(base[2] + delta), alpha)
+                )
+        self._water_tile_cache[key] = surface
+        return surface
+
+    def _tier_alpha_frame(self, frame_surface: pygame.Surface, frame_index: int, tier: int) -> pygame.Surface:
+        """资产水域帧的半透明档位副本（W9 D1 alpha 分层；缓存避免逐帧 copy）。"""
+        key = (frame_index, tier)
+        cached = self._water_alpha_cache.get(key)
+        if cached is None:
+            cached = frame_surface.copy()
+            cached.set_alpha(_WATER_ALPHA_SHALLOW if tier else _WATER_ALPHA_DEEP)
+            self._water_alpha_cache[key] = cached
         return cached
 
+    def _water_foam_strip(self, edge: int) -> pygame.Surface:
+        """岸线泡沫条（W9 D1，缓存按边向 0=N/1=E/2=S/3=W）：贴陆边缘内侧的浅色
+        半透明条带，宽度/亮度沿边正弦起伏（断续泡沫感，消水域-陆地直角硬边）。"""
+        cached = self._foam_cache.get(edge)
+        if cached is not None:
+            return cached
+        surface = pygame.Surface((TILE_SIZE_PX, TILE_SIZE_PX), pygame.SRCALPHA)
+        for offset in range(TILE_SIZE_PX):
+            wobble = math.sin(math.tau * offset / TILE_SIZE_PX * 3.0)
+            width = 2 + (1 if wobble > 0.2 else 0)
+            alpha = max(0, min(255, round(_WATER_FOAM_ALPHA * (0.65 + 0.35 * abs(wobble)))))
+            for k in range(width):
+                if edge in (0, 2):  # 北/南缘：水平条带
+                    py = k if edge == 0 else TILE_SIZE_PX - 1 - k
+                    surface.set_at((offset, py), (*_WATER_FOAM_COLOR, alpha))
+                else:  # 东/西缘：竖直条带
+                    px = k if edge == 3 else TILE_SIZE_PX - 1 - k
+                    surface.set_at((px, offset), (*_WATER_FOAM_COLOR, alpha))
+        self._foam_cache[edge] = surface
+        return surface
+
+    def _water_tier(self, tile: tuple[int, int]) -> int:
+        """水域深浅档（W9 D1 两档分层）：4 邻有图内陆地 tile = 浅水 1，否则深水 0
+        （图外视为水域 → 图缘不生岸线）。判定源 = self._water_tiles（terrain_rules
+        同源派生）。"""
+        tile_x, tile_y = tile
+        for x, y in ((tile_x, tile_y - 1), (tile_x, tile_y + 1), (tile_x - 1, tile_y), (tile_x + 1, tile_y)):
+            if 0 <= x < MAP_TILES and 0 <= y < MAP_TILES and (x, y) not in self._water_tiles:
+                return 1
+        return 0
+
+    def _water_land_edges(self, tile: tuple[int, int]) -> tuple[int, ...]:
+        """与图内陆地相邻的边向（0=N/1=E/2=S/3=W；图外视为水域 → 图缘无泡沫）。"""
+        tile_x, tile_y = tile
+        edges = []
+        for x, y, edge in (
+            (tile_x, tile_y - 1, 0),
+            (tile_x + 1, tile_y, 1),
+            (tile_x, tile_y + 1, 2),
+            (tile_x - 1, tile_y, 3),
+        ):
+            if 0 <= x < MAP_TILES and 0 <= y < MAP_TILES and (x, y) not in self._water_tiles:
+                edges.append(edge)
+        return tuple(edges)
+
     def _draw_water_tiles(self, cam_x: float, cam_y: float) -> None:
-        """2.12 水域 tile 逐帧绘制（M1）：地形层之上、装饰/单位之下；视口裁剪 +
-        高程同步（水域恒低地）。空集零 blit → 存量渲染逐字节不变。"""
+        """2.12 水域 tile 逐帧绘制（M1；W9 D1 波纹/深浅分层/岸线泡沫）：地形层
+        之上、装饰/单位之下；视口裁剪 + 高程同步（水域恒低地）。空集零 blit →
+        存量渲染逐字节不变。"""
         if not self._water_tiles:
             return
-        surface = self._water_frame_surface(self.water_frame_index())
-        if surface is None:
-            return
+        frame = self.water_frame_index()
+        asset_frame = self._water_asset_frame(frame)
+        asset_index = -1
+        if asset_frame is not None and self._water_frames:
+            asset_index = frame % len(self._water_frames)
         half = TILE_SIZE_PX // 2
         blit = self.screen.blit
         for tile_x, tile_y in self._water_tiles:
@@ -891,7 +1076,14 @@ class Renderer:
             if sx < -TILE_SIZE_PX or sy < -TILE_SIZE_PX or sx > WINDOW_WIDTH_PX or sy > WINDOW_HEIGHT_PX:
                 continue  # 视口外裁剪（水域集合有限，逐 tile 判定成本可忽略）
             sy -= self._elev_offset((tile_x, tile_y), float(wy), cam_y)
+            tier = self._water_tier((tile_x, tile_y))
+            if asset_frame is not None:
+                surface = self._tier_alpha_frame(asset_frame, asset_index, tier)
+            else:
+                surface = self._water_tile_surface(frame, tier)
             blit(surface, (sx - half, sy - half))
+            for edge in self._water_land_edges((tile_x, tile_y)):
+                blit(self._water_foam_strip(edge), (sx - half, sy - half))
 
     @property
     def last_cam(self) -> tuple[float, float]:
@@ -904,7 +1096,14 @@ class Renderer:
         self._terrain, self._terrain_y_offset = base, offset
         self._strip_cache.clear()  # 底图重建（含 W4 读档）→ 条带缓存失效
         # W6 战术地图底图（D2）：取世界区（terrace 预留以下）一次降采样，随地形重建。
-        self._minimap_base = bake_minimap(base, y_offset=offset)
+        # W9 D6：水域 tile 画入底图（与主图同判定源）——战术 minimap 与简报缩略受益。
+        self._minimap_base = bake_minimap(base, y_offset=offset, water_tiles=self._water_tiles or None)
+
+    def set_water_tiles(self, tiles: frozenset[tuple[int, int]]) -> None:
+        """注入水域 tile 集合并重烘焙地形/底图（W9 D6）：无 pak 场景的显式入口
+        （组合根 pak 会话走 mission_terrain 构造路径）。"""
+        self._water_tiles = frozenset(tiles)
+        self._apply_terrain_surface(*self._build_terrain())
 
     def rebuild_terrain(self, elevation: ElevationGrid) -> None:
         """W4 读档：替换高程数据源并重烘焙地形表面（含 terrace/方向光，一次性开销）。"""
@@ -1140,6 +1339,9 @@ class Renderer:
             mech = service.get(uid)
             if mech is not None and mech.move_target is not None:
                 self._draw_move_marker(mech.move_target, cam_x, cam_y)
+        if self._particle_layer is not None:
+            # W9 D3：弹着标记贴地通道（地面印记画在单位层之下，不遮单位/名牌）。
+            self._particle_layer.draw_ground(self)
         for projectile in service.projectiles:
             self._draw_projectile(projectile, cam_x, cam_y)
         # y 排序 tie-break：先按所在 tile 高程（高层后画，避免被低层前景遮挡错序），
@@ -1358,6 +1560,8 @@ class Renderer:
             if progress is not None:
                 falling_mech = unit
                 fall_progress = progress
+            else:
+                self._fall_dust_done.discard(unit.id)  # 倒地收口：尘土留痕复位
         if falling_mech is not None:
             self._draw_fall_unit(falling_mech, sx, sy, half, ratio, fall_progress)
         elif unit.alive:
@@ -1442,8 +1646,10 @@ class Renderer:
 
     def _draw_fall_unit(self, unit: Mech, sx: int, sy: int, half: int, ratio: float, progress: float) -> None:
         """2.20 Fall 倒地合成（progress 0→1）：机体旋转 FALL_ROTATION_DEG×progress +
-        高度沉降 FALL_SINK_PX×progress。mesh_render 帧/静态卡精灵路径=整面旋转 blit；
-        程序化路径=阵营色方块逐角旋转。收口（falling=False）后落回存量残骸分支。"""
+        高度沉降 FALL_SINK_PX×progress。mesh_render 帧/静态卡精灵路径=整面旋转
+        blit（精灵轮廓非对称，旋转可辨）；程序化路径=阵营色方块绕底部角点旋转
+        （W9 D4：中心旋转对方块不可辨，改绕机体底右角点倾倒 + 接地尘土）。
+        收口（falling=False）后落回存量残骸分支。"""
         angle = FALL_ROTATION_DEG * progress
         sink = round(FALL_SINK_PX * progress)
         sprite = self._unit_sprite(unit, ratio)
@@ -1451,19 +1657,35 @@ class Renderer:
             rotated = pygame.transform.rotate(sprite, angle)
             self.screen.blit(rotated, rotated.get_rect(center=(sx, sy + sink)))
             pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, rotated.get_rect(center=(sx, sy + sink)), 2)
-            return
-        # 程序化路径：阵营色方块四角绕中心旋转（旋转 90° 方块观感=倒地姿态）。
-        corners = []
-        for lx, ly in ((-half, -half), (half, -half), (half, half), (-half, half)):
+        else:
+            # 程序化路径（W9 D4）：四角绕机体底右角点旋转（视觉逆时针倾倒，0°=
+            # 站立原位、90°=躺倒于角点西侧），高度沉降随进度叠加。
+            pivot_x, pivot_y = sx + half, sy + half + sink
             rad = math.radians(angle)
-            corners.append(
-                (
-                    sx + round(lx * math.cos(rad) - ly * math.sin(rad)),
-                    sy + sink + round(lx * math.sin(rad) + ly * math.cos(rad)),
+            cos_a, sin_a = math.cos(rad), math.sin(rad)
+            corners = []
+            for lx, ly in ((-2 * half, -2 * half), (0, -2 * half), (0, 0), (-2 * half, 0)):
+                corners.append(
+                    (
+                        pivot_x + round(lx * cos_a + ly * sin_a),
+                        pivot_y + round(-lx * sin_a + ly * cos_a),
+                    )
                 )
-            )
-        pygame.draw.polygon(self.screen, _FACTION_COLORS[unit.faction], corners)
-        pygame.draw.polygon(self.screen, _MECH_BORDER_COLOR, corners, 2)
+            pygame.draw.polygon(self.screen, _FACTION_COLORS[unit.faction], corners)
+            pygame.draw.polygon(self.screen, _MECH_BORDER_COLOR, corners, 2)
+        # 接地尘土（W9 D4）：倒地临近收口时在机体落点撒一小簇尘土（一发）。
+        if progress >= FALL_DUST_PROGRESS:
+            self._spawn_fall_dust(unit)
+
+    def _spawn_fall_dust(self, unit: Mech) -> None:
+        """接地尘土（W9 D4）：粒子层已注入且本机甲本次倒地未发过 → 撒 6 粒尘土
+        （确定性偏移外扩，无随机源；每机甲每次倒地一发）。"""
+        layer = self._particle_layer
+        if layer is None or unit.id in self._fall_dust_done:
+            return
+        self._fall_dust_done.add(unit.id)
+        for dx, dy in _FALL_DUST_OFFSETS:
+            layer.pool.spawn("dust", unit.x + dx, unit.y + dy, dx * 4.0, dy * 4.0, 0.3, 3.0)
 
     @staticmethod
     def _depth_scaled(sprite: pygame.Surface, depth: float) -> pygame.Surface:

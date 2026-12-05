@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import pygame
 
-from pymc2.domain.entities.mech import MAP_SIZE_PX, TILE_SIZE_PX, Faction, Mech, MechLocation
+from pymc2.domain.entities.mech import MAP_SIZE_PX, MAP_TILES, TILE_SIZE_PX, Faction, Mech, MechLocation
 from pymc2.domain.entities.mech_chassis import _MEDIUM_TEMPLATE  # noqa: SLF001 - 渲染层只读上限比例
 from pymc2.domain.entities.unit import Unit
 from pymc2.domain.systems.heat import MAX_HEAT as _MAX_HEAT
@@ -34,6 +34,8 @@ _HEAT_BAR_HIGH = (220, 80, 60)
 # 单位点/星标/视野框分色（D5：玩家绿、敌红、残骸灰、目标金星、视野框亮白）。
 _MINIMAP_BORDER = (140, 140, 140)
 _MINIMAP_VIEW = (235, 235, 235)
+# W9 D6：minimap 水域 tile 底色（与主图水域同判定源 terrain_rules，观感同族）。
+_MINIMAP_WATER = (44, 84, 150)
 _MINIMAP_PLAYER = (90, 220, 90)
 _MINIMAP_ENEMY = (235, 75, 60)
 _MINIMAP_WRECK = (130, 130, 130)
@@ -90,12 +92,31 @@ class PartDisplay:
     destroyed: bool
 
 
-def bake_minimap(terrain: pygame.Surface, size: int = MINIMAP_SIZE_PX, y_offset: int = 0) -> pygame.Surface:
-    """地形底图 → 缩略图（D2）：取世界区（terrace 顶部预留以下）一次 smoothscale。"""
+def bake_minimap(
+    terrain: pygame.Surface,
+    size: int = MINIMAP_SIZE_PX,
+    y_offset: int = 0,
+    water_tiles: frozenset[tuple[int, int]] | None = None,
+) -> pygame.Surface:
+    """地形底图 → 缩略图（D2）：取世界区（terrace 顶部预留以下）一次 smoothscale。
+
+    W9 D6：``water_tiles``（terrain_rules 同源水域集合）注入时逐 tile 画水色——
+    战术 minimap 与简报缩略同步受益；None/空集 = 存量输出逐字节不变。"""
     src_w = min(MAP_SIZE_PX, terrain.get_width())
     src_h = min(MAP_SIZE_PX, terrain.get_height() - y_offset)
     region = terrain.subsurface((0, y_offset, src_w, src_h))
-    return pygame.transform.smoothscale(region, (size, size))
+    minimap = pygame.transform.smoothscale(region, (size, size))
+    if water_tiles:
+        step = size / MAP_TILES
+        for tile_x, tile_y in water_tiles:
+            rect = pygame.Rect(
+                round(tile_x * step),
+                round(tile_y * step),
+                max(1, round((tile_x + 1) * step) - round(tile_x * step)),
+                max(1, round((tile_y + 1) * step) - round(tile_y * step)),
+            )
+            minimap.fill(_MINIMAP_WATER, rect)
+    return minimap
 
 
 def world_to_minimap(x: float, y: float, size: int = MINIMAP_SIZE_PX) -> tuple[int, int]:
