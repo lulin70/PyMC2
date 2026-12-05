@@ -24,13 +24,16 @@ from pymc2.presentation.particles import FADE_MARKER_SIZE_PX, GROUND_PARTICLE_KI
 from pymc2.presentation.renderer import (
     _CLIFF_SHADE_MAX,
     _CLIFF_SHADE_PER_LEVEL,
+    _FOREST_CROWN_DARK,
+    _FOREST_CROWN_LIGHT,
+    _FOREST_HIGHLIGHT,
     _TINT_PER_LEVEL,
     _WATER_FOAM_COLOR,
     ELEVATION_STEP_PX,
     Renderer,
     _tile_color,
 )
-from pymc2.presentation.tactical_hud import MINIMAP_SIZE_PX, bake_minimap
+from pymc2.presentation.tactical_hud import _MINIMAP_FOREST, MINIMAP_SIZE_PX, bake_minimap
 from pymc2.services.battle_service import BattleService
 
 SCREEN_SIZE = (1280, 720)
@@ -250,3 +253,64 @@ class TestD6MinimapWater:
         renderer.set_water_tiles(frozenset({(5, y) for y in range(3)}))
         assert renderer._water_tiles == frozenset({(5, 0), (5, 1), (5, 2)})
         assert renderer.minimap_base.get_at((28, 8))[:3] == (44, 84, 150)  # tile (5,1) 列
+
+
+class TestForestCanopy:
+    """森林视觉（W9 目检返工缺陷 1）：程序化树丛确定性 + top/iso 双投影 + minimap。
+
+    2.22 森林 tile 视觉留痕（用户可感知 ×0.8 掩护）：判定源 = set_forest_tiles 注入
+    集合（BattleService.forest_tiles 同源）；空集 = 渲染输出与存量逐字节不变。"""
+
+    def test_tile_surface_deterministic_and_colored(self, screen: pygame.Surface) -> None:
+        """同 tile 恒同形（md5 tile 哈希缓存）；异 tile 异形；深绿圆冠 + 浅绿高光齐备。"""
+        renderer = Renderer(screen)
+        first = renderer._forest_tile_surface((7, 10))
+        assert renderer._forest_tile_surface((7, 10)) is first  # 同 tile 缓存命中恒同形
+        other = renderer._forest_tile_surface((8, 10))
+        assert pygame.image.tobytes(other, "RGBA") != pygame.image.tobytes(first, "RGBA")
+        colors = [first.get_at((x, y))[:3] for x in range(32) for y in range(32)]
+        crowns = sum(1 for c in colors if c in (_FOREST_CROWN_DARK, _FOREST_CROWN_LIGHT))
+        highlights = sum(1 for c in colors if c == _FOREST_HIGHLIGHT)
+        assert crowns > 0 and highlights > 0  # 2-3 冠（双色档）+ 西北角浅绿高光
+
+    def test_top_projection_canopy_pixels_and_empty_noop(self, screen: pygame.Surface) -> None:
+        """top：森林 tile 冠层深绿像素可辨（暗于草地基色）；空集 = 存量输出逐字节不变。"""
+        service = BattleService()
+        renderer = Renderer(screen)
+        renderer.render(service, 0.0, 0.0)
+        baseline = pygame.image.tobytes(screen, "RGB")
+        renderer.set_forest_tiles(frozenset({(7, 10), (8, 10), (7, 8)}))
+        renderer.render(service, 0.0, 0.0)
+        canopy = [screen.get_at((7 * 32 + x, 8 * 32 + y))[:3] for x in range(0, 32, 2) for y in range(0, 32, 2)]
+        assert any(sum(c) < 150 and c[1] > c[0] and c[1] > c[2] for c in canopy)  # 冠层可辨
+        plain = Renderer(screen)
+        plain.render(service, 0.0, 0.0)
+        assert pygame.image.tobytes(screen, "RGB") == baseline  # 空集零改动（回归钉口径）
+
+    def test_iso_projection_footprint_follows_terrain(self, screen: pygame.Surface) -> None:
+        """iso：树丛贴片随地形条带透视（横向 ×scale + 纵向足迹投影，水域先例）——
+        冠层像素落在投影足迹内；注入前后全屏字节差可辨。"""
+        service = BattleService()
+        renderer = Renderer(screen, projection="isometric")
+        renderer.render(service, 0.0, 0.0)
+        baseline = pygame.image.tobytes(screen, "RGB")
+        renderer.set_forest_tiles(frozenset({(20, 10)}))
+        renderer.render(service, 0.0, 0.0)
+        center_x, center_y = renderer.world_to_screen(20 * 32 + 16, 10 * 32 + 16, 0.0, 0.0)
+        footprint = [
+            screen.get_at((center_x + dx, center_y + dy))[:3] for dx in range(-70, 71, 4) for dy in range(-32, 33, 4)
+        ]
+        assert any(sum(c) < 150 and c[1] > c[0] and c[1] > c[2] for c in footprint)  # 足迹内冠层可辨
+        assert pygame.image.tobytes(screen, "RGB") != baseline  # 注入即变化（iso 路径生效）
+
+    def test_minimap_forest_overlay_and_setter_rebakes(self, screen: pygame.Surface) -> None:
+        """minimap：森林 tile 淡绿叠加（bake_minimap water_tiles 先例）；set_forest_tiles
+        重烘焙底图同步；未注入 = 存量输出。"""
+        renderer = Renderer(screen)
+        assert renderer.minimap_base is not None
+        step = MINIMAP_SIZE_PX / MAP_TILES
+        probe = (round(7 * step) + 1, round(10 * step) + 1)  # tile (7,10) 缩略图内点
+        assert renderer.minimap_base.get_at(probe)[:3] != _MINIMAP_FOREST
+        renderer.set_forest_tiles(frozenset({(7, 10)}))
+        assert renderer._forest_tiles == frozenset({(7, 10)})
+        assert renderer.minimap_base.get_at(probe)[:3] == _MINIMAP_FOREST  # 淡绿叠加同步

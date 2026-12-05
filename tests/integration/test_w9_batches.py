@@ -404,6 +404,11 @@ class TestCraterSaveRoundtrip:
         assert loaded.elevation.rows == grid.rows
         assert loaded.elevation.elevation_at((12, 12)) == 0
         assert loaded.elevation.has_line_of_sight((8, 12), (16, 12)) is True
+        # W9 目检返工（缺陷 2）：读档后 crater 渐变观感恢复——留痕随档回填
+        # （renderer _apply_crater_overlays 留痕集合非空，径向渐变按留痕重算）
+        assert grid.crater_tiles  # 存档前留痕非空（弹着降级过 tile）
+        assert loaded.elevation.crater_tiles == grid.crater_tiles
+        assert loaded.elevation.crater_centers == grid.crater_centers
 
 
 class TestBriefingFlow:

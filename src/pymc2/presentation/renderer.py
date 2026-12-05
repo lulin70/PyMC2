@@ -108,6 +108,12 @@ _WATER_RIPPLE_AMP = 22  # 波纹亮度振幅（峰谷 44，叠加后帧间差 �
 _WATER_WAVE_PERIOD_PX = 32  # 波纹空间周期（对角向，tile 整除 → 相邻 tile 缝合无缝）
 _WATER_FOAM_COLOR = (222, 236, 244)  # 岸线泡沫浅色
 _WATER_FOAM_ALPHA = 235
+# 2.22 森林视觉（W9 目检返工缺陷 1）：程序化树丛 tile——2-3 个深绿圆冠 + 浅绿高光
+# （半透明叠在地形上，用户可感知 ×0.8 掩护）；md5 tile 哈希确定性布局，程序化零资产。
+_FOREST_CROWN_DARK = (30, 66, 32)
+_FOREST_CROWN_LIGHT = (64, 122, 54)
+_FOREST_HIGHLIGHT = (104, 168, 88)
+_FOREST_ALPHA = 230
 # 2.17 热量条动画（M1）：显示值 200ms 线性插值；shutdown 闪烁 2 帧 250ms（2Hz）。
 HEAT_LERP_MS = 200
 SHUTDOWN_BLINK_FRAMES = 2
@@ -502,6 +508,13 @@ class Renderer:
         # W9 E2：iso 透视缩放水贴片缓存（来源档, tier/边向, 缩放边长）——与地形行带
         # 同源 scale_at；top 不消费（零改动）。
         self._water_iso_cache: dict[tuple[object, ...], pygame.Surface] = {}
+        # 2.22 森林 tile 集合（W9 目检返工缺陷 1：判定源 = BattleService.forest_tiles
+        # 注入集合，terrain_rules 同源；set_forest_tiles 注入口，空集 → 渲染零改动）。
+        self._forest_tiles: frozenset[tuple[int, int]] = frozenset()
+        # 程序化树丛 tile 缓存（tile 坐标键，同 tile 恒同形）/ iso 透视缩放副本缓存
+        # （与 _water_iso_cache 同款；top 不消费）。
+        self._forest_tile_cache: dict[tuple[int, int], pygame.Surface] = {}
+        self._forest_iso_cache: dict[tuple[object, ...], pygame.Surface] = {}
         # W9 D4：fall 接地尘土发射留痕（每机甲每次倒地一发）。
         self._fall_dust_done: set[str] = set()
         # W9 D5：崖壁纵向渐变遮罩缓存 (shade, band_h) / 弹坑 SUB 遮罩缓存。
@@ -933,6 +946,7 @@ class Renderer:
         self._strip_cam_quant = (-1, -1)
         self._strip_cache.clear()
         self._water_iso_cache.clear()  # W9 E2：缩放边长随档变化 → 水贴片缓存失效
+        self._forest_iso_cache.clear()  # W9 目检返工：树丛贴片缓存同款失效
 
     def set_particle_layer(self, layer: FXDirector | None) -> None:
         """W7 特效层注入（D6）：None（默认）→ 渲染输出与存量逐字节一致。"""
@@ -1125,6 +1139,96 @@ class Renderer:
         self._water_iso_cache[key] = scaled
         return scaled
 
+    def _forest_tile_surface(self, tile: tuple[int, int]) -> pygame.Surface:
+        """程序化树丛 tile（2.22 森林视觉，W9 目检返工缺陷 1；缓存按 tile）：2-3 个
+        深绿圆冠（双色档）+ 各冠西北角浅绿高光。冠心/半径/色档由 tile 坐标 md5 哈希
+        派生——同 tile 恒同形、相邻 tile 异形（与 _grass_color/装饰撒点同款确定性
+        风格）；程序化零资产。"""
+        cached = self._forest_tile_cache.get(tile)
+        if cached is not None:
+            return cached
+        surface = pygame.Surface((TILE_SIZE_PX, TILE_SIZE_PX), pygame.SRCALPHA)
+        digest = hashlib.md5(f"pymc2-forest:{tile[0]}:{tile[1]}".encode()).digest()
+        # 象限布点（目检返工二次：哈希自由布点会聚簇、tile 大面积裸露）——四象限各
+        # 一冠 ± 3px 抖动 + 哈希奇偶决定中央补冠，radius 覆盖象限间隙 → 满铺成片。
+        quadrant_centers = ((8, 8), (24, 8), (8, 24), (24, 24))
+        for index, (qx, qy) in enumerate(quadrant_centers):
+            crown_x = qx + digest[1 + index * 3] % 7 - 3
+            crown_y = qy + digest[2 + index * 3] % 7 - 3
+            radius = 7 + digest[3 + index * 3] % 3  # 7-9px 冠，象限间隙由邻冠重叠补齐
+            base = _FOREST_CROWN_LIGHT if index % 2 else _FOREST_CROWN_DARK
+            pygame.draw.circle(surface, (*base, _FOREST_ALPHA), (crown_x, crown_y), radius)
+            pygame.draw.circle(
+                surface,
+                (*_FOREST_HIGHLIGHT, _FOREST_ALPHA),
+                (crown_x - radius // 3, crown_y - radius // 3),
+                max(1, radius // 2),
+            )
+        if digest[0] % 2:  # 中央补冠（半数 tile）：填补四象限中心间隙
+            pygame.draw.circle(
+                surface,
+                (*_FOREST_CROWN_DARK, _FOREST_ALPHA),
+                (16 + digest[4] % 5 - 2, 16 + digest[5] % 5 - 2),
+                7,
+            )
+            pygame.draw.circle(
+                surface,
+                (*_FOREST_HIGHLIGHT, _FOREST_ALPHA),
+                (14 + digest[4] % 5 - 2, 14 + digest[5] % 5 - 2),
+                3,
+            )
+        self._forest_tile_cache[tile] = surface
+        return surface
+
+    def _scaled_forest_surface(
+        self, key: tuple[object, ...], source: pygame.Surface, width: int, height: int
+    ) -> pygame.Surface:
+        """iso 树丛贴片透视缩放副本（W9 目检返工；_scaled_water_surface 同款）：
+        键含 tile/尺寸——同键只缩一次；top 不消费（零改动）。"""
+        cached = self._forest_iso_cache.get(key)
+        if cached is not None and cached.get_size() == (width, height):
+            return cached
+        scaled = pygame.transform.smoothscale(source, (width, height))
+        self._forest_iso_cache[key] = scaled
+        return scaled
+
+    def _draw_forest_tiles(self, cam_x: float, cam_y: float) -> None:
+        """2.22 森林 tile 树丛绘制（W9 目检返工缺陷 1）：地形层之上、装饰/单位之下；
+        视口裁剪 + 高程同步（树随所在 tile 抬升）。空集零 blit → 存量渲染逐字节
+        不变。iso 沿用水域透视先例（W9 E2）：横向 ×scale + 纵向足迹投影（上下缘
+        各按该行 scale 投影，与地形行带同源对齐）；top 恒等 32px 直贴。"""
+        if not self._forest_tiles:
+            return
+        half = TILE_SIZE_PX // 2
+        blit = self.screen.blit
+        iso = self._iso
+        cam_cy = cam_y + ISO_ANCHOR_Y
+        for tile_x, tile_y in self._forest_tiles:
+            wx = tile_x * TILE_SIZE_PX + half
+            wy = tile_y * TILE_SIZE_PX + half
+            sx, sy = self.world_to_screen(wx, wy, cam_x, cam_y)
+            if iso:
+                s = scale_at(float(wy), cam_cy, self._altitude)
+                width = max(1, int(TILE_SIZE_PX * s))
+                top = int(
+                    ISO_ANCHOR_Y + (wy - half - cam_cy) * scale_at(float(wy - half), cam_cy, self._altitude) * GROUND_K
+                )
+                bottom = int(
+                    ISO_ANCHOR_Y + (wy + half - cam_cy) * scale_at(float(wy + half), cam_cy, self._altitude) * GROUND_K
+                )
+                height = max(1, bottom - top)
+                blit_x, blit_y = sx - width // 2, top
+            else:
+                width = height = TILE_SIZE_PX
+                blit_x, blit_y = sx - half, sy - half
+            if sx < -width or sy < -height or sx > WINDOW_WIDTH_PX or sy > WINDOW_HEIGHT_PX:
+                continue  # 视口外裁剪（森林集合有限，逐 tile 判定成本可忽略）
+            blit_y -= self._elev_offset((tile_x, tile_y), float(wy), cam_y)
+            surface = self._forest_tile_surface((tile_x, tile_y))
+            if iso:
+                surface = self._scaled_forest_surface(("f", tile_x, tile_y, width, height), surface, width, height)
+            blit(surface, (blit_x, blit_y))
+
     @property
     def last_cam(self) -> tuple[float, float]:
         """最近一帧 render 的相机 top-left（W7 粒子层世界→屏幕换算输入）。"""
@@ -1136,14 +1240,25 @@ class Renderer:
         self._terrain, self._terrain_y_offset = base, offset
         self._strip_cache.clear()  # 底图重建（含 W4 读档）→ 条带缓存失效
         self._water_iso_cache.clear()  # W9 E2：水域集合/底图重建 → 水贴片缓存失效
+        self._forest_iso_cache.clear()  # W9 目检返工：树丛贴片缓存同款失效
         # W6 战术地图底图（D2）：取世界区（terrace 预留以下）一次降采样，随地形重建。
         # W9 D6：水域 tile 画入底图（与主图同判定源）——战术 minimap 与简报缩略受益。
-        self._minimap_base = bake_minimap(base, y_offset=offset, water_tiles=self._water_tiles or None)
+        # W9 目检返工：森林 tile 淡绿叠加（set_forest_tiles 注入源，空集零改动）。
+        self._minimap_base = bake_minimap(
+            base, y_offset=offset, water_tiles=self._water_tiles or None, forest_tiles=self._forest_tiles or None
+        )
 
     def set_water_tiles(self, tiles: frozenset[tuple[int, int]]) -> None:
         """注入水域 tile 集合并重烘焙地形/底图（W9 D6）：无 pak 场景的显式入口
         （组合根 pak 会话走 mission_terrain 构造路径）。"""
         self._water_tiles = frozenset(tiles)
+        self._apply_terrain_surface(*self._build_terrain())
+
+    def set_forest_tiles(self, tiles: frozenset[tuple[int, int]]) -> None:
+        """注入森林 tile 集合并重烘焙地形/底图（2.22 森林视觉，W9 目检返工缺陷 1；
+        set_water_tiles 先例）：判定源 = BattleService.forest_tiles 注入集合
+        （terrain_rules 同源）；minimap 淡绿同步。空集 = 输出与存量逐字节一致。"""
+        self._forest_tiles = frozenset(tiles)
         self._apply_terrain_surface(*self._build_terrain())
 
     def rebuild_terrain(self, elevation: ElevationGrid) -> None:
@@ -1375,6 +1490,7 @@ class Renderer:
             self.screen.fill(_GRASS_BASE)
             self.screen.blit(self._terrain, (-int(cam_x), -int(cam_y) - self._terrain_y_offset))
         self._draw_water_tiles(cam_x, cam_y)
+        self._draw_forest_tiles(cam_x, cam_y)  # 2.22 森林树丛（W9 目检返工缺陷 1）
         self._draw_decorations(cam_x, cam_y)
         for uid in service.selected_ids:
             mech = service.get(uid)

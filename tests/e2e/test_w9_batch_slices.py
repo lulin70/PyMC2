@@ -489,8 +489,23 @@ def test_e3_forest_cover_and_loot_sampling(screen: pygame.Surface, tmp_path: Pat
     assert battle.elevation.has_line_of_sight((6, 10), (7, 10)) is True  # LOS 不变
     assert battle.move_mech("px-01", *_tile_center((7, 8))) is True  # 森林 tile 不阻挡移动
     panel_pack = make_panel_pack(tmp_path)  # 单测内复用同一 pack（make_panel_pack 非幂等）
-    main_module.Renderer(screen, asset_pack=panel_pack).render(battle, 0.0, 0.0)
+    # W9 目检返工（缺陷 1）：森林 tile 程序化树丛视觉——判定源 = battle.forest_tiles
+    # （组合根 set_forest_tiles 注入先例）；tile (7,8) 面元冠层深绿像素可辨（截图留痕）。
+    forest_renderer = main_module.Renderer(screen, asset_pack=panel_pack)
+    forest_renderer.set_forest_tiles(battle.forest_tiles)
+    forest_renderer.render(battle, 0.0, 0.0)
+    probe = pygame.Rect(7 * TILE_SIZE_PX, 8 * TILE_SIZE_PX, TILE_SIZE_PX, TILE_SIZE_PX)  # tile (7,8)：无单位占位
+    canopy = [
+        screen.get_at((probe.x + x, probe.y + y))[:3]
+        for x in range(0, TILE_SIZE_PX, 2)
+        for y in range(0, TILE_SIZE_PX, 2)
+    ]
+    assert any(sum(c) < 150 and c[1] > c[0] and c[1] > c[2] for c in canopy)  # 深绿圆冠可辨（非纯草地）
+    forest_bytes = pygame.image.tobytes(screen.subsurface(probe), "RGB")
     assert save_screenshot(screen, "e3_1_forest_cover.png").exists()
+    plain = main_module.Renderer(screen, asset_pack=panel_pack)  # 无森林对照：同面元字节差可辨
+    plain.render(battle, 0.0, 0.0)
+    assert pygame.image.tobytes(screen.subsurface(probe), "RGB") != forest_bytes
 
     # --- 战利品（FR-B2）：20 次击毁采样 6±2（注入 RNG，确定性可复现）---
     assert LOOT_DROP_CHANCE == 0.3
@@ -874,6 +889,10 @@ def test_e5_full_feature_quicksave_quickload(
     assert isinstance(grid, main_module.MutableElevationGrid)
     assert grid.elevation_at((12, 12)) == 0
     assert grid.rows == battle.elevation.rows
+    # W9 目检返工（缺陷 2）：读档后 crater 渐变观感恢复——留痕随档回填
+    # （renderer _apply_crater_overlays 留痕集合非空，径向渐变按留痕重算）
+    assert grid.crater_tiles == battle.elevation.crater_tiles
+    assert (20, 12) in grid.crater_tiles and grid.crater_centers  # 弹着 tile 留痕 + 落点记录
     # Fall 残骸终态（fall 不入档 → 读档即残骸）+ 存活渲染像素
     loaded_ex01 = restored.get("ex-01")
     assert loaded_ex01 is not None
@@ -899,14 +918,17 @@ def test_e5_full_feature_quicksave_quickload(
     assert restored.get("ex-02") is not None and restored.get("ex-02").alive  # type: ignore[union-attr]
 
     # 旧档兼容（FR-D3）：campaign 缺 inventory/mission_globals → 默认空表；战局快照缺
-    # 新键（fall 不入档）读档即残骸终态，不炸。
+    # 新键（fall 不入档；crater 留痕缺键默认空）读档不炸。
     save = build_save(restored, game.campaign, restored._rng)
     data = save.to_dict()
     data["campaign"].pop("inventory")
     data["campaign"].pop("mission_globals")
+    data["battle"].pop("crater_tiles")  # 缺陷 2 可选键：旧档缺键默认空
+    data["battle"].pop("crater_centers")
     legacy_state = CampaignState.from_dict(data["campaign"])
     assert legacy_state.inventory == [] and legacy_state.mission_globals == {}
     legacy_battle = restore_battle(SaveGame.from_dict(data), random.Random(5))
     legacy_ex01 = legacy_battle.get("ex-01")
     assert legacy_ex01 is not None
     assert legacy_ex01.alive is False and legacy_ex01.falling is False  # 残骸终态（不炸）
+    assert legacy_battle.elevation.crater_tiles == frozenset()  # 缺键默认空（W8 先例）

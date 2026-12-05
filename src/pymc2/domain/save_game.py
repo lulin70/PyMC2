@@ -28,13 +28,19 @@ SCHEMA_VERSION = 1
 
 @dataclass
 class BattleSnapshot:
-    """战局快照：高程网格 + 单位全量 + 飞行弹丸 + 选中列表 + 弹速参数。"""
+    """战局快照：高程网格 + 单位全量 + 飞行弹丸 + 选中列表 + 弹速参数 + 弹坑留痕。
+
+    crater_tiles/crater_centers（2.18，W9 目检返工缺陷 2）：MutableElevationGrid 弹坑
+    留痕随档序列化——渲染层径向渐变按留痕重算，读档回填后观感恢复；可选键，旧档
+    缺键默认空（W8 先例：旧档兼容零迁移）。"""
 
     elevation: list[list[int]]
     units: list[dict[str, Any]]
     projectiles: list[dict[str, Any]]
     selected_ids: list[str]
     projectile_speed_px_s: float
+    crater_tiles: list[list[int]] = field(default_factory=list)
+    crater_centers: list[list[int]] = field(default_factory=list)
 
 
 @dataclass
@@ -56,6 +62,8 @@ class SaveGame:
                 "projectiles": self.battle.projectiles,
                 "selected_ids": self.battle.selected_ids,
                 "projectile_speed_px_s": self.battle.projectile_speed_px_s,
+                "crater_tiles": self.battle.crater_tiles,
+                "crater_centers": self.battle.crater_centers,
             },
             "rng_state": self.rng_state,
         }
@@ -75,13 +83,20 @@ class SaveGame:
                 projectiles=[dict(p) for p in battle["projectiles"]],
                 selected_ids=[str(s) for s in battle["selected_ids"]],
                 projectile_speed_px_s=float(battle.get("projectile_speed_px_s", 400.0)),
+                # 弹坑留痕可选键（旧档缺键默认空——W8 先例；JSON 往返为 list 形态）。
+                crater_tiles=[[int(x), int(y)] for x, y in battle.get("crater_tiles", ())],
+                crater_centers=[[int(x), int(y), int(radius)] for x, y, radius in battle.get("crater_centers", ())],
             ),
             rng_state=list(data["rng_state"]),
         )
 
 
 def build_save(service: BattleService, campaign: CampaignState, rng: ShotRng) -> SaveGame:
-    """从运行中战局组装存档（rng.getstate() 捕获随机序列位置，tester 评审项闭环）。"""
+    """从运行中战局组装存档（rng.getstate() 捕获随机序列位置，tester 评审项闭环）。
+
+    弹坑留痕（W9 目检返工缺陷 2）：只读网格无 crater 属性 → getattr 默认空表
+    （可选键口径）；MutableElevationGrid 留痕随档——读档渐变观感恢复。"""
+    grid = service.elevation
     return SaveGame(
         version=SCHEMA_VERSION,
         campaign=campaign.to_dict(),
@@ -91,6 +106,8 @@ def build_save(service: BattleService, campaign: CampaignState, rng: ShotRng) ->
             projectiles=[projectile_to_dict(p) for p in service.projectiles],
             selected_ids=list(service.selected_ids),
             projectile_speed_px_s=service.projectile_speed_px_s,
+            crater_tiles=[[int(x), int(y)] for x, y in getattr(grid, "crater_tiles", ())],
+            crater_centers=[[int(x), int(y), int(radius)] for x, y, radius in getattr(grid, "crater_centers", ())],
         ),
         rng_state=list(rng.getstate()),
     )
@@ -100,11 +117,19 @@ def restore_battle(save: SaveGame, rng: ShotRng) -> BattleService:
     """从存档重建 BattleService（新实例；dispatcher/tick_hook 由调用侧重挂）。
 
     2.18：高程重建为 MutableElevationGrid——elevation 数组即存档快照（含破坏结果），
-    读档后弹坑破坏语义可用（只读网格行为逐字节兼容：is_flat/LOS/climb 同口径）。"""
+    读档后弹坑破坏语义可用（只读网格行为逐字节兼容：is_flat/LOS/climb 同口径）。
+    W9 目检返工缺陷 2：crater 留痕随档回填（restore_crater_trace）——渲染层弹坑
+    渐变观感自动恢复（旧档缺键默认空，零迁移）。"""
     service = BattleService(
         rng=rng,
         elevation=MutableElevationGrid(save.battle.elevation),
         projectile_speed_px_s=save.battle.projectile_speed_px_s,
+    )
+    grid = service.elevation
+    assert isinstance(grid, MutableElevationGrid)
+    grid.restore_crater_trace(
+        [(int(tile[0]), int(tile[1])) for tile in save.battle.crater_tiles],
+        [(int(center[0]), int(center[1]), int(center[2])) for center in save.battle.crater_centers],
     )
     for unit_data in save.battle.units:
         unit = unit_battle_from_dict(unit_data)

@@ -263,6 +263,9 @@ def create_game(
     # （池空时零 blit → 默认渲染输出与存量逐字节一致，含 top 回归钉）。
     _bind_combat_hook(game)
     game.renderer.set_particle_layer(game.fx)
+    # 2.22 森林视觉（W9 目检返工缺陷 1）：renderer 判定源 = service.forest_tiles 注入
+    # 集合（terrain_rules 同源；pak 森林枚举未逆明 → 组合根暂空集，接线就位）。
+    game.renderer.set_forest_tiles(battle.forest_tiles or frozenset())
     # 2.18 地形破坏：crater → tick 尾重烘焙回调（默认 flat/只读网格零触发，存量渲染
     # 零改动；读档后重挂见 _quickload，与 _bind_combat_hook 同惯例）。
     game.service.terrain_changed_hook = game.renderer.rebuild_terrain
@@ -475,6 +478,8 @@ def _quickload(game: Game) -> None:
         return
     game.service = restore_battle(save, game.service._rng)
     game.service.road_tiles = default_road_tiles()  # 2.23：读档后道路集合重注（注入式集合不入存档）
+    # 2.22 森林集合重注（road_tiles 先例：注入式集合不入存档；枚举未逆明 → 空集口径）
+    game.renderer.set_forest_tiles(game.service.forest_tiles or frozenset())
     _bind_combat_hook(game)  # W7 D5：读档重建 service 后 combat_hook 重挂（同帧双分发不悬空）
     game.service.terrain_changed_hook = game.renderer.rebuild_terrain  # 2.18：破坏重算回调重挂
     game.campaign = CampaignState.from_dict(save.campaign)

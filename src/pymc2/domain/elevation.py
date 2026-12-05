@@ -16,7 +16,7 @@ MC2 参照：任务地形高度图（per-tile elevation），移动代价与视�
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from pymc2.domain.entities.mech import MAP_TILES
 
@@ -136,14 +136,15 @@ class MutableElevationGrid(ElevationGrid):
 
     不变量（W9_DESIGN §1 M3 / architect 评审条件）：crater 只改高程数组——占位快照
     每帧重建、LOS 实时读数组 → crater 后同帧一致（重算回调在 tick 尾统一 flush）；
-    elevation 数组即存档快照（build_save 序列化 rows，零新字段）。
+    elevation 数组即存档快照（build_save 序列化 rows）；crater 留痕随档序列化
+    （W9 目检返工缺陷 2），读档 restore_crater_trace 回填后渐变观感自动恢复。
     """
 
     def __init__(self, rows: Sequence[Sequence[int]] | None = None) -> None:
         super().__init__(rows)
         self._mutable_rows: list[list[int]] = [list(row) for row in self._rows]
-        # W9 视觉返工 D5：弹坑留痕（渲染层弹坑形态渐变的数据源；不入存档——
-        # 读档即残骸/地形终态语义，弹坑高程快照已含破坏结果，观感层可重建性次要）。
+        # W9 视觉返工 D5：弹坑留痕（渲染层弹坑形态渐变的数据源；随存档序列化——
+        # 读档回填留痕即可自动恢复渐变观感，高程数组已含破坏结果）。
         self._crater_tiles: set[tuple[int, int]] = set()
         self._crater_centers: list[tuple[int, int, int]] = []
 
@@ -179,6 +180,16 @@ class MutableElevationGrid(ElevationGrid):
             self._max_elevation = max(max(row) for row in self._rows)
             self._crater_centers.append((center_x, center_y, radius))
         return changed
+
+    def restore_crater_trace(
+        self,
+        tiles: Iterable[tuple[int, int]],
+        centers: Iterable[tuple[int, int, int]],
+    ) -> None:
+        """读档回填弹坑留痕（2.18 存档兼容，W9 目检返工缺陷 2）：高程数组即存档快照
+        （破坏结果已随档），留痕回填后渲染层按留痕重算径向渐变——观感自动恢复。"""
+        self._crater_tiles.update(tiles)
+        self._crater_centers.extend(centers)
 
 
 def generate_hills(*, seed: int = HILLS_SEED) -> ElevationGrid:
