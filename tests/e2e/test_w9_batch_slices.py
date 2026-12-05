@@ -27,6 +27,7 @@ from pathlib import Path
 
 import pygame
 import pytest
+from test_v3_ui_panel_slice import make_panel_pack
 
 import pymc2.main as main_module
 from pymc2.domain.entities.mech import (
@@ -65,7 +66,12 @@ from pymc2.presentation.renderer import (
     currency_slot_text,
     vehicle_body_polygon,
 )
-from pymc2.presentation.tactical_hud import _MINIMAP_ENEMY, _MINIMAP_RADAR, world_to_minimap
+from pymc2.presentation.tactical_hud import (
+    _MINIMAP_ENEMY,
+    _MINIMAP_RADAR,
+    map_origin_with_panel,
+    world_to_minimap,
+)
 from pymc2.services.battle_service import BattleService, create_m2_battle, create_m3_battle
 from pymc2.services.campaign_state import C_BILLS, PLAYER_PPC, CampaignState, make_roster_mech, start_campaign
 from pymc2.services.loot_service import LOOT_DROP_CHANCE, LootService, collect_loot
@@ -83,7 +89,16 @@ _BRIEFING_BORDER = (110, 118, 128)
 # 水域探针像素：tile (5,1) 中心（行 0-2 为注入水域，视口顶部可见）。
 _WATER_PROBE = (176, 48)
 # 无面板回退槽位（D8）：战局地图屏幕左下角。
+# W6 面板模式口径（用户返工勘漏：面板包 → 官方 buttonlayout 槽位 HUD，截图反映
+# 真实会话 UI；回退原点常量仅供面板缺位断言参考）。
 _MINIMAP_ORIGIN = (8, WINDOW_HEIGHT_PX - MINIMAP_SIZE_PX - 8)
+
+
+def _minimap_origin(game: main_module.Game) -> tuple[int, int]:
+    """面板模式 minimap 槽位原点（W6 map_origin_with_panel 先例；无面板回退兜底）。"""
+    if game.renderer._panel is not None:  # noqa: SLF001 - 测试观察组合根装配结果
+        return map_origin_with_panel(game.renderer._panel_offset)
+    return _MINIMAP_ORIGIN
 
 
 class StaticRng:
@@ -218,13 +233,13 @@ def _session_battle(rng: object) -> tuple[BattleService, CampaignState]:
 # ---------------------------------------------------------------- E1 批 A 交互串测
 
 
-def test_e1_batch_a_interaction_chain(screen: pygame.Surface) -> None:
+def test_e1_batch_a_interaction_chain(screen: pygame.Surface, tmp_path: Path) -> None:
     """E1：框选→右键散开→Ctrl+1 编队→空格暂停批量指令→恢复逐帧执行。
 
     FR-A6 散开 3×3 间距 ≥2 tile / FR-A7 编队创建召回且 Ctrl 态不清框选 /
     FR-A8 暂停 tick 冻结 + ≥3 条缓冲 + 恢复保序出队。"""
     battle, _state = _session_battle(StaticRng())
-    game = main_module.create_game(screen, service=battle)
+    game = main_module.create_game(screen, service=battle, asset_pack=make_panel_pack(tmp_path))
     _center_mouse()
     main_module.run_frame(game, FRAME_DT)
 
@@ -301,7 +316,7 @@ def test_e1_batch_a_interaction_chain(screen: pygame.Surface) -> None:
 # ---------------------------------------------------------------- E2 批 A 视觉串测
 
 
-def test_e2_batch_a_visual_water_heat_marker_road(screen: pygame.Surface) -> None:
+def test_e2_batch_a_visual_water_heat_marker_road(screen: pygame.Surface, tmp_path: Path) -> None:
     """E2：水域 4 帧 250ms 切换/热量条 200ms lerp + shutdown 闪烁/弹着标记 200ms
     淡出/道路 120px/s 计时程序断言（FR-A1-A4）。"""
     service = create_m2_battle(rng=_MissRng(1))
@@ -314,7 +329,9 @@ def test_e2_batch_a_visual_water_heat_marker_road(screen: pygame.Surface) -> Non
         for row in range(40)
     )
     water_terrain = MissionTerrain(terrain=TerrainGrid(vertices_per_side=41, tiles=tiles), objects=())
-    renderer = main_module.Renderer(screen, mission_terrain=water_terrain, elevation=service.elevation)
+    renderer = main_module.Renderer(
+        screen, asset_pack=make_panel_pack(tmp_path), mission_terrain=water_terrain, elevation=service.elevation
+    )
     game = main_module.Game(screen=screen, service=service, renderer=renderer)
     main_module._bind_combat_hook(game)  # create_game 同款接线（impact 事件 → 特效层）
     game.renderer.set_particle_layer(game.fx)
@@ -422,7 +439,7 @@ def _loot_roster(service: BattleService, count: int) -> None:
         service.add_mech(mech)
 
 
-def test_e3_forest_cover_and_loot_sampling(screen: pygame.Surface) -> None:
+def test_e3_forest_cover_and_loot_sampling(screen: pygame.Surface, tmp_path: Path) -> None:
     """E3 前半：森林 tile 命中 ×0.8（10 采样）+ 战利品 20 采样 6±2（注入 RNG）。"""
     # --- 森林遮挡（FR-B1）：命中率 -20%（10 采样对照）；LOS/移动不变 ---
     assert FOREST_COVER_MULTIPLIER == 0.8
@@ -447,7 +464,8 @@ def test_e3_forest_cover_and_loot_sampling(screen: pygame.Surface) -> None:
     battle.add_mech(Mech("ex-01", Faction.ENEMY, *_tile_center((7, 10)), weapon=Weapon("mlaser", 15, 360.0, 2.5)))
     assert battle.elevation.has_line_of_sight((6, 10), (7, 10)) is True  # LOS 不变
     assert battle.move_mech("px-01", *_tile_center((7, 8))) is True  # 森林 tile 不阻挡移动
-    main_module.Renderer(screen).render(battle, 0.0, 0.0)
+    panel_pack = make_panel_pack(tmp_path)  # 单测内复用同一 pack（make_panel_pack 非幂等）
+    main_module.Renderer(screen, asset_pack=panel_pack).render(battle, 0.0, 0.0)
     assert save_screenshot(screen, "e3_1_forest_cover.png").exists()
 
     # --- 战利品（FR-B2）：20 次击毁采样 6±2（注入 RNG，确定性可复现）---
@@ -468,7 +486,7 @@ def test_e3_forest_cover_and_loot_sampling(screen: pygame.Surface) -> None:
     state.inventory = list(collected)
     assert state.inventory == collected  # 库存入战役序列化
     assert loot_run(2026) == collected  # 同 seed 确定性复现
-    main_module.Renderer(screen).render(_wreck_field(), 0.0, 0.0)
+    main_module.Renderer(screen, asset_pack=panel_pack).render(_wreck_field(), 0.0, 0.0)
     assert save_screenshot(screen, "e3_2_loot_wrecks.png").exists()
 
 
@@ -481,7 +499,7 @@ def _wreck_field() -> BattleService:
     return wreck_service
 
 
-def test_e3_crater_rebuild_and_radar_three_states(screen: pygame.Surface) -> None:
+def test_e3_crater_rebuild_and_radar_three_states(screen: pygame.Surface, tmp_path: Path) -> None:
     """E3 后半：crater 后地形/光照重算（1 帧内回调）+ 雷达三态与 HUD 敌点过滤。"""
     # --- 地形破坏（FR-B3）：MISSILE 弹着 crater → 重算回调 → 渲染重烘焙（含光照）---
     grid_rows = [[2] * MAP_TILES for _ in range(MAP_TILES)]  # 均匀台地（terrace 可见）
@@ -497,7 +515,8 @@ def test_e3_crater_rebuild_and_radar_three_states(screen: pygame.Surface) -> Non
     battle.add_mech(Mech("ex-01", Faction.ENEMY, *_tile_center((13, 12)), weapon=Weapon("mlaser", 15, 360.0, 2.5)))
     for mech in battle.mechs.values():
         mech.fire_mode = FireMode.HOLD
-    game = main_module.create_game(screen, service=battle)
+    panel_pack = make_panel_pack(tmp_path)  # 单测内复用同一 pack（make_panel_pack 非幂等）
+    game = main_module.create_game(screen, service=battle, asset_pack=panel_pack)
     _center_mouse()
     main_module.run_frame(game, FRAME_DT)
     calls: list[object] = []
@@ -538,19 +557,20 @@ def test_e3_crater_rebuild_and_radar_three_states(screen: pygame.Surface) -> Non
         "ex-02": SensorState.RADAR,  # 圈内 LOS 被墙挡
         "ex-03": SensorState.UNKNOWN,  # 12 tile > 5 圈外
     }
-    radar_game = main_module.create_game(screen, service=radar)
+    radar_game = main_module.create_game(screen, service=radar, asset_pack=panel_pack)
     radar_game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 组合根先例开启
     main_module.run_frame(radar_game, FRAME_DT)
+    origin = _minimap_origin(radar_game)
     for uid, expected in (("ex-01", _MINIMAP_ENEMY), ("ex-02", _MINIMAP_RADAR)):
         unit = radar.get(uid)
         assert unit is not None
         dot_x, dot_y = world_to_minimap(unit.x, unit.y)
-        pixel = screen.get_at((_MINIMAP_ORIGIN[0] + dot_x, _MINIMAP_ORIGIN[1] + dot_y))[:3]
+        pixel = screen.get_at((origin[0] + dot_x, origin[1] + dot_y))[:3]
         assert pixel == expected  # 可视红 / 雷达琥珀
     far = radar.get("ex-03")
     assert far is not None
     far_x, far_y = world_to_minimap(far.x, far.y)
-    hidden = screen.get_at((_MINIMAP_ORIGIN[0] + far_x, _MINIMAP_ORIGIN[1] + far_y))[:3]
+    hidden = screen.get_at((origin[0] + far_x, origin[1] + far_y))[:3]
     assert hidden != _MINIMAP_ENEMY and hidden != _MINIMAP_RADAR  # 圈外未知：敌点不显示
     assert save_screenshot(screen, "e3_4_radar_states.png").exists()
 
@@ -558,7 +578,7 @@ def test_e3_crater_rebuild_and_radar_three_states(screen: pygame.Surface) -> Non
 # ---------------------------------------------------------------- E4 批 C 表现串测
 
 
-def test_e4_heading_sixteen_buckets_and_fallback(screen: pygame.Surface) -> None:
+def test_e4_heading_sixteen_buckets_and_fallback(screen: pygame.Surface, tmp_path: Path) -> None:
     """E4-1：16 朝向 360° 均匀分布 + 相邻桶回退 + 战斗层转向接线（FR-C1）。"""
     assert HEADING_STEPS == 16
     buckets = set()
@@ -579,17 +599,17 @@ def test_e4_heading_sixteen_buckets_and_fallback(screen: pygame.Surface) -> None
     px01.attack_target_id = "ex-01"
     battle.tick(0.05)
     assert px01.heading == heading_bucket(224.0, 0.0) == 4  # 东向桶（16 桶）
-    game = main_module.create_game(screen, service=battle)
+    game = main_module.create_game(screen, service=battle, asset_pack=make_panel_pack(tmp_path))
     _center_mouse()
     main_module.run_frame(game, FRAME_DT)
     assert save_screenshot(game.screen, "e4_1_heading16.png").exists()
 
 
-def test_e4_fall_animation_then_wreck_flame(screen: pygame.Surface) -> None:
+def test_e4_fall_animation_then_wreck_flame(screen: pygame.Surface, tmp_path: Path) -> None:
     """E4-2：击毁 → Fall 倒地 ≥1s → 残骸+火焰链路（FR-C2，fall_enabled 注入开启）。"""
     assert FALL_DURATION_S == 1.0  # DOD ≥1s
     battle = create_m3_battle(rng=StaticRng())
-    game = main_module.create_game(screen, service=battle)
+    game = main_module.create_game(screen, service=battle, asset_pack=make_panel_pack(tmp_path))
     game.renderer.fall_enabled = True  # 2.20 注入式激活（组合根先例）
     _center_mouse()
     assert battle.fire_at("px-01", "ex-01") is True  # 击发在前（FREE 缺省；防 CD 占用）
@@ -616,7 +636,7 @@ def test_e4_fall_animation_then_wreck_flame(screen: pygame.Surface) -> None:
     assert save_screenshot(game.screen, "e4_3_wreck_flame.png").exists()
 
 
-def test_e4_vehicle_body_eight_way_turret_independent(screen: pygame.Surface) -> None:
+def test_e4_vehicle_body_eight_way_turret_independent(screen: pygame.Surface, tmp_path: Path) -> None:
     """E4-3：载具车体 8 向均匀 + 炮塔条 16 桶独立（FR-C3，战斗层接线）。"""
     assert VEHICLE_HEADING_STEPS == 8
     shapes = {
@@ -638,18 +658,18 @@ def test_e4_vehicle_body_eight_way_turret_independent(screen: pygame.Surface) ->
     assert vehicle.turret_heading == east  # 炮塔条 16 桶独立字段
     assert turret.turret_heading == heading_bucket(-224.0, 0.0) == 12  # 西向炮塔条
     assert turret.heading == 0  # 固定工事车体不转
-    game = main_module.create_game(screen, service=battle)
+    game = main_module.create_game(screen, service=battle, asset_pack=make_panel_pack(tmp_path))
     _center_mouse()
     main_module.run_frame(game, FRAME_DT)
     assert save_screenshot(game.screen, "e4_4_vehicle_turret.png").exists()
 
 
-def test_e4_briefing_blocks_confirm_into_battle(screen: pygame.Surface) -> None:
+def test_e4_briefing_blocks_confirm_into_battle(screen: pygame.Surface, tmp_path: Path) -> None:
     """E4-4：简报三区块呈现 → 空格确认进战斗（FR-C5；手动构造 briefing 态）。"""
     battle = create_m2_battle(rng=StaticRng())
     for mech in battle.mechs.values():
         mech.fire_mode = FireMode.HOLD
-    game = main_module.create_game(screen, service=battle)
+    game = main_module.create_game(screen, service=battle, asset_pack=make_panel_pack(tmp_path))
     # W9 D6：m1 渡河场景构局——注入水域 tile（行 0-2，E2 同款合成 pak），简报缩略
     # 与战术 minimap 同源画出水色（set_water_tiles 单点 → 底图重烘焙）。
     water_tiles = tuple(
@@ -759,7 +779,7 @@ def test_e5_full_feature_quicksave_quickload(
     for mech in battle.mechs.values():
         mech.fire_mode = FireMode.HOLD
     state = start_campaign()
-    game = main_module.create_game(screen, service=battle)
+    game = main_module.create_game(screen, service=battle, asset_pack=make_panel_pack(tmp_path))
     game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 2.28 开启
     game.renderer.fall_enabled = True  # 2.20 开启
     game.campaign = state
