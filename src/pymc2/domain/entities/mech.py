@@ -245,6 +245,16 @@ class Mech:
         """可起跳：不在跳跃中且冷却结束（存活/关机/移动互斥校验在 battle 层）。"""
         return self.jump_phase is JumpPhase.NONE and self.jump_cd_remaining <= 0.0
 
+    @property
+    def jump_start_tile(self) -> tuple[int, int]:
+        """起跳 tile（T-B D6 滞空占用语义：battle 层占位快照整段保留起跳格）。"""
+        return (int(self._jump_start[0]) // TILE_SIZE_PX, int(self._jump_start[1]) // TILE_SIZE_PX)
+
+    @property
+    def jump_target_tile(self) -> tuple[int, int]:
+        """落点 tile（T-B D6：滞空期整段保留，落地结算校验同源坐标）。"""
+        return (int(self._jump_target[0]) // TILE_SIZE_PX, int(self._jump_target[1]) // TILE_SIZE_PX)
+
     def begin_fall(self) -> None:
         """2.20 击毁倒地：destroy 咽喉单点调用（battle 层），启动 Fall 状态机。
 

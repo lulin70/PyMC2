@@ -799,10 +799,16 @@ def _run_mission_pak_session(
     game = create_game(screen, service=battle, asset_pack=asset_pack, demo_mode=args.demo, projection=args.projection)
     game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 2.28 雷达三态（HUD 呈现）
     game.renderer.fall_enabled = True  # 2.20 Fall 倒地动画（注入式激活，回归钉默认关口径）
+    # T-B D5：pak 会话开局简报（e4_5 三区块先例；数据源 = pak 布置敌情 + 敌全灭回退
+    # 目标——pak 无 ABL 目标脚本）。交互模式启用（--demo 无人确认跳过防阻塞，战役
+    # 路径同款）；RETURN/空格确认进战斗，QUIT 退出。
+    if not args.demo:
+        _open_briefing_state(game, args.mission_pak.stem.upper(), args.mission_pak.stem.upper(), None, 0)
     while game.running and not MissionChain.is_victory(battle) and not MissionChain.is_defeat(battle):
-        if player_ai is not None:
-            player_ai.update(battle, game.dispatcher)
-        enemy_ai.update(battle, game.dispatcher)
+        if game.screen_state == "battle":  # T-B D5：简报确认前战斗推进/AI 指令挂起（2.33 同款）
+            if player_ai is not None:
+                player_ai.update(battle, game.dispatcher)
+            enemy_ai.update(battle, game.dispatcher)
         dt = min(clock.tick(60) / 1000.0, MAX_FRAME_DT_S)
         run_frame(game, dt)
     if not game.running:
@@ -850,15 +856,11 @@ def _settlement_overlay(state: CampaignState, result: MissionResult) -> tuple[st
     return title, lines
 
 
-def _open_briefing(
-    game: Game,
-    mission: MissionDef,
-    objectives: object | None,
-    c_bills: int,
-) -> None:
-    """2.33 开局简报（M2）：三区块数据组装（缩略图复用 bake_minimap 底图 / 敌军
-    情报 = 存活敌方单位表 / 目标 = ObjectiveSet）→ screen_state 切 briefing。
-    战斗推进在确认前挂起（run_frame briefing 分支），AI 指令同样待确认后下发。"""
+def _open_briefing_state(game: Game, mission_id: str, title: str, objectives: object | None, c_bills: int) -> None:
+    """简报态组装（2.33 M2 / T-B D5 单一入口）：三区块数据（缩略图复用 bake_minimap
+    底图 / 敌军情报 = 存活敌方单位表 / 目标 = ObjectiveSet）→ screen_state 切
+    briefing。战斗推进在确认前挂起（run_frame briefing 分支），AI 指令同样待确认后
+    下发（战役路径与 pak 会话共用）。"""
     enemies = tuple(
         (unit.id, unit.hull_ratio)
         for unit in game.service.mechs.values()
@@ -866,8 +868,19 @@ def _open_briefing(
     )
     minimap = game.renderer.minimap_base
     thumb = None if minimap is None else bake_minimap(minimap)
-    game.briefing = build_briefing_data(mission.mission_id, mission.title, thumb, enemies, objectives, c_bills)
+    game.briefing = build_briefing_data(mission_id, title, thumb, enemies, objectives, c_bills)
     game.screen_state = "briefing"
+
+
+def _open_briefing(
+    game: Game,
+    mission: MissionDef,
+    objectives: object | None,
+    c_bills: int,
+) -> None:
+    """2.33 开局简报（M2）：战役任务入口（数据组装见 _open_briefing_state 单一入口）。
+    战斗推进在确认前挂起（run_frame briefing 分支），AI 指令同样待确认后下发。"""
+    _open_briefing_state(game, mission.mission_id, mission.title, objectives, c_bills)
 
 
 def _show_settlement(

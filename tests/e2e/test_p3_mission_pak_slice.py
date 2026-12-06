@@ -11,6 +11,7 @@ tile 约定：本文件 tile 元组 = (col, row)（与 tile_world(col, row) 同�
 
 from __future__ import annotations
 
+import argparse
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -228,3 +229,85 @@ def test_pak_battle_movement_on_quantized_grid(pak_game: tuple[main_module.Game,
             break
     assert player1.move_target is None
     assert player1.tile == (16, 16)
+
+
+# ------------------------------------------------------------------ T-B D5：pak 会话简报接线
+
+
+_BRIEFING_BG = (16, 20, 26)  # briefing 区块配色（私有常量不 import——集成 I4 先例）
+_BRIEFING_BORDER = (110, 118, 128)
+
+
+class _FastClock:
+    """零等待时钟（测试提速）：tick 恒返 16.67ms（不节流，dt 走 run_frame 上限）。"""
+
+    def tick(self, _fps: int) -> float:
+        return 16.67
+
+
+def test_pak_session_briefing_confirm_into_battle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """T-B D5：mission-pak 会话开局简报（_run_mission_pak_session 生产入口端到端）——
+    三区块呈现（e4_5 同款像素探针 + 数据断言）→ RETURN 确认进战斗 → 敌方 AI 接敌 →
+    全歼 victory 结算。SequenceRng 注入构建器（恒命中确定性战局，P3 切片同口径）。"""
+    pygame.init()
+    try:
+        _run_pak_session_briefing(tmp_path, monkeypatch)
+    finally:
+        pygame.quit()
+
+
+def _run_pak_session_briefing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """pak 会话简报端到端主体（display 生命周期包裹）。"""
+    screen = pygame.display.set_mode(SCREEN_SIZE)
+    _build_fixture_battle(tmp_path)  # 合成任务目录（会话内重新构建，本调用验证 fixture 自身）
+    missions = tmp_path / "Data" / "Missions"
+    real_build = main_module.build_battle_from_mission_pak
+    monkeypatch.setattr(
+        main_module,
+        "build_battle_from_mission_pak",
+        lambda *args, **kwargs: real_build(*args, **{**kwargs, "rng": SequenceRng()}),
+    )
+    args = argparse.Namespace(mission_pak=missions / "tut03.pak", mc2_assets=None, demo=False, projection="top")
+    briefing_captured: list[tuple[pygame.Surface, object]] = []
+    settle_posted = [False]
+    frame_count = [0]
+    session_game: list[main_module.Game] = []
+    real_run_frame = main_module.run_frame
+
+    def _spy_run_frame(game: main_module.Game, dt: float) -> None:
+        real_run_frame(game, dt)
+        frame_count[0] += 1
+        session_game.append(game)
+        if frame_count[0] > 30000:  # 防呆：确定性战局异常不收敛 → QUIT 收口（断言失败留证）
+            pygame.event.post(pygame.event.Event(pygame.QUIT))
+            return
+        if game.screen_state == "briefing" and not briefing_captured:
+            briefing_captured.append((game.screen.copy(), game.briefing))
+            pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))  # 确认进战斗
+            return
+        enemies = [u for u in game.service.mechs.values() if u.faction is Faction.ENEMY]
+        if enemies and not any(u.alive for u in enemies) and not settle_posted[0]:
+            settle_posted[0] = True
+            pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))  # 结算继续
+
+    monkeypatch.setattr(main_module, "run_frame", _spy_run_frame)
+    exit_code = main_module._run_mission_pak_session(args, screen, None, _FastClock())
+    assert exit_code == 0
+    assert settle_posted[0], "战局未收敛（SequenceRng 恒命中应全歼）"
+
+    # --- 简报态：三区块呈现（e4_5 同款像素探针）+ 三区块数据断言 ---
+    assert briefing_captured, "pak 会话开局应先入简报态（T-B D5 接线）"
+    screen_shot, briefing = briefing_captured[0]
+    assert screen_shot.get_at((640, 320))[:3] == _BRIEFING_BG
+    assert screen_shot.get_at((268, 140))[:3] == _BRIEFING_BORDER  # 缩略区块边框
+    assert briefing is not None
+    assert briefing.mission_id == "TUT03"  # pak 会话 mission_id = pak 文件名（大写）
+    assert briefing.enemy_lines == ("centipede-03  HULL 100%", "turret-00  HULL 100%")  # pak 布置敌情
+    assert briefing.objective_lines == ("ELIMINATE ALL ENEMY FORCES",)  # pak 无 ABL 目标 → 回退口径
+    assert briefing.c_bills == 0  # pak 沙盒无战役账本
+    assert briefing.minimap is not None  # pak 地形烘焙缩略入图（非空区块）
+    # --- 确认进战斗：战局推进至终局（敌方载具/炮塔全毁，玩家幸存——P3 切片同口径）---
+    service = session_game[0].service
+    assert not service.get("centipede-03").alive  # type: ignore[union-attr]
+    assert not service.get("turret-00").alive  # type: ignore[union-attr]
+    assert service.get("thor-01").alive and service.get("thor-02").alive  # type: ignore[union-attr]

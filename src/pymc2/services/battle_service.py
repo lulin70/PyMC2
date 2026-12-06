@@ -241,7 +241,8 @@ class BattleService:
 
         校验链：仅 Mech（载具/炮塔无跳跃）/存活/未关机/与移动指令互斥（move_target
         非空拒绝）/冷却就绪/位移 1..JUMP_MAX_TILES（≤4 tile，原地跳无意义）/落点
-        高差（climb_allowed，与爬升限制同口径）/落点占用（其他存活单位所在 tile）。
+        高差（climb_allowed，与爬升限制同口径）/落点占用（其他存活单位所在 tile，
+        含他机滞空保留格——起跳格与落点格整段保留，T-B D6 口径）。
         """
         mech = self.mechs.get(mech_id)
         if not isinstance(mech, Mech) or not mech.alive:
@@ -261,6 +262,14 @@ class BattleService:
         for other in self.mechs.values():
             if other is mech or not other.alive:
                 continue
+            # T-B D6：他机滞空期起跳格/落点格整段保留 → 落点冲突拒绝（落地结算
+            # 前置校验；保留格在 _occupancy_snapshot 同源标记，防穿越口径一致）。
+            if (
+                isinstance(other, Mech)
+                and other.jump_phase is not JumpPhase.NONE
+                and target_tile in (other.jump_start_tile, other.jump_target_tile)
+            ):
+                return False
             if other.tile == target_tile:
                 return False  # 落点被其他存活单位占用
         mech.begin_jump(x, y)
@@ -356,6 +365,8 @@ class BattleService:
         不写冷却——弹未出膛不消耗冷却，计时照常走）。命中部位在开火瞬间按权重随机
         判定并随弹丸携带；开火成功即产热。P2：弹丸构造按武器三分类（build_projectiles
         —— BALLISTIC 缺省路径输出与存量逐字节一致）。
+        T-B D6 跳跃互斥：起跳/滞空/落地三态期拒绝开火（指令路由互斥——零弹丸/零产热/
+        零冷却写入，拒绝惯例与 move_mech 跳跃期一致）。
         """
         attacker = self.mechs.get(attacker_id)
         target = self.mechs.get(target_id)
@@ -367,6 +378,8 @@ class BattleService:
             return False
         if attacker.heat.shutdown_active:
             return False
+        if isinstance(attacker, Mech) and attacker.jump_phase is not JumpPhase.NONE:
+            return False  # T-B D6：跳跃三态期禁开火（零副作用）
         if not attacker.weapon_operational:
             return False
         distance = math.hypot(target.x - attacker.x, target.y - attacker.y)
@@ -503,6 +516,10 @@ class BattleService:
         """每帧占位快照（O(n) 重建，无全局占位表）。
 
         - static_tiles：无移动意图的存活机甲所在 tile（硬阻挡源，阵亡不入表）；
+          跳跃中机甲（T-B D6）：滞空期起跳格与落点格整段保留占用（防穿越）——
+          快照每帧重建即 crater 同帧一致口径：起跳帧两格即刻占用，落地收口帧
+          翻转为仅落点格（跳跃机甲回归 static 常规路径）；空中间 tile 不占
+          （空中走廊不阻地面通行）。jump_mech 落点校验与此同源（落地结算校验）。
         - movers：有移动意图机甲的当前 tile / 本帧将进入 tile / 目标 tile（互换对冲判定用）。
         快照先于本帧任何移动构建（同 PyCC2）：同帧后行机甲以前行机甲的帧前位置判定。
         """
@@ -510,6 +527,10 @@ class BattleService:
         movers: dict[str, _MoverFrame] = {}
         for mech in self.mechs.values():
             if not mech.alive:
+                continue
+            if isinstance(mech, Mech) and mech.jump_phase is not JumpPhase.NONE:
+                static_tiles[mech.jump_start_tile] = mech.id
+                static_tiles[mech.jump_target_tile] = mech.id
                 continue
             target = mech.move_target
             if target is None:

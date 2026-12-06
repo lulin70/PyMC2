@@ -18,12 +18,13 @@ from pymc2.domain.entities.mech import (
     MAP_TILES,
     TILE_SIZE_PX,
     Faction,
+    FireMode,
     JumpPhase,
     Mech,
     Weapon,
     WeaponType,
 )
-from pymc2.domain.save_game import build_save
+from pymc2.domain.save_game import build_save, restore_battle
 from pymc2.domain.terrain_rules import is_road_tile
 from pymc2.services.battle_service import BattleService
 from pymc2.services.campaign_state import CampaignState
@@ -248,6 +249,87 @@ class TestJumpJet:
         assert jumper._jump_start == _tile_center((6, 10))
         displacement = math.hypot(jumper._jump_target[0] - jumper.x, jumper._jump_target[1] - jumper.y)
         assert displacement / TILE_SIZE_PX <= JUMP_MAX_TILES
+
+
+class TestJumpJetOrderMutex:
+    """T-B D6 跳跃互斥与占位动态（TECH_DEBT_PLAN 批 T-B；crater 同帧一致先例口径）。"""
+
+    def test_jump_phase_fire_blocked_zero_side_effects(self) -> None:
+        """跳跃三态期（起跳/滞空/落地）禁开火：拒绝零副作用（无弹丸/零产热/不写冷却）。"""
+        service = BattleService()
+        service.add_mech(_mech("px-01", (6, 10)))
+        service.add_mech(_mech("ex-01", (7, 10), Faction.ENEMY))
+        jumper = service.get("px-01")
+        enemy = service.get("ex-01")
+        assert jumper is not None and enemy is not None
+        enemy.fire_mode = FireMode.HOLD  # 敌静默：隔离观察对象自身的开火拒绝
+        assert service.jump_mech("px-01", *_tile_center((9, 10))) is True
+        seen: set[JumpPhase] = set()
+        while jumper.jump_phase is not JumpPhase.NONE:
+            seen.add(jumper.jump_phase)
+            assert service.fire_at("px-01", "ex-01") is False  # 三态全程拒绝
+            service.tick(1 / 60)
+        assert seen == {JumpPhase.TAKEOFF, JumpPhase.AIRBORNE, JumpPhase.LANDING}
+        assert service.projectiles == []  # 无弹丸（弹未出膛）
+        assert jumper.heat.heat == 0.0  # 零产热
+        assert jumper.weapon.cd_remaining == 0.0  # 不写冷却
+        # 落地冷却走完后开火恢复（互斥仅限跳跃期，存量语义不变）
+        for _ in range(int(JUMP_COOLDOWN_S * 60) + 1):
+            service.tick(1 / 60)
+        assert service.fire_at("px-01", "ex-01") is True
+
+    def test_jump_occupancy_reserve_release_same_frame(self) -> None:
+        """滞空期起跳格/落点格整段保留（防穿越）：他机落点冲突拒绝 + 保留格硬阻挡 +
+        落地收口帧翻转（起跳格释放/落点格转常规占用，同帧一致无空窗）。"""
+        service = BattleService()
+        service.add_mech(_mech("px-01", (6, 10)))
+        service.add_mech(_mech("px-02", (6, 9)))  # 观察者：驶向起跳格（6,10）
+        service.add_mech(_mech("px-03", (14, 10)))  # 第二跳机：保留格冲突观察
+        jumper = service.get("px-01")
+        watcher = service.get("px-02")
+        second = service.get("px-03")
+        assert jumper is not None and watcher is not None and second is not None
+        assert service.jump_mech("px-01", *_tile_center((9, 10))) is True
+        # 滞空期：他机落点撞保留格（起跳格/落点格）→ 拒绝零副作用（落地结算前置校验）
+        assert service.jump_mech("px-03", *_tile_center((9, 10))) is False
+        assert service.jump_mech("px-03", *_tile_center((6, 10))) is False
+        assert second.jump_phase is JumpPhase.NONE and second.jump_cd_remaining == 0.0
+        # 保留格硬阻挡：观察者跨界帧冻结（整个滞空期位置不越过起跳格北界）
+        assert service.move_mech("px-02", *_tile_center((6, 10))) is True
+        boundary_y = 10 * TILE_SIZE_PX  # tile (6,10) 北界 y=320
+        while jumper.jump_phase is not JumpPhase.NONE:
+            service.tick(1 / 60)
+            assert watcher.y < boundary_y  # 防穿越：滞空全程不入保留格
+        # 落地收口：落点格由保留转常规占用（landed 机甲 static 路径，同帧无缝）
+        assert (jumper.x, jumper.y) == _tile_center((9, 10))
+        assert jumper.tile == (9, 10)
+        # 起跳格释放：观察者恢复行进并驶入 (6,10)（占位翻转断言）
+        for _ in range(120):
+            service.tick(1 / 60)
+            if watcher.move_target is None:
+                break
+        assert watcher.move_target is None and watcher.tile == (6, 10)
+        # 落点格常规占用：他机跳跃落点撞已落地机甲 → 拒绝（jump_mech 存量口径）
+        assert service.jump_mech("px-03", *_tile_center((9, 10))) is False
+
+    def test_jump_mid_air_save_roundtrip_no_crash(self) -> None:
+        """滞空期存读往返：跳跃态不入档（fall 同款口径）——读档三态归 NONE、位置为
+        存档瞬间插值位、后续 tick 零异常（占位快照回归 static 常规路径）。"""
+        service = BattleService()
+        service.add_mech(_mech("px-01", (6, 10)))
+        jumper = service.get("px-01")
+        assert jumper is not None
+        assert service.jump_mech("px-01", *_tile_center((9, 10))) is True
+        while jumper.jump_phase is not JumpPhase.AIRBORNE:
+            service.tick(1 / 60)
+        save = build_save(service, CampaignState(campaign_id="t"), random.Random(1))
+        loaded_service = restore_battle(save, random.Random(1))
+        loaded = loaded_service.get("px-01")
+        assert loaded is not None
+        assert loaded.jump_phase is JumpPhase.NONE  # 跳跃态不入档（读档即收口）
+        assert (loaded.x, loaded.y) == (jumper.x, jumper.y)  # 插值位置随档
+        loaded_service.tick(1 / 60)  # 读档后 tick 零异常
+        assert loaded.tile in ((6, 10), (7, 10), (8, 10), (9, 10))
 
 
 class TestMutableTerrain:

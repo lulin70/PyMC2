@@ -235,6 +235,13 @@ _MECH_BORDER_COLOR = (20, 24, 28)
 _WRECK_COLOR = (60, 60, 66)  # 摧毁残骸（CT/HEAD 全毁爆炸留痕）
 _SELECTION_COLOR = (250, 210, 60)
 _MOVE_MARKER_COLOR = (250, 150, 40)
+# T-B D1 目的地光标参数（程序化近似基准）：角框基准半边 10px / 臂长 5px / 箭头半高
+# 4px（世界 20px ≈ 2/3 tile 足迹）；iso 深度缩放下限 3px（远端不消失）。
+_MOVE_MARKER_BASE_PX = 20
+_MOVE_MARKER_ARM_PX = 5
+_MOVE_MARKER_HEAD_PX = 4
+_MOVE_MARKER_MIN_HALF_PX = 3
+_MOVE_MARKER_MIN_ARM_PX = 2
 _ATTACK_MARK_COLOR = (255, 96, 64)
 _PROJECTILE_COLOR = (255, 230, 120)
 # P2 武器三分类弹丸分色（BALLISTIC 保持存量色；ENERGY 青色圆点；MISSILE 橙色方形弹体）。
@@ -1763,8 +1770,11 @@ class Renderer:
             pygame.draw.rect(self.screen, _WRECK_COLOR, rect)
             pygame.draw.line(self.screen, _MECH_BORDER_COLOR, rect.topleft, rect.bottomright, 2)
             pygame.draw.line(self.screen, _MECH_BORDER_COLOR, rect.bottomleft, rect.topright, 2)
-        self._draw_health_bar(unit, sx, sy - half - 10)
-        self._draw_label(unit.id, sx, sy - half - 26)
+        if unit.alive:
+            # T-B D2 残骸终态（原版残骸无标识口径）：击毁/倒地期不绘名牌/血条——
+            # 名牌/血条仅存活单位呈现（W7 destroy 像素钉采样不含标识层，零扰动）。
+            self._draw_health_bar(unit, sx, sy - half - 10)
+            self._draw_label(unit.id, sx, sy - half - 26)
 
     def _draw_vehicle_body(self, unit: Vehicle, sx: int, sy: int, half: int, selected: bool) -> None:
         """2.30 载具程序化车体：8 向梯形方位标识（heading）+ 炮塔条（turret_heading
@@ -1939,12 +1949,25 @@ class Renderer:
         self.screen.blit(label, (center_x - label.get_width() // 2, top - 12))
 
     def _draw_move_marker(self, target: tuple[float, float], cam_x: float, cam_y: float) -> None:
+        """移动目的地光标（T-B D1）：目标点四角框 + 中心下指箭头（MC2 原版移动指示
+        程序化近似——原版移动指示为目标点光标（角框/箭头族），官方帧缺失走程序化
+        路径（D3 同口径留痕）；替代 W4 存量叉形图标）。iso 深度透视缩放（装饰/
+        单位同源 _unit_depth_scale，水域足迹先例）；top 投影恒基准尺寸（depth=1）。"""
         sx, sy = self.world_to_screen(target[0], target[1], cam_x, cam_y)
         sy -= self._elev_offset(self._tile_of_px(target[0], target[1]), target[1], cam_y)  # P1-A：目标 tile 高程
-        rect = pygame.Rect(sx - 6, sy - 6, 12, 12)
-        pygame.draw.rect(self.screen, _MOVE_MARKER_COLOR, rect, 2)
-        pygame.draw.line(self.screen, _MOVE_MARKER_COLOR, rect.topleft, rect.bottomright, 2)
-        pygame.draw.line(self.screen, _MOVE_MARKER_COLOR, rect.bottomleft, rect.topright, 2)
+        scale = self._unit_depth_scale(target[1], cam_y)
+        half = max(_MOVE_MARKER_MIN_HALF_PX, round(_MOVE_MARKER_BASE_PX / 2 * scale))
+        arm = max(_MOVE_MARKER_MIN_ARM_PX, round(_MOVE_MARKER_ARM_PX * scale))
+        color = _MOVE_MARKER_COLOR
+        for sign_x, sign_y in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+            corner_x = sx + sign_x * half
+            corner_y = sy + sign_y * half
+            pygame.draw.line(self.screen, color, (corner_x, corner_y), (corner_x - sign_x * arm, corner_y), 2)
+            pygame.draw.line(self.screen, color, (corner_x, corner_y), (corner_x, corner_y - sign_y * arm), 2)
+        head = max(_MOVE_MARKER_MIN_ARM_PX, round(_MOVE_MARKER_HEAD_PX * scale))
+        pygame.draw.line(self.screen, color, (sx, sy - head), (sx, sy + head), 2)  # 箭干（下指落点）
+        pygame.draw.line(self.screen, color, (sx, sy + head), (sx - head, sy), 2)  # 左翼
+        pygame.draw.line(self.screen, color, (sx, sy + head), (sx + head, sy), 2)  # 右翼
 
     def _draw_attack_mark(self, target: Unit, cam_x: float, cam_y: float) -> None:
         """攻击目标高亮：围绕被指定目标画一圈红色外框（M1 几何风格）。"""
