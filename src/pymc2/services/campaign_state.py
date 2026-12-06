@@ -3,8 +3,9 @@
 MC2 参照：logistics 层的战役持久状态（RP 点数、mech 名册、任务进度）。本波最小实现：
 - CampaignState：campaign_id / mission_index / requisition_points / roster（整备层 Mech 对象）。
 - Pilot 序列化在 domain/entities/pilot.py（to_dict/from_dict，M4 遗留项补齐）。
-- 底盘序列化只携带各部位 armor/structure 余量（任务间携带的核心口径）；武器槽与
-  热量为战斗内临时状态，不入档（新任务由 Mech 构造重新挂载/归零）。
+- 底盘序列化只携带各部位 armor/structure 余量（任务间携带的核心口径）；武器槽随名册
+  入档（D8 多武器槽：slots 键，旧档缺键默认主武器——W8 先例）；热量为战斗内临时
+  状态，不入档（新任务由 Mech 构造重新挂载/归零）。
 - max_hull 单独入档：受损底盘的 total_integrity 已低于出厂值，重建时必须恢复
   hull_ratio 的分母口径（AI PRESERVE_FORCE 判定依赖）。
 """
@@ -86,7 +87,10 @@ def weapon_from_dict(data: dict[str, Any]) -> Weapon:
 
 
 def mech_to_dict(mech: Mech) -> dict[str, Any]:
-    """机甲整备快照：标识/位置/武器/底盘余量/驾驶员/max_hull（M5 名册入档单元）。"""
+    """机甲整备快照：标识/位置/武器/底盘余量/驾驶员/max_hull（M5 名册入档单元）。
+
+    D8 多武器槽：slots 逐武器入档（副武器跨任务携带）；单武器机甲恒主武器一槽。
+    """
     return {
         "id": mech.id,
         "faction": mech.faction.value,
@@ -96,11 +100,31 @@ def mech_to_dict(mech: Mech) -> dict[str, Any]:
         "weapon": weapon_to_dict(mech.weapon),
         "chassis": chassis_to_dict(mech.chassis),
         "pilot": mech.pilot.to_dict() if mech.pilot is not None else None,
+        "slots": {
+            location.value: [weapon_to_dict(weapon) for weapon in mech.chassis.slots[location]]
+            for location in MechLocation
+            if mech.chassis.slots[location]
+        },
     }
 
 
+def _mount_slots_from_snapshot(mech: Mech, slots_data: dict[str, Any]) -> None:
+    """多武器槽快照 → 清空重挂（W2 多槽口径；entry 可含 cd 战斗余量，缺省 0）。"""
+    for location in MechLocation:
+        mech.chassis.slots[location].clear()
+    for location_value, weapons in dict(slots_data).items():
+        for entry in weapons:
+            weapon = weapon_from_dict(dict(entry))
+            weapon.cd_remaining = float(entry.get("cd", 0.0))
+            mech.chassis.slots[MechLocation(str(location_value))].append(weapon)
+
+
 def mech_from_dict(data: dict[str, Any]) -> Mech:
-    """从快照重建机甲；max_hull 恢复后 hull_ratio 口径与受损前一致。"""
+    """从快照重建机甲；max_hull 恢复后 hull_ratio 口径与受损前一致。
+
+    D8：slots 键入档时清空重挂全武器（副武器延续）；缺键 = 旧档仅主武器
+    （Mech 构造挂载口径不变，W8 旧档兼容先例）。
+    """
     mech = Mech(
         mech_id=str(data["id"]),
         faction=Faction(str(data["faction"])),
@@ -111,6 +135,9 @@ def mech_from_dict(data: dict[str, Any]) -> Mech:
         pilot=Pilot.from_dict(dict(data["pilot"])) if data.get("pilot") is not None else None,
     )
     mech.max_hull = int(data["max_hull"])
+    slots_data = data.get("slots")
+    if slots_data is not None:
+        _mount_slots_from_snapshot(mech, slots_data)
     return mech
 
 
@@ -183,13 +210,7 @@ def unit_battle_from_dict(data: dict[str, Any]) -> Unit:
         mech.weapon.cd_remaining = float(data.get("weapon_cd", 0.0))
         # 多武器槽重建：清空构造期挂载，按快照逐武器重挂（含独立 CD）。
         if "slots" in data:
-            for location in MechLocation:
-                mech.chassis.slots[location].clear()
-            for location_value, weapons in dict(data["slots"]).items():
-                for entry in weapons:
-                    weapon = weapon_from_dict(dict(entry))
-                    weapon.cd_remaining = float(entry.get("cd", 0.0))
-                    mech.chassis.slots[MechLocation(location_value)].append(weapon)
+            _mount_slots_from_snapshot(mech, data["slots"])
         _restore_command(mech, data)
         return mech
     weapon_data = dict(data["weapon"])

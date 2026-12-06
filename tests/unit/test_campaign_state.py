@@ -114,6 +114,37 @@ class TestMechSerialization:
         assert restored.pilot is None
 
 
+class TestSlotsSerialization:
+    """D8 名册多武器槽：slots 随 mech_to_dict 入档（副武器跨任务携带）；
+    缺键默认主武器（旧档兼容 W8 先例）。"""
+
+    def test_roundtrip_carries_secondary_weapon_slots(self) -> None:
+        mech = _wounded_mech()
+        mech.chassis.mount_weapon(Weapon("mlaser", 15, 380.0, 1.5, mounted_location=MechLocation.RA))
+        restored = mech_from_dict(mech_to_dict(mech))
+        assert len(restored.weapons) == 2  # 主武器 + 副武器全链延续
+        assert restored.weapon.name == "ppc"  # 主武器引用不变
+        ra_weapons = restored.chassis.slots[MechLocation.RA]  # 主/副武器同槽（ppc 挂点即 RA）
+        assert [weapon.name for weapon in ra_weapons] == ["ppc", "mlaser"]  # 槽序还原（挂载序）
+        secondary = ra_weapons[1]
+        assert secondary.mounted_location is MechLocation.RA
+        assert (secondary.damage, secondary.range_px, secondary.cooldown_s) == (15, 380.0, 1.5)
+
+    def test_missing_slots_key_defaults_main_weapon_only(self) -> None:
+        """旧档缺 slots 键不炸：仅主武器（Mech 构造挂载口径，零迁移）。"""
+        snapshot = mech_to_dict(_wounded_mech())
+        del snapshot["slots"]
+        restored = mech_from_dict(snapshot)
+        assert len(restored.weapons) == 1 and restored.weapon.name == "ppc"
+
+    def test_campaign_state_roundtrip_keeps_roster_slots(self) -> None:
+        state = start_campaign("d8")
+        state.roster[0].chassis.mount_weapon(Weapon("mlaser", 15, 380.0, 1.5))
+        restored = CampaignState.from_dict(state.to_dict())
+        assert len(restored.roster[0].weapons) == 2
+        assert len(restored.roster[1].weapons) == 1  # 未改装机甲恒主武器一槽
+
+
 class TestCampaignStateSerialization:
     def test_roundtrip_full_campaign_state(self) -> None:
         state = start_campaign("uat")

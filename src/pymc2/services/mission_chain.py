@@ -9,12 +9,13 @@ MC2 参照：campaign 层 mission 列表。每关复用 create_m4_battle 模式�
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pymc2.domain.entities.mech import TILE_SIZE_PX, Faction, Mech, Weapon
 from pymc2.domain.entities.pilot import Pilot
 from pymc2.services.battle_service import BattleService, ShotRng
 from pymc2.services.campaign_state import CampaignState, mech_from_dict, mech_to_dict
+from pymc2.services.loot_service import collect_loot
 from pymc2.services.refit_service import RefitService
 from pymc2.services.salvage_service import SalvageService
 
@@ -79,7 +80,11 @@ MISSION_CHAIN: tuple[MissionDef, ...] = (
 
 @dataclass
 class MissionResult:
-    """单关结算结果：胜负 / RP 构成（奖励+salvage）/ 损失与幸存名册。"""
+    """单关结算结果：胜负 / RP 构成（奖励+salvage）/ 损失与幸存名册 / 本次战利品。
+
+    loot 为结算入口集中收集的战利品名序列（D7：salvage+reward+loot 单一入账入口；
+    未注入 rng 的调用恒空表——存量调用零改动）。
+    """
 
     mission_id: str
     victory: bool
@@ -87,6 +92,7 @@ class MissionResult:
     rp_salvage: int
     lost_unit_ids: list[str]
     survivor_ids: list[str]
+    loot: list[str] = field(default_factory=list)
 
 
 def _tile_center(tile_x: int, tile_y: int) -> tuple[float, float]:
@@ -156,13 +162,21 @@ class MissionChain:
 
     # ------------------------------------------------------------------ 结算
 
-    def complete_mission(self, state: CampaignState, battle: BattleService) -> MissionResult:
-        """结算当前任务：salvage 入账 + 幸存者携带回写；胜利再发奖励并推进指针。"""
+    def complete_mission(
+        self, state: CampaignState, battle: BattleService, *, rng: ShotRng | None = None
+    ) -> MissionResult:
+        """结算当前任务：salvage 入账 + 幸存者携带回写；胜利再发奖励并推进指针。
+
+        rng 提供时集中收集战利品入库存（D7 结算入账单一入口：salvage+reward+loot
+        不再散在视图/测试层；注入 rng 沿 LootService 强制注入口径）。缺省 None 不收
+        （result.loot 恒空表）——存量调用零改动。
+        """
         mission = self.current_def(state)
         victory = self.is_victory(battle)
         rp_salvage = self._salvage.collect(state, battle)
         lost = [m.id for m in battle.mechs.values() if m.faction is Faction.PLAYER and not m.alive]
         survivors = self._refit.carryover_survivors(state, battle)
+        looted = collect_loot(state, battle, rng) if rng is not None else []
         rp_reward = mission.rp_reward if victory else 0
         if victory:
             state.requisition_points += rp_reward
@@ -174,4 +188,5 @@ class MissionChain:
             rp_salvage=rp_salvage,
             lost_unit_ids=lost,
             survivor_ids=survivors,
+            loot=looted,
         )

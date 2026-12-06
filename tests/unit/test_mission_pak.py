@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import struct
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -19,9 +20,11 @@ from helpers.pak_fixture import (
     make_pak,
     make_terrain_blob,
 )
+from pymc2.domain.terrain_rules import forest_tiles_from_grid, water_tiles_from_grid
 from pymc2.infrastructure.mission_pak import (
     OBJECT_CLASS_BUILDING,
     OBJECT_CLASS_MECH,
+    OBJECT_CLASS_TREE,
     OBJECT_CLASS_TURRET,
     OBJECT_CLASS_VEHICLE,
     MissionPakError,
@@ -257,3 +260,42 @@ def test_real_object_types_table() -> None:
     assert distribution.get(OBJECT_CLASS_VEHICLE) == 62
     assert distribution.get(OBJECT_CLASS_TURRET) == 34
     assert 45 in types and types[45].object_class == OBJECT_CLASS_MECH  # mc2_01 Part1 = werewolf
+
+
+@_real_available
+def test_real_mc2_01_terrain_type_dump_evidence() -> None:
+    """D4 取证锁（docs/TECH_DEBT_TA_DUMP_20261206.md 全数值）：terrain_type 联合分布 +
+    水域旗标/树对象两路地面真值交叉——官方码定码结论（水域=旗标位、森林/道路不定码）
+    的数据前提，任一数值漂移即报警重取证。"""
+    mission = load_mission_pak(MISSIONS_DIR / "mc2_01.pak")
+    grid = mission.terrain
+    tiles = [tile for row_tiles in grid.tiles for tile in row_tiles]
+
+    # §1 全图分布（无 None：字段全用）
+    distribution = Counter(tile.terrain_type for tile in tiles)
+    assert dict(distribution) == {2: 9680, 13: 78, 14: 15, 15: 7, 16: 10, 20: 11}
+
+    # §2 水域反证：水旗 tile 99% 落 tt=2，536 个 tt=2 陆地 tile → terrain_type 不编码水域
+    water_tiles = [tile for tile in tiles if tile.water]
+    assert len(water_tiles) == 9233
+    assert Counter(tile.terrain_type for tile in water_tiles)[2] == 9144
+    assert Counter(tile.terrain_type for tile in tiles if not tile.water)[2] == 536
+    official_water = water_tiles_from_grid(grid)
+    assert len(official_water) == 9233  # 官方旗标位驱动的水域全链集合
+
+    # §3 森林反证：树对象 97.3% 落 tt=2（与裸地同码）→ 不编码森林；引擎集恒空（不定码）
+    types = load_object_types(OBJECTS_PAK)
+    tree_type_nums = {num for num, definition in types.items() if definition.object_class == OBJECT_CLASS_TREE}
+    assert len(tree_type_nums) == 88
+    tree_tiles = [grid.world_to_tile(obj.x, obj.y) for obj in mission.objects if obj.obj_type_num in tree_type_nums]
+    tree_distribution = Counter(grid.tiles[row][col].terrain_type for row, col in tree_tiles)
+    assert tree_distribution[2] == 713 and sum(tree_distribution.values()) == 733
+    assert forest_tiles_from_grid(grid) == frozenset()
+
+    # §5 存疑簇：13/14/15/16/20 全部聚于机场铺装岛（rows 47-63 × cols 67-82）→ 不定码留 dump 表
+    rare = [tile for tile in tiles if tile.terrain_type not in (2, None)]
+    assert len(rare) == 121
+    for row_index, row_tiles in enumerate(grid.tiles):
+        for col_index, tile in enumerate(row_tiles):
+            if tile.terrain_type not in (2, None):
+                assert 47 <= row_index <= 63 and 67 <= col_index <= 82

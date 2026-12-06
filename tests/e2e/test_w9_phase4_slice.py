@@ -33,7 +33,7 @@ import pytest
 from test_v3_ui_panel_slice import make_panel_pack
 
 import pymc2.main as main_module
-from pymc2.domain.entities.mech import Faction, FireMode, Weapon
+from pymc2.domain.entities.mech import Faction, FireMode
 from pymc2.domain.entities.pilot import PilotSkill
 from pymc2.domain.terrain_rules import default_road_tiles
 from pymc2.presentation.fonts import load_ui_font
@@ -44,7 +44,7 @@ from pymc2.presentation.renderer import (
     currency_slot_text,
 )
 from pymc2.services.campaign_state import C_BILLS, STARTING_REQUISITION_POINTS, CampaignState, start_campaign
-from pymc2.services.loot_service import LOOT_DROP_CHANCE, collect_loot
+from pymc2.services.loot_service import LOOT_DROP_CHANCE
 from pymc2.services.mission_chain import MissionChain
 from pymc2.services.refit_service import RefitService
 from pymc2.services.salvage_service import SalvageService
@@ -281,8 +281,9 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     assert (px01_stats.uses, px01_stats.successes) == (1, 1)  # StaticRng 恒命中
     assert (px02_stats.uses, px02_stats.successes) == (1, 1)
 
-    # 结算：指针推进 + salvage 入账 + 战损/幸存者携带（complete_mission 组合根路径）
-    result1 = chain.complete_mission(state, battle1)
+    # 结算：指针推进 + salvage 入账 + 战损/幸存者携带 + 战利品（D7 结算单一入口，
+    # rng 注入；complete_mission 组合根路径）
+    result1 = chain.complete_mission(state, battle1, rng=_FixedRng(0.1))
     salvage1 = sum(
         SalvageService.salvage_value(unit)
         for unit in battle1.mechs.values()
@@ -295,10 +296,9 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     assert result1.survivor_ids == ["px-01", "px-02"] and result1.lost_unit_ids == []
     assert state.roster[1].id == "px-02" and state.roster[1].hull_ratio == pytest.approx(0.85)  # 战损入册携带
 
-    # 经济闭环·战利品：注入 RNG 结算期收集 → inventory（序列化往返）
+    # 经济闭环·战利品：结算入口集中收集 → inventory（序列化往返）
     assert LOOT_DROP_CHANCE == 0.3
-    looted1 = collect_loot(state, battle1, _FixedRng(0.1))
-    assert looted1 == ["mlaser"] and state.inventory == ["mlaser"]  # 0.1 < 30% 掉落；底盘单武器池
+    assert result1.loot == ["mlaser"] and state.inventory == ["mlaser"]  # 0.1 < 30% 掉落；底盘单武器池
     carried = CampaignState.from_dict(state.to_dict())
     assert carried.inventory == ["mlaser"] and carried.mission_index == 1  # 序列化往返
 
@@ -399,7 +399,7 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     assert run_until(game2, lambda: (u := battle2.get("ex-02")) is not None and not u.alive)
     assert px01.hull_ratio == pytest.approx(0.85)  # 安全射界：ex-02 永不还击
 
-    result2 = chain.complete_mission(state, battle2)
+    result2 = chain.complete_mission(state, battle2, rng=_FixedRng(0.2))  # D7 结算单一入口
     salvage2 = sum(
         SalvageService.salvage_value(unit)
         for unit in battle2.mechs.values()
@@ -409,21 +409,22 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     assert result2.rp_salvage == salvage2 and result2.survivor_ids == ["px-01", "px-02"]
     assert state.mission_index == 2 and chain.has_next(state)
     assert state.roster[0].hull_ratio == pytest.approx(0.85)  # m2 战损入册携带
-    looted2 = collect_loot(state, battle2, _FixedRng(0.2))
-    assert looted2 == ["mlaser", "mlaser"] and state.inventory == ["mlaser"] * 3  # 双敌均掉落
+    assert result2.loot == ["mlaser", "mlaser"] and state.inventory == ["mlaser"] * 3  # 双敌均掉落
 
-    # 经济闭环·装备替换/库存扣减：战利品加装名册机甲（生产侧无库存消费服务——
-    # 结构性缺口报告勿改；扣减为测试侧账本留痕口径）。
+    # 经济闭环·装备替换/库存扣减（D7 库存消费服务生产路径）：战利品加装名册机甲——
+    # 同件存在则扣、不存在拒绝（测试侧账本模拟退役）；加装对象 px-02（m3 零击发位，
+    # 副武器跨任务延续的 D8 断言载体）。
     repair_cost2 = refit.repair_cost(state.roster[0])
     rp_before = state.requisition_points
     assert refit.repair(state, "px-01") is True and state.roster[0].hull_ratio == pytest.approx(1.0)
     assert state.requisition_points == rp_before - repair_cost2
     item = state.inventory[0]
     assert item == "mlaser"
-    roster01 = state.roster[0]
-    roster01.chassis.mount_weapon(Weapon("mlaser", 15, 380.0, 1.5))
-    assert len(roster01.weapons) == 2 and roster01.weapon.name == "ppc"  # 主武器不变，加装战利品
-    state.inventory.remove(item)
+    assert refit.install_item(state, "px-02", item) is True  # 库存消费：扣一件 + 挂载副武器
+    roster02 = state.roster[1]
+    assert len(roster02.weapons) == 2 and roster02.weapon.name == "mlaser"  # 主武器不变，加装战利品
+    assert state.inventory == ["mlaser", "mlaser"]
+    assert refit.install_item(state, "px-02", "gauss") is False  # 库存缺件 → 拒绝（账本零副作用）
     assert state.inventory == ["mlaser", "mlaser"]
 
     # ---------------- m3（top，真实点击路径）：清场 → 终局 + 快存快读回归
@@ -440,7 +441,8 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     game3.renderer.fall_enabled = True
     _center_mouse()
     assert battle3.get("px-01").hull_ratio == pytest.approx(1.0)  # 修理后开局
-    assert len(battle3.get("px-01").weapons) == 1  # 名册快照仅携带主武器（多槽不入整备档，结构性留痕）
+    assert len(battle3.get("px-01").weapons) == 1  # px-01 无加装 → 单武器（D8 slots 入档不动未改装机甲）
+    assert len(battle3.get("px-02").weapons) == 2  # D8：m2 加装副武器跨任务延续（名册快照 slots 参战）
     assert state.inventory == ["mlaser", "mlaser"]  # 库存跨任务携带
     main_module._open_briefing(game3, chain.current_def(state), None, state.requisition_points)
     main_module.run_frame(game3, FRAME_DT)
@@ -474,13 +476,12 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     px02_stats = battle3.get("px-02").pilot.skill_stats[PilotSkill.GUNNERY]
     assert (px02_stats.uses, px02_stats.successes) == (1, 1)  # HOLD 纪律：m1 后零击发
 
-    result3 = chain.complete_mission(state, battle3)
+    result3 = chain.complete_mission(state, battle3, rng=_FixedRng(0.5))  # D7 结算单一入口
     assert result3.victory is True and result3.mission_id == "m3_final_assault"
     assert state.mission_index == 3 and not chain.has_next(state)  # 三任务指针推进收口
     assert result3.survivor_ids == ["px-01", "px-02"]
     assert state.roster[0].hull_ratio == pytest.approx(1.0) and state.roster[1].hull_ratio == pytest.approx(1.0)
-    looted3 = collect_loot(state, battle3, _FixedRng(0.5))
-    assert looted3 == [] and state.inventory == ["mlaser", "mlaser"]  # 0.5 ≥ 30%：不掉落路径
+    assert result3.loot == [] and state.inventory == ["mlaser", "mlaser"]  # 0.5 ≥ 30%：不掉落路径
 
     # 终局战役图（三任务进度 + 终局账本，结算遮罩重建比对）
     game3.requisition_points = state.requisition_points

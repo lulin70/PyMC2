@@ -60,7 +60,6 @@ from pymc2.presentation.tactical_hud import bake_minimap
 from pymc2.services.ai_commander import AiCommander
 from pymc2.services.battle_service import BattleService, create_m2_battle
 from pymc2.services.campaign_state import C_BILLS, CampaignState, start_campaign
-from pymc2.services.loot_service import collect_loot
 from pymc2.services.mission_chain import MissionChain, MissionDef, MissionResult
 from pymc2.services.mission_pak_builder import MissionPakBuildError, build_battle_from_mission_pak
 from pymc2.services.order_dispatcher import OrderDispatcher
@@ -974,10 +973,9 @@ def main(argv: Sequence[str] = ()) -> int:
                 return 0  # QUIT：直接退出，不做结算
             for message in context.messages:
                 print(f"   [战报] {message}")
-            result = chain.complete_mission(state, battle)
-            looted = collect_loot(state, battle, battle._rng)  # 2.19：结算期战利品逐台判定入库存
-            if looted:
-                print(f"   战利品入库：{'、'.join(looted)}")
+            result = chain.complete_mission(state, battle, rng=battle._rng)  # 2.19+D7：战利品入结算单一入口
+            if result.loot:
+                print(f"   战利品入库：{'、'.join(result.loot)}")
             _print_settlement(state, result)
             _show_settlement(game, *_settlement_overlay(state, result), clock)
             if not game.running:

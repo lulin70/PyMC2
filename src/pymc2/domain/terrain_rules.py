@@ -24,8 +24,11 @@ ROAD_COL = 25
 # 2.23 DOD：道路 tile 移动速度 ×1.25（96 → 120 px/s 基线）。
 ROAD_SPEED_MULTIPLIER = 1.25
 
-# pak terrainType 官方枚举（Vertex.h u32@24）：MC2 Shared Source 未文档化（W1 §1.4.2），
-# 逆向确认道路/水域/森林码前命中集为空——terrain_type 有值时不回退回退规则（优先级语义）。
+# pak terrainType 官方枚举（Vertex.h u32@24）：D4 dump 实证（docs/TECH_DEBT_TA_DUMP_20261206.md，
+# mc2_01+tut_01 双 pak）——terrain_type 不编码水域（水域=water 旗标位 u8@29，旗标优先已接线）、
+# 不编码森林（树对象 97.3% 落 tt=2）、道路码存疑（13/14/15/16/20 全聚机场铺装岛，无官方视觉
+# 参照不定码，宁缺勿错）。命中集保持空：terrain_type 有值时不回退回退规则（优先级语义）；
+# 人工对照定码后补常量即全链生效（U8/U21 monkeypatch 已锁优先级）。
 ROAD_TERRAIN_TYPES: frozenset[int] = frozenset()
 WATER_TERRAIN_TYPES: frozenset[int] = frozenset()
 FOREST_TERRAIN_TYPES: frozenset[int] = frozenset()

@@ -6,6 +6,8 @@ MC2 参照：logistics 层整备厂。规则口径：
   （名册机甲均由该模板构造，出厂分配精确还原；异构底盘会被重排到模板口径）。
 - hire：固定价购入新机甲（hull 100 中型底盘 + rookie 驾驶员），id 沿 px-NN 递增。
 - carryover：战斗副本的存活者状态序列化回写名册（rank/装甲携带），阵亡者移除。
+- 库存消费（T-A D7）：install_item 加装库存装备（同件扣一件、缺件拒绝）/
+  remove_item 卸下装备回库存——单向数据流（LootService→inventory 写入、本服务消费）。
 """
 
 from __future__ import annotations
@@ -13,16 +15,35 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 
-from pymc2.domain.entities.mech import Faction, Mech
+from pymc2.domain.entities.mech import Faction, Mech, Weapon
 from pymc2.domain.entities.mech_chassis import BodyPart, MechChassis
 from pymc2.domain.entities.pilot import Pilot
 from pymc2.services.battle_service import BattleService
-from pymc2.services.campaign_state import CampaignState, mech_from_dict, mech_to_dict
+from pymc2.services.campaign_state import (
+    PLAYER_MLASER,
+    PLAYER_PPC,
+    CampaignState,
+    mech_from_dict,
+    mech_to_dict,
+)
 
 REPAIR_RP_PER_INTEGRITY_POINT = 0.5
 HIRE_COST_RP = 40
 HIRE_HULL = 100
 ROSTER_UNIT_PREFIX = "px-"
+
+# 库存物品 → 武器规格目录（D7）：物品名 = 掉落武器名（loot_service 口径）；
+# 已知名对齐 campaign_state 起始口径，未知名回退 Mech 缺省 standard 同参。
+_INVENTORY_WEAPON_SPECS: dict[str, tuple[int, float, float]] = {
+    PLAYER_PPC[0]: (PLAYER_PPC[1], PLAYER_PPC[2], PLAYER_PPC[3]),
+    PLAYER_MLASER[0]: (PLAYER_MLASER[1], PLAYER_MLASER[2], PLAYER_MLASER[3]),
+}
+_FALLBACK_WEAPON_SPEC = (10, 400.0, 2.0)
+
+
+def _weapon_spec_for_item(item_id: str) -> tuple[int, float, float]:
+    """库存物品名 → 武器规格（damage/range/cooldown）；目录未知名回退缺省规格。"""
+    return _INVENTORY_WEAPON_SPECS.get(item_id, _FALLBACK_WEAPON_SPEC)
 
 
 class RefitService:
@@ -66,6 +87,40 @@ class RefitService:
         )
         state.roster.append(mech)
         return mech
+
+    def install_item(self, state: CampaignState, mech_id: str, item_id: str) -> bool:
+        """库存消费（D7）：名册机甲加装库存装备——同件存在则扣一件并挂载，不存在拒绝。
+
+        挂载 = chassis.mount_weapon（部位槽位口径，主武器 mech.weapon 不变——加装为
+        副武器）；物品名 → 武器规格查目录（未知名回退缺省规格）。未知机甲 / 库存缺件
+        → False（账本零副作用）。inventory 写入方仍为 LootService（单向数据流）。
+        """
+        mech = next((m for m in state.roster if m.id == mech_id), None)
+        if mech is None:
+            return False
+        if item_id not in state.inventory:
+            return False
+        damage, range_px, cooldown_s = _weapon_spec_for_item(item_id)
+        state.inventory.remove(item_id)  # 同件扣一件（首匹配）
+        mech.chassis.mount_weapon(Weapon(item_id, damage, range_px, cooldown_s))
+        return True
+
+    def remove_item(self, state: CampaignState, mech_id: str, item_id: str) -> bool:
+        """卸下装备回库存（D7）：按名移除首个非主武器挂载件并入库存；未挂载拒绝。
+
+        主武器（mech.weapon 实例）不参与卸下——出生配置口径；同件多挂时只卸一把。
+        未知机甲 / 未挂载 → False（账本零副作用）。
+        """
+        mech = next((m for m in state.roster if m.id == mech_id), None)
+        if mech is None:
+            return False
+        for slot in mech.chassis.slots.values():
+            for weapon in slot:
+                if weapon.name == item_id and weapon is not mech.weapon:
+                    slot.remove(weapon)
+                    state.inventory.append(item_id)
+                    return True
+        return False
 
     @staticmethod
     def carryover_survivors(state: CampaignState, battle: BattleService) -> list[str]:

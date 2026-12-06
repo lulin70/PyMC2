@@ -1,11 +1,17 @@
-"""salvage / refit 单测（M5）：折算口径、repair/hire RP 边界、幸存者携带回写。"""
+"""salvage / refit 单测（M5）：折算口径、repair/hire RP 边界、幸存者携带回写、库存消费。"""
 
 from __future__ import annotations
 
 from pymc2.domain.entities.mech import Faction, Mech
 from pymc2.domain.entities.mech_chassis import MechLocation
 from pymc2.services.battle_service import BattleService
-from pymc2.services.campaign_state import CampaignState, make_roster_mech, start_campaign
+from pymc2.services.campaign_state import (
+    CampaignState,
+    make_roster_mech,
+    mech_from_dict,
+    mech_to_dict,
+    start_campaign,
+)
 from pymc2.services.refit_service import HIRE_COST_RP, RefitService
 from pymc2.services.salvage_service import SALVAGE_BASE_RP, SalvageService
 
@@ -153,3 +159,52 @@ class TestCarryoverSurvivors:
         battle = _battle_with([state.roster[0], state.roster[1], Mech("ex-01", Faction.ENEMY, 0.0, 0.0)])
         assert RefitService().carryover_survivors(state, battle) == ["px-01", "px-02"]
         assert [m.id for m in state.roster] == ["px-01", "px-02"]  # 敌方不入名册
+
+
+class TestInventoryConsumption:
+    """D7 库存消费服务：install_item 扣件/缺件拒绝、remove_item 回库（单向数据流：
+    inventory 写入方仍为 LootService，本服务只消费）。"""
+
+    def test_install_deducts_inventory_and_mounts_secondary(self) -> None:
+        state = start_campaign()
+        state.inventory = ["mlaser"]
+        roster = state.roster[0]
+        assert RefitService().install_item(state, "px-01", "mlaser") is True
+        assert state.inventory == []  # 同件存在则扣一件
+        assert len(roster.weapons) == 2 and roster.weapon.name == "ppc"  # 主武器不变，加装副武器
+        assert roster.weapons[1].name == "mlaser" and roster.weapons[1].damage == 15  # 目录规格
+        restored = mech_from_dict(mech_to_dict(roster))  # D8：加装件随名册快照跨任务携带
+        assert len(restored.weapons) == 2
+
+    def test_install_rejected_when_item_missing(self) -> None:
+        state = start_campaign()
+        assert RefitService().install_item(state, "px-01", "gauss") is False  # 不存在拒绝
+        assert state.inventory == [] and len(state.roster[0].weapons) == 1  # 账本/挂载零副作用
+
+    def test_install_rejected_for_unknown_id(self) -> None:
+        state = start_campaign()
+        state.inventory = ["mlaser"]
+        assert RefitService().install_item(state, "px-99", "mlaser") is False
+        assert state.inventory == ["mlaser"]
+
+    def test_remove_returns_item_to_inventory(self) -> None:
+        state = start_campaign()
+        state.inventory = ["ppc"]
+        refit = RefitService()
+        assert refit.install_item(state, "px-01", "ppc") is True  # 同名副武器（主武器 ppc 保留）
+        assert refit.remove_item(state, "px-01", "ppc") is True
+        assert state.inventory == ["ppc"]  # 卸下回库存
+        assert len(state.roster[0].weapons) == 1 and state.roster[0].weapon.name == "ppc"  # 主武器保留
+
+    def test_remove_primary_only_mount_refused(self) -> None:
+        """主武器不参与卸下（出生配置口径）：仅主武器挂载该名时拒绝。"""
+        state = start_campaign()
+        assert RefitService().remove_item(state, "px-01", "ppc") is False
+        assert state.inventory == [] and len(state.roster[0].weapons) == 1
+
+    def test_remove_rejected_when_not_mounted_or_unknown(self) -> None:
+        state = start_campaign()
+        state.inventory = []
+        assert RefitService().remove_item(state, "px-01", "gauss") is False
+        assert RefitService().remove_item(state, "px-99", "ppc") is False
+        assert state.inventory == []

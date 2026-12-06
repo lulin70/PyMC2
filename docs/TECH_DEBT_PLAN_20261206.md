@@ -33,9 +33,19 @@
 
 | 批 | 状态 | 提交 |
 |---|---|---|
-| T-A | 进行中 | — |
+| T-A | 已完成（2026-12-06：D4 dump 实证不定码留痕 + D7 库存消费/结算入账 + D8 slots 入档；四门禁 1106 passed，截图子门禁零漂移） | 本地批次（未 commit） |
 | T-B | 待启动 | — |
+
+D4 收口口径（详见 docs/TECH_DEBT_TA_DUMP_20261206.md）：terrain_type 实证不承载水域/森林/
+道路语义——水域官方码 = water 旗标位（已驱动全链）；森林（树 97.3% 落 tt=2）与道路
+（13/14/15/16/20 全聚机场铺装岛）无 95%+ 可定码分布，按「宁缺勿错」留 dump 表待人工
+视觉对照；`*_TERRAIN_TYPES` 保持空集，补常量即全链生效（U8/U21 已锁优先级）。
+D7：RefitService.install_item/remove_item 库存消费（缺件拒绝）；complete_mission 增可选
+rng → salvage+reward+loot 单一结算入口（main 组合根已切换）；phase4 测试侧账本退役。
+D8：mech_to_dict 增 slots（缺键默认主武器，旧档零迁移）；副武器跨任务/快存快读延续断言。
 
 ## 5. 变更记录
 
 - 2026-12-06 初版：八条评估 + 两批立项 + rust-anything 调研结论留痕。
+- 2026-12-06 T-A 完成留痕：D4 dump 结论（不定码待人工）+ D7/D8 落点与门禁记录；存量
+  1094 零语义改动（phase4 账本改造为语义等价替换 + D8 断言增量），全量 1106 passed。

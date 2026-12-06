@@ -15,6 +15,7 @@ import pytest
 
 import pymc2.services.loot_service as loot_module
 from pymc2.domain.entities.mech import TILE_SIZE_PX, Faction, Mech, Weapon
+from pymc2.domain.entities.mech_chassis import MechLocation
 from pymc2.domain.systems.ballistic import resolve_shot
 from pymc2.domain.terrain_rules import (
     FOREST_COVER_MULTIPLIER,
@@ -225,6 +226,33 @@ class TestMissionChainThreeMissions:
             assert state.mission_index == index + 1  # 指针串行推进
         assert not chain.has_next(state)
         assert len(state.roster) == 2  # 幸存者携带回写（零损失名册原样）
+
+
+class TestSettlementLootCentralization:
+    """D7 结算入账服务化：salvage+reward+loot 集中 complete_mission 单一入口（勿散在
+    视图/测试层）；rng 沿 LootService 强制注入口径，缺省 None 不收（存量调用零改动）。"""
+
+    def _cleared_battle(self, state: CampaignState) -> BattleService:
+        """m1 编制 + 敌全灭战局（结算输入；CT 打穿全毁，残骸有余量 → salvage > 0）。"""
+        battle = MissionChain().start_mission(state, rng=random.Random(1))
+        for unit in list(battle.mechs.values()):
+            if unit.faction is Faction.ENEMY:
+                unit.apply_damage(MechLocation.CT, 27.0)
+        return battle
+
+    def test_complete_mission_with_rng_collects_loot_into_result_and_inventory(self) -> None:
+        state = start_campaign()
+        battle = self._cleared_battle(state)
+        result = MissionChain().complete_mission(state, battle, rng=_FixedRng(0.1))
+        assert result.loot == ["mlaser"] and state.inventory == ["mlaser"]  # 0.1 < 30% 掉落
+        assert result.rp_salvage > 0 and result.rp_reward == 25  # salvage+reward 同入口入账
+        assert state.mission_index == 1
+
+    def test_complete_mission_without_rng_keeps_loot_empty(self) -> None:
+        state = start_campaign()
+        battle = self._cleared_battle(state)
+        result = MissionChain().complete_mission(state, battle)
+        assert result.loot == [] and state.inventory == []  # 缺省不收：库存零副作用
 
 
 class TestCBillsDisplayMapping:
