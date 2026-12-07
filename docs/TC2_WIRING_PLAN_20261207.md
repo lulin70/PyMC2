@@ -44,8 +44,22 @@
 
 ## 5. 执行记录（S4-S6 回写）
 
-（待执行）
+- **S4 实现**：`MC2AssetPack.preload_mech_frames(kinds, size_px)`（逐 kind 触发静态+walk 全量
+  bake，缺失路径零副作用）+ `Renderer.preload_mech_frames` 委托（无包零操作）+ 组合根接线
+  （create_game 无条件调用；_quickload 读档增援族同惯例预热）。单测 6 例
+  （tests/unit/test_tc2_preload.py：缓存命中 <5ms / 全矩阵命中 / 缺失 noop / Renderer 委托双态 /
+  真资产 FR-3 全桶完整性 skipif）。四门禁全绿 1121 passed（=1115+6），W5/W7/W9 像素钉零扰动。
+- **S5 验收**：E2E 5 例全绿（tests/e2e/test_tc2_wiring.py，真实包 = 生产 _load_asset_pack 同源；
+  40 单位首帧 ≤33ms 断言通过 + madcatwalk/thorwalk bake 落位断言）。
+  **目检抓到 2 缺陷并修复**（再次印证断言≠复刻）：
+  ① **walk 帧灰色无细节**：walk bake 贴图键 `madcatwalkrgb` 不存在且无回退 → 静态帧有贴图
+  而 walk 帧纯材质灰块。修复：贴图键回退基础 stem（`madcatwalk` → `madcatrgb`，与静态帧同源）。
+  ② **iso 构局不入镜**：px-01 tile 西置在 cam(0,0) 东半带视界外。修复：iso 用例东移
+  （(16,9)/(23,9)，W9 E4 先例）。复目检 4 张（top/iso × 移动/静止）全过：
+  官方纹理细节/迈步姿态/脚影/名牌血条/面板 HUD 全部符合。
+- **S6 收口**：提交推送 + CI 盯守（回写 commit/CI 链接）。
 
 ## 6. 变更记录
 
 - 2026-12-07 初版：S1 实证推翻「从零接线」预估——命中链已通，范围收窄为预热消卡顿 + 目检收口。
+- 2026-12-07 S5：目检缺陷 2 项修复（walk 贴图基础 stem 回退 / iso 构局东移）；§5 执行记录回写。

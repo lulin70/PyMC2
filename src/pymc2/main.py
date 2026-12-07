@@ -273,6 +273,9 @@ def create_game(
         # 不阻挡移动不参与命中，对齐让路协商语义。无资产包时保持原状零改动。
         occupied = {mech.tile for mech in game.service.mechs.values()}
         game.renderer.set_decorations(plan_decorations(occupied))
+    # T-C2 官方帧预热（FC：lazy bake ~200ms/族 → 战前一次性前置，首帧零卡顿；
+    # 无资产包零操作，资产缺失输出不变）。renderer 委托内部判空，此处无条件调用。
+    game.renderer.preload_mech_frames(sorted(mech.id for mech in battle.mechs.values()))
     return game
 
 
@@ -486,6 +489,8 @@ def _quickload(game: Game) -> None:
     game.mech_lab = None  # lab 状态闭包引用旧 service 单位，重置防悬空
     game.pilot_panel = None  # W8 面板槽位闭包同理重置（读档后重建）
     game.renderer.rebuild_terrain(game.service.elevation)
+    # T-C2：读档增援可能引入 create_game 未见的机甲族 → 同惯例预热（缓存命中近零开销）。
+    game.renderer.preload_mech_frames(sorted(game.service.mechs))
     update_camera(game)
     print("[PyMC2] 战局已读取")
 

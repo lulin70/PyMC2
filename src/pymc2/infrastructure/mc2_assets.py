@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -669,6 +670,16 @@ class MC2AssetPack:
         self._ase_walk_scaled[cache_key] = frame
         return frame
 
+    def preload_mech_frames(self, kinds: Iterable[str], size_px: int) -> None:
+        """T-C2：白名单机甲战前预热官方帧（lazy bake ~200ms/族 → 初始化一次性前置）。
+
+        逐一触发静态朝向帧 + walk 相位帧 bake（首次调用即完成全量 16 桶 × 8 相位
+        烘焙与预渲染，后续帧循环全走缓存）；无资产/解析失败路径恒 None——预热零
+        副作用不抛错（D7 回退语义不变，资产缺失环境输出与未预热恒等）。"""
+        for kind in kinds:
+            self.scaled_mech_heading_sprite(kind, 0, size_px)
+            self.scaled_mech_walk_sprite(kind, 0, 0, size_px)
+
     def _ase_walk_phase_set(self, stem: str) -> tuple[tuple[pygame.Surface, ...], ...] | None:
         """walk stem → 相位 × 16 朝向原生帧（lazy 解析 + bake + 预渲染，负缓存驻留）。
 
@@ -689,6 +700,11 @@ class MC2AssetPack:
                 groups = bake_walk_mesh_phases(scene)
                 if groups is not None:
                     texture = self._sprites.get(stem + MECH_ASE_TEXTURE_SUFFIX)
+                    if texture is None and stem.endswith(ASE_WALK_STEM_SUFFIX):
+                        # T-C2 目检缺陷修复（uat_tc2 移动灰色无细节块）：walk stem 无
+                        # 专属贴图（madcatwalkrgb 不存在）→ 回退基础 stem 贴图
+                        # （madcatrgb，与静态朝向帧同源）。
+                        texture = self._sprites.get(stem[: -len(ASE_WALK_STEM_SUFFIX)] + MECH_ASE_TEXTURE_SUFFIX)
                     phases = tuple(
                         render_heading_frames(
                             AseScene(

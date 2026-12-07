@@ -27,7 +27,7 @@ from __future__ import annotations
 import hashlib
 import math
 import random
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
 import pygame
@@ -1908,6 +1908,14 @@ class Renderer:
         ):
             return True
         return self._assets.scaled_mech_heading_sprite(unit.id, unit.heading, MECH_SPRITE_PX) is not None
+
+    def preload_mech_frames(self, kinds: Iterable[str]) -> None:
+        """T-C2：战前预热官方帧（lazy bake ~200ms/族 → 组合根初始化一次性前置）。
+
+        委托资产包逐 kind 触发静态朝向 + walk 相位全量 bake；无资产包零操作，
+        资产缺失恒 None——预热前后渲染输出不变（D7 回退语义）。"""
+        if self._assets is not None:
+            self._assets.preload_mech_frames(kinds, MECH_SPRITE_PX)
 
     def _draw_decorations(self, cam_x: float, cam_y: float) -> None:
         """环境点缀（Wave V1）：非道路空 tile 的树/房精灵，画在地形之上、机甲之下。
