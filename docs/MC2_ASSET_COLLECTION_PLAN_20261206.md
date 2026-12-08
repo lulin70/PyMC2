@@ -55,9 +55,23 @@ A1 落地 → T-C1/T-C3/T-C4（均只依赖批 A1）→ T-C2（依赖批 A2 白�
 ## 4. 执行记录
 
 - 2026-12-06：全树取证完成（fetch origin --depth=1 成功；Data/ 全目录树可列）；TGL/Effects 体积估算与批 A1 拉取进行中。
+- **2026-12-07~08 全量收割完成（17664/17664 零缺失，1.6G）**。通道故障链与解法（留痕）：
+  1. HTTPS 直连 github.com 被选择性干扰（TCP 通/TLS 后 Empty reply）→ 慢速硬扛仅收割 ~55%；
+  2. codeload 整仓 zip 6 次全败（~1GB 流式无断点续传，链路撑不住单流）；
+  3. **promisor 远端切 SSH**（`remote set-url git@…`，push 通道同源稳定）→ lazy fetch 恢复；
+  4. 长 SSH 会话 ~30min 被掐（Missions 大批 3554/3725 后断）→ **v5 短批次收割**（300 文件/批 ≈3min/会话 + 3 次重试）→ 清零；
+  5. `git checkout -- .` 修复 164 个截断写入（含个别 blob SSH 补拉）→ dirty 仅剩 2 untracked
+     （Storm.fit 历史残留 + master.zip 已删除）。
+- **终值 inventory**：TGL 7638（ase 2947 全齐 / Fall+Hit 399 / crater 20 / scorch 4 / cursor 21）、
+  Missions 3738、Textures 1396、Objects 1242、Art 663、Sound 1807、Movies 32、MCLib 498；
+  磁盘 1.6G（.git pack + 工作树双计口径）。»¶体积估算对账：预估 450-550MB（TGL 子集口径），
+  实际全仓 1.6G——差额为 Missions/Sound/MCLib/GameOS/Code 等非 TGL 内容（当时取证未覆盖）。
+- **接线影响**：T-C1/T-C2/T-C3/T-C4 所需资产全部就位；T-C2 已收口（见 TC2_WIRING_PLAN_20261207）；
+  白名单接线原则维持（拉取全量 ≠ 接线全量）。
 
 ## 5. 变更记录
 
 - 2026-12-06 初版：D3 清单 × 远程可得性取证；水面认知修正；分批收集方案。
 - 2026-12-06：§2 白名单口径定稿（全 TGL 450-550MB 不全拉，批 A1 50-60MB）；§3 扩充为 T-C1~T-C4 详细任务清单（范围/落点/步骤/DOD/工作量）。
 - 2026-12-06：用户裁定全量 <1GB 可全拉——§2 改全量拉取口径（批 A1/A2 取消）；§3 接线仍按白名单防渲染膨胀；修复第 1 行意外字符。
+- 2026-12-08：§4 全量收割完成回写（17664/17664、1.6G、通道故障链 5 步留痕、终值 inventory）。
