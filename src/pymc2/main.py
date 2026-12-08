@@ -258,6 +258,8 @@ def create_game(
         requisition_points=requisition_points,
     )
     game.service.dispatcher = game.dispatcher
+    # T-C5：AudioBus 官方音效资产注入（惰性首触发时 sfx_index 取 wav；None=合成恒等）。
+    game.audio.set_asset_pack(asset_pack)
     # W7 表现接线（D5/D6）：combat_hook 同帧双分发 + 粒子层注入渲染尾段
     # （池空时零 blit → 默认渲染输出与存量逐字节一致，含 top 回归钉）。
     _bind_combat_hook(game)

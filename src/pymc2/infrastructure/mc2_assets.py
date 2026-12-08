@@ -478,6 +478,9 @@ class MC2AssetPack:
         self._move_cursor_base: pygame.Surface | None = None
         self._move_cursor_loaded = False
         self._move_cursor_scaled: dict[int, pygame.Surface | None] = {}
+        # T-C5 官方音效：Data/Sound 根层 *.wav 索引（stem(lower) → Path，lazy 扫描；
+        # Music/Pilots 子目录排除——音乐/语音不入战斗 SFX 池）。
+        self._sfx_index: dict[str, Path] | None = None
         self._ground_pools: dict[str, tuple[pygame.Surface, ...]] = {}
         self._ground_scaled_cache: dict[tuple[str, int, int], pygame.Surface | None] = {}
         self._env_resolve_cache: dict[str, pygame.Surface | None] = {}
@@ -938,6 +941,22 @@ class MC2AssetPack:
         if area.width <= 0 or area.height <= 0:
             return None
         return sheet.subsurface(area)
+
+    def sfx_index(self) -> dict[str, Path]:
+        """T-C5 官方音效索引：``Data/Sound`` 根层 ``*.wav``（stem 小写 → Path，lazy 扫描）。
+
+        只索引根层（Music/Pilots 子目录为音乐/语音，不入战斗 SFX 池——留痕）；
+        大小写混排官方名（``sfx_ac20_fire.wav``/``sfx_ping3.WAV``）统一小写键。
+        返回内部字典引用（消费方只读）。"""
+        if self._sfx_index is None:
+            directory = self.root / "Data" / "Sound"
+            index: dict[str, Path] = {}
+            if directory.is_dir():
+                for path in sorted(directory.iterdir()):
+                    if path.is_file() and path.suffix.lower() == ".wav":
+                        index[path.stem.lower()] = path
+            self._sfx_index = index
+        return self._sfx_index
 
     def _ase_frame_set(self, stem: str) -> tuple[pygame.Surface, ...] | None:
         """stem → 16 朝向原生帧（lazy 解析 + 预渲染，结果/负缓存均驻留）。"""

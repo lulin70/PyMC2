@@ -107,6 +107,20 @@
   1140+7=1147 passed。目检：黑白抖动箭头 + 右缘青色锥块（图集格内官方本貌）双投影干净
   无镶边；T-B 断言口径留痕——差分探针替代 `_MOVE_MARKER_COLOR` 探针（官方帧颜色不同源），
   帧宽口径 4-40px（32px 格内美术包络）。SIM102/F401 门禁抓获修复。
+- **T-C5 官方音效接线 ✅（2026-12-08）**：映射表 `SFX_EVENT_FILES`（audio.py 模块留痕，
+  7 key 全实测在池）——`fire:ppc→sfx_ppc_fire_combo / fire:mlaser→sfx_lazer_fire(rate) /
+  fire:autocannon→sfx_ac5_fire / fire:standard→sfx_mgun_fire（ac2 无 fire 变体，轻机炮
+  语义最近）/ impact_hit→sfx_ac2_mechhit / impact_miss→sfx_explo_britedebris2（官方无
+  dirt 专属音，脆性碎屑语义最近）/ destroy→sfx_mech_explodes2（HeloExplode 为载具语义）。
+  实现：pack `sfx_index()`（Data/Sound 根层 424 wav stem 小写 → Path lazy 索引；
+  Music/Pilots 子目录排除——音乐/语音不入战斗池）+ AudioBus `set_asset_pack`（create_game
+  组合根注入）+ `_load_official_sounds`（mixer 就绪后 `Sound(file=)` 装载，单文件损坏跳过）
+  + `play_event`（官方 key 优先 → D7 合成回退链恒等：hit→explosion/miss→hit/destroy→
+  explosion）。SDL dummy 音频可就绪（enabled=True 静默播放不炸）；U20 降级路径不破
+  （pack 注入同测）。测试：单测 6 例（索引/映射一致性钉/官方装载/纯合成口径/路由 fake
+  sink/mixer 失败降级）+ E2E 2 例（真实开火链 fire:ppc 装载 + 无 pack 纯合成）。1147+9
+  =1156 passed。存量 U18（fake sink 回退链）零改动全绿。E2E 勘漏 2 处：fire_at 收 id
+  非 Unit 对象；敌方 dispatcher 同帧还击 → 弹丸 ≥1 口径。
 
 ## 5. 变更记录
 
@@ -117,3 +131,4 @@
 - 2026-12-08：**T-C5 官方音效纳入**（用户裁定，Use Skill: devsquad）——§1 清单加音效行、§3 加 T-C5 任务与排序更新；按项目生命周期压缩模板串行推进 T-C1 → T-C3 → T-C4 → T-C5。
 - 2026-12-08：§4 回写 T-C3 收口（官方 Scorch overlay + 1140 passed 基线）。
 - 2026-12-08：§4 回写 T-C4 收口（官方 Cursor0 光标帧 + 容差色键 + 1147 passed 基线）；下一项 T-C5 音效。
+- 2026-12-08：§4 回写 T-C5 收口（官方音效映射 7 key + 合成回退恒等 + 1156 passed 基线）。**T-C 波四项接线全部完成** → 下一步资产级视觉/音频全面验收波。
