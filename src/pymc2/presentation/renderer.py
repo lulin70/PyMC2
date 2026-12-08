@@ -1812,34 +1812,43 @@ class Renderer:
         )
 
     def _draw_fall_unit(self, unit: Mech, sx: int, sy: int, half: int, ratio: float, progress: float) -> None:
-        """2.20 Fall 倒地合成（progress 0→1）：机体旋转 FALL_ROTATION_DEG×progress +
-        高度沉降 FALL_SINK_PX×progress。mesh_render 帧/静态卡精灵路径=整面旋转
-        blit（精灵轮廓非对称，旋转可辨）；程序化路径=阵营色方块绕底部角点旋转
-        （W9 D4：中心旋转对方块不可辨，改绕机体底右角点倾倒 + 接地尘土）。
-        收口（falling=False）后落回存量残骸分支。"""
+        """2.20 Fall 倒地合成（progress 0→1）：T-C1 官方 FallForward 帧优先（bake 8
+        相位按进度选帧，官方帧自带姿态无需旋转；高度沉降与存量路径同口径叠加）；
+        未命中回退存量路径——机体旋转 FALL_ROTATION_DEG×progress + 高程沉降
+        FALL_SINK_PX×progress（精灵路径整面旋转 blit；程序化路径=阵营色方块绕
+        底部角点旋转，W9 D4）。收口（falling=False）后落回存量残骸分支。"""
         angle = FALL_ROTATION_DEG * progress
         sink = round(FALL_SINK_PX * progress)
-        sprite = self._unit_sprite(unit, ratio)
-        if sprite is not None:
-            rotated = pygame.transform.rotate(sprite, angle)
-            self.screen.blit(rotated, rotated.get_rect(center=(sx, sy + sink)))
-            pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, rotated.get_rect(center=(sx, sy + sink)), 2)
+        fall_sprite = (
+            None
+            if self._assets is None
+            else self._assets.scaled_mech_fall_sprite(unit.id, unit.heading, progress, MECH_SPRITE_PX)
+        )
+        if fall_sprite is not None:
+            self.screen.blit(fall_sprite, fall_sprite.get_rect(center=(sx, sy + sink)))
+            pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, fall_sprite.get_rect(center=(sx, sy + sink)), 2)
         else:
-            # 程序化路径（W9 D4）：四角绕机体底右角点旋转（视觉逆时针倾倒，0°=
-            # 站立原位、90°=躺倒于角点西侧），高度沉降随进度叠加。
-            pivot_x, pivot_y = sx + half, sy + half + sink
-            rad = math.radians(angle)
-            cos_a, sin_a = math.cos(rad), math.sin(rad)
-            corners = []
-            for lx, ly in ((-2 * half, -2 * half), (0, -2 * half), (0, 0), (-2 * half, 0)):
-                corners.append(
-                    (
-                        pivot_x + round(lx * cos_a + ly * sin_a),
-                        pivot_y + round(-lx * sin_a + ly * cos_a),
+            sprite = self._unit_sprite(unit, ratio)
+            if sprite is not None:
+                rotated = pygame.transform.rotate(sprite, angle)
+                self.screen.blit(rotated, rotated.get_rect(center=(sx, sy + sink)))
+                pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, rotated.get_rect(center=(sx, sy + sink)), 2)
+            else:
+                # 程序化路径（W9 D4）：四角绕机体底右角点旋转（视觉逆时针倾倒，0°=
+                # 站立原位、90°=躺倒于角点西侧），高度沉降随进度叠加。
+                pivot_x, pivot_y = sx + half, sy + half + sink
+                rad = math.radians(angle)
+                cos_a, sin_a = math.cos(rad), math.sin(rad)
+                corners = []
+                for lx, ly in ((-2 * half, -2 * half), (0, -2 * half), (0, 0), (-2 * half, 0)):
+                    corners.append(
+                        (
+                            pivot_x + round(lx * cos_a + ly * sin_a),
+                            pivot_y + round(-lx * sin_a + ly * cos_a),
+                        )
                     )
-                )
-            pygame.draw.polygon(self.screen, _FACTION_COLORS[unit.faction], corners)
-            pygame.draw.polygon(self.screen, _MECH_BORDER_COLOR, corners, 2)
+                pygame.draw.polygon(self.screen, _FACTION_COLORS[unit.faction], corners)
+                pygame.draw.polygon(self.screen, _MECH_BORDER_COLOR, corners, 2)
         # 接地尘土（W9 D4）：倒地临近收口时在机体落点撒一小簇尘土（一发）。
         if progress >= FALL_DUST_PROGRESS:
             self._spawn_fall_dust(unit)

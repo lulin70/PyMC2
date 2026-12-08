@@ -161,6 +161,7 @@ ASE_FRAME_CANVAS_PX = 128
 MECH_ASE_TEXTURE_SUFFIX = "rgb"
 # W5 行走动画：walk stem 命名 = 静态 stem + 后缀；烘焙 stem 上限（内存预算，D7）。
 ASE_WALK_STEM_SUFFIX = "walk"
+ASE_FALL_FORWARD_SUFFIX = "fallforward"  # T-C1：官方前向倒地动画 stem（Backward 需方向字段，暂不接——留痕 §3）
 ASE_WALK_MAX_STEMS = 8
 
 # Wave V3 UI 面板：buttonlayout1280.fit（相对 Data/ 的布局定义路径）与解析参数。
@@ -431,6 +432,10 @@ class MC2AssetPack:
         self._ase_walk_phases: dict[str, tuple[tuple[pygame.Surface, ...], ...] | None] = {}
         self._ase_walk_scaled: dict[tuple[str, int, int, int], pygame.Surface | None] = {}
         self._walk_stems_baked: set[str] = set()  # 已烘焙 walk stem（上限计数，D7）
+        # T-C1 官方倒地动画：缓存结构与 walk 同构（FallForward stem，8 相位=倒地进度步）。
+        self._ase_fall_phases: dict[str, tuple[tuple[pygame.Surface, ...], ...] | None] = {}
+        self._ase_fall_scaled: dict[tuple[str, int, int, int], pygame.Surface | None] = {}
+        self._fall_stems_baked: set[str] = set()
         self._ground_pools: dict[str, tuple[pygame.Surface, ...]] = {}
         self._ground_scaled_cache: dict[tuple[str, int, int], pygame.Surface | None] = {}
         self._env_resolve_cache: dict[str, pygame.Surface | None] = {}
@@ -673,12 +678,13 @@ class MC2AssetPack:
     def preload_mech_frames(self, kinds: Iterable[str], size_px: int) -> None:
         """T-C2：白名单机甲战前预热官方帧（lazy bake ~200ms/族 → 初始化一次性前置）。
 
-        逐一触发静态朝向帧 + walk 相位帧 bake（首次调用即完成全量 16 桶 × 8 相位
-        烘焙与预渲染，后续帧循环全走缓存）；无资产/解析失败路径恒 None——预热零
-        副作用不抛错（D7 回退语义不变，资产缺失环境输出与未预热恒等）。"""
+        逐一触发静态朝向帧 + walk 相位帧 + FallForward 倒地帧 bake（首次调用即完成
+        全量 16 桶 × 8 相位烘焙与预渲染，后续帧循环全走缓存）；无资产/解析失败路径
+        恒 None——预热零副作用不抛错（D7 回退语义不变，资产缺失环境输出与未预热恒等）。"""
         for kind in kinds:
             self.scaled_mech_heading_sprite(kind, 0, size_px)
             self.scaled_mech_walk_sprite(kind, 0, 0, size_px)
+            self.scaled_mech_fall_sprite(kind, 0, 0.0, size_px)
 
     def _ase_walk_phase_set(self, stem: str) -> tuple[tuple[pygame.Surface, ...], ...] | None:
         """walk stem → 相位 × 16 朝向原生帧（lazy 解析 + bake + 预渲染，负缓存驻留）。
@@ -724,6 +730,84 @@ class MC2AssetPack:
         if phases is not None:
             self._walk_stems_baked.add(stem)
         self._ase_walk_phases[stem] = phases
+        return phases
+
+    def scaled_mech_fall_sprite(
+        self, chassis_kind: str, heading: int, progress: float, size_px: int
+    ) -> pygame.Surface | None:
+        """T-C1 官方倒地动画：机甲 kind + 朝向桶 + 倒地进度（0→1）→ 官方 FallForward 帧。
+
+        命中链同 walk：``Data/TGL/<stem>FallForward.ase`` CONTROL 轨迹 → bake 8 相位
+        （相位 0=基准站姿 → 7=终态躺倒，进度端点精确映射 round(progress×7)）→
+        render_heading_frames 预渲染 16 朝向。未命中（无文件/解析失败/超 stem 上限）
+        → None，渲染层回退程序化倾倒（W9 现行为恒等）。缓存三级与 walk 同构。"""
+        key = chassis_kind.strip().lower()
+        if not key or progress < 0.0 or progress > 1.0:
+            return None
+        phase = min(round(progress * (WALK_PHASE_COUNT - 1)), WALK_PHASE_COUNT - 1)
+        cache_key = (key, heading, phase, size_px)
+        if cache_key in self._ase_fall_scaled:
+            return self._ase_fall_scaled[cache_key]
+        frame: pygame.Surface | None = None
+        for name in _sprite_name_candidates(key):
+            phases = self._ase_fall_phase_set(name + ASE_FALL_FORWARD_SUFFIX)
+            if phases is not None:
+                native = nearest_heading_frame(phases[phase], heading)
+                if native is None:  # 相位帧集非空时不可达（空帧集防御）
+                    continue
+                frame = (
+                    pygame.transform.smoothscale(native, (size_px, size_px))
+                    if native.get_size() != (size_px, size_px)
+                    else native
+                )
+                break
+        self._ase_fall_scaled[cache_key] = frame
+        return frame
+
+    def _ase_fall_phase_set(self, stem: str) -> tuple[tuple[pygame.Surface, ...], ...] | None:
+        """FallForward stem → 8 相位 × 16 朝向原生帧（lazy 解析 + bake + 预渲染）。
+
+        bake_walk_mesh_phases 与 walk 共用（Fall 轨迹同为 CONTROL 轨道，PoC 实证
+        MadcatFallForward/Backward/HitFront 均产出 8×20 网格组）；stem 上限同
+        ASE_WALK_MAX_STEMS，超限负缓存 → None（D7 内存预算，回退程序化倾倒）。"""
+        cached = self._ase_fall_phases.get(stem)
+        if cached is not None:
+            return cached
+        if stem in self._ase_fall_phases:
+            return None  # 已负缓存（无文件 / 静态场景 / 解析失败 / 超限）
+        if stem not in self._fall_stems_baked and len(self._fall_stems_baked) >= ASE_WALK_MAX_STEMS:
+            self._ase_fall_phases[stem] = None  # 超限负缓存（D7 内存预算）
+            return None
+        phases: tuple[tuple[pygame.Surface, ...], ...] | None = None
+        ase_path = self._find_ase(stem)
+        if ase_path is not None:
+            try:
+                scene = parse_ase(ase_path)
+                groups = bake_walk_mesh_phases(scene)
+                if groups is not None:
+                    texture = self._sprites.get(stem + MECH_ASE_TEXTURE_SUFFIX)
+                    if texture is None and stem.endswith(ASE_FALL_FORWARD_SUFFIX):
+                        # walk 先例（T-C2 目检缺陷）：Fall stem 无专属贴图 → 回退基础 stem 贴图。
+                        texture = self._sprites.get(stem[: -len(ASE_FALL_FORWARD_SUFFIX)] + MECH_ASE_TEXTURE_SUFFIX)
+                    phases = tuple(
+                        render_heading_frames(
+                            AseScene(
+                                nodes=group, material_diffuses=scene.material_diffuses, frame_count=scene.frame_count
+                            ),
+                            texture,
+                            ASE_FRAME_CANVAS_PX,
+                        )
+                        for group in groups
+                    )
+            except (AseParseError, OSError, ValueError):  # 单文件损坏跳过 → 回退程序化倾倒
+                phases = None
+            if phases is not None and (
+                len(phases) != WALK_PHASE_COUNT or any(len(frames) != HEADING_STEPS for frames in phases)
+            ):
+                phases = None  # 相位/朝向不全按未命中处理（选帧需全量网格）
+        if phases is not None:
+            self._fall_stems_baked.add(stem)
+        self._ase_fall_phases[stem] = phases
         return phases
 
     def _ase_frame_set(self, stem: str) -> tuple[pygame.Surface, ...] | None:

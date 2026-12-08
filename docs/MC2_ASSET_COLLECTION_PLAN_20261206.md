@@ -75,6 +75,16 @@
   实际全仓 1.6G——差额为 Missions/Sound/MCLib/GameOS/Code 等非 TGL 内容（当时取证未覆盖）。
 - **接线影响**：T-C1/T-C2/T-C3/T-C4 所需资产全部就位；T-C2 已收口（见 TC2_WIRING_PLAN_20261207）；
   白名单接线原则维持（拉取全量 ≠ 接线全量）。
+- **T-C1 收口（2026-12-08）**：官方 FallForward 倒地动画接线完成。PoC 实证 Fall/Hit 文件与 walk
+  CONTROL 轨道同构——bake_walk_mesh_phases 零改动复用（无需扩 ase_parser，§3 预估范围收窄）。
+  实现：`scaled_mech_fall_sprite`（进度 0→1 端点精确映射 8 相位 + 16 桶选帧，缓存三级同构，
+  贴图回退基础 stem 沿 T-C2 先例）+ `_draw_fall_unit` 官方帧优先（自带姿态免旋转，沉降同口径）
+  + preload 扩 fall warm。测试：单测 6 例 + E2E 3 例（含真资产 8×16 全桶完整性）。1126+9=1135 passed。
+  **E2E 目检勘漏 2 处**：① 漏 `fall_enabled=True` → 直接残骸分支（灰方块非 fall 帧，W9 e4_2
+  先例注入）② 未播种 rng → 击毁链不确定（StaticRng 同款）。修复后双投影目检过：官方纹理帧 +
+  火焰，倾倒姿态可见。**资产内容留痕**：UrbanMechFallForward 幅度仅 27°（14 样本），Madcat 达
+  6.1 rad 全翻滚（59 样本）——视觉幅度差异为官方资产本貌，非接线缺陷；FallBackward 需方向
+  字段暂不接（§3 留痕）。
 
 ## 5. 变更记录
 
