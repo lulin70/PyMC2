@@ -93,6 +93,20 @@
   互补。测试：单测 3 例（确定性选图/池空回退/损坏跳过）+ E2E 2 例（top/iso，`elevation.crater`
   直接触发留痕，skipif 无真资产）。1135+5=1140 passed。目检：top 3×3 留痕带每 tile 一枚烟熏斑
   形态随 seed 差异；iso 随透视放大与地形纹理同口径。ruff F401（未用 pytest import）门禁抓获修复。
+- **T-C4 官方移动光标接线 ✅（2026-12-08）**：`move_cursor_frame(size_px)`（mc2_assets）——
+  `Data/Art/cursors.fit` [Cursor0]（walk 语义）段 `parse_fit_sections` 复用解析，图集优先
+  `<FileName>a` 变体（实测 Cursor0 格 base 版空、a 版有美术——引擎优先 a 口径），UV 取块
+  32×32 → smoothscale → **洋红容差色键（键控在缩放后）**。两类实测缺陷与修法留痕：
+  ① 图集透明语义由洋红底色承载（RGB 255,0,255，alpha 通道全 0 无效），混色边（亮
+  (183,90,225)/暗 (74,0,74) 系）需容差判定（r/b 双高且 g < min·0.75，白/黑/青/暗蓝美术
+  取证保持）；② 键前缩放把透明像素洋红 RGB 混入美术边缘（未预乘 alpha 经典镶边，
+  128px 帧 pinkish=1363）→ 键控移到缩放后 pinkish=0。renderer `_draw_move_marker` 官方帧
+  优先（居中 blit + `_unit_depth_scale` 深度缩放，`_MOVE_CURSOR_FRAME_PX=32` 基准），
+  缺失回退 T-B 角框（恒等，存量 test_tb_tech_debt 5 例不动全绿）。测试：单测 5 例
+  （真资产帧/多尺寸缓存/缺失回退/官方帧差分探针/iso 近大远小）+ E2E 2 例（top/iso 截图）。
+  1140+7=1147 passed。目检：黑白抖动箭头 + 右缘青色锥块（图集格内官方本貌）双投影干净
+  无镶边；T-B 断言口径留痕——差分探针替代 `_MOVE_MARKER_COLOR` 探针（官方帧颜色不同源），
+  帧宽口径 4-40px（32px 格内美术包络）。SIM102/F401 门禁抓获修复。
 
 ## 5. 变更记录
 
@@ -102,3 +116,4 @@
 - 2026-12-08：§4 全量收割完成回写（17664/17664、1.6G、通道故障链 5 步留痕、终值 inventory）。
 - 2026-12-08：**T-C5 官方音效纳入**（用户裁定，Use Skill: devsquad）——§1 清单加音效行、§3 加 T-C5 任务与排序更新；按项目生命周期压缩模板串行推进 T-C1 → T-C3 → T-C4 → T-C5。
 - 2026-12-08：§4 回写 T-C3 收口（官方 Scorch overlay + 1140 passed 基线）。
+- 2026-12-08：§4 回写 T-C4 收口（官方 Cursor0 光标帧 + 容差色键 + 1147 passed 基线）；下一项 T-C5 音效。

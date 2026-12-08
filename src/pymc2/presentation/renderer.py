@@ -242,6 +242,9 @@ _MOVE_MARKER_ARM_PX = 5
 _MOVE_MARKER_HEAD_PX = 4
 _MOVE_MARKER_MIN_HALF_PX = 3
 _MOVE_MARKER_MIN_ARM_PX = 2
+# T-C4 官方光标帧基准：cursors.fit Cursor0 格 32×32（帧内美术 ≈ 角框 20px 同语义
+# 跨度）；iso 深度缩放同源 _unit_depth_scale（units/装饰先例），缺失回退角框。
+_MOVE_CURSOR_FRAME_PX = 32
 _ATTACK_MARK_COLOR = (255, 96, 64)
 _PROJECTILE_COLOR = (255, 230, 120)
 # P2 武器三分类弹丸分色（BALLISTIC 保持存量色；ENERGY 青色圆点；MISSILE 橙色方形弹体）。
@@ -1973,13 +1976,18 @@ class Renderer:
         self.screen.blit(label, (center_x - label.get_width() // 2, top - 12))
 
     def _draw_move_marker(self, target: tuple[float, float], cam_x: float, cam_y: float) -> None:
-        """移动目的地光标（T-B D1）：目标点四角框 + 中心下指箭头（MC2 原版移动指示
-        程序化近似——原版移动指示为目标点光标（角框/箭头族），官方帧缺失走程序化
-        路径（D3 同口径留痕）；替代 W4 存量叉形图标）。iso 深度透视缩放（装饰/
-        单位同源 _unit_depth_scale，水域足迹先例）；top 投影恒基准尺寸（depth=1）。"""
+        """移动目的地光标（T-B D1 → T-C4 官方帧）：cursors.fit Cursor0（walk）帧优先
+        （洋红色键透明，居中 blit 免锚点）；缺失回退 T-B 程序化角框+箭头（恒等）。
+        iso 深度透视缩放（装饰/单位同源 _unit_depth_scale，水域足迹先例）；top 投影
+        恒基准尺寸（depth=1）。"""
         sx, sy = self.world_to_screen(target[0], target[1], cam_x, cam_y)
         sy -= self._elev_offset(self._tile_of_px(target[0], target[1]), target[1], cam_y)  # P1-A：目标 tile 高程
         scale = self._unit_depth_scale(target[1], cam_y)
+        if self._assets is not None:
+            frame = self._assets.move_cursor_frame(max(4, round(_MOVE_CURSOR_FRAME_PX * scale)))
+            if frame is not None:
+                self.screen.blit(frame, frame.get_rect(center=(sx, sy)))
+                return
         half = max(_MOVE_MARKER_MIN_HALF_PX, round(_MOVE_MARKER_BASE_PX / 2 * scale))
         arm = max(_MOVE_MARKER_MIN_ARM_PX, round(_MOVE_MARKER_ARM_PX * scale))
         color = _MOVE_MARKER_COLOR

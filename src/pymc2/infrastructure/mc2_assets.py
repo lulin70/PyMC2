@@ -173,6 +173,14 @@ _BUTTON_STATIC_PREFIX = "Static"
 _DROPTEAM_FIRST = "Static10"  # 首个 dropteam palette（选中机甲槽位锚点）
 _DROPTEAM_SECOND = "Static11"  # 相邻槽位（推算 stride）
 
+# T-C4 官方光标：cursors.fit（相对 Data/）目标点光标段 + 图集色键口径。
+# 官方 12 个 Cursors1-6[a].tga 图集透明用洋红色键（RGB 255,0,255，alpha 通道全 0
+# 无效），美术在 ``a`` 变体（Cursor0 格 base 版为空、a 版有美术——引擎优先 a 变体）。
+CURSORS_FIT_RELPATH = Path("Art/cursors.fit")
+MOVE_CURSOR_SECTION_KEY = "Cursor0"  # walk 目标点光标（fit 注释语义：// walk）
+MOVE_CURSOR_CHROMA_KEY = (255, 0, 255)
+MOVE_CURSOR_SHEET_ALPHA_SUFFIX = "a"
+
 
 @dataclass(frozen=True)
 class PanelPiece:
@@ -375,6 +383,32 @@ def _derive_biome_frames(path: Path) -> tuple[pygame.Surface, ...]:
     return tuple(frames)
 
 
+def _is_chroma_magenta(r: int, g: int, b: int) -> bool:
+    """洋红系判定（容差色键）：纯键色 + 抗锯齿混色边（白/黑/青美术 × 洋红底）。
+
+    实测 Cursor0 格混色两类：亮边（183,90,225)/(192,79,229) 与暗边 (74,0,74)/
+    (138,2,140)/(107,3,111)——r/b 双高且 g 显著压低即洋红轴。官方美术保持性取证：
+    白 (228,228,228) g 比率不满足、黑 r 低、青 (149,232,255)/(106,167,249) g 高、
+    暗蓝 (97,74,133) g=74>min*0.75=72.75 保持（边界 1px，断言钉住）。"""
+    return r > 60 and b > 60 and g < min(r, b) * 0.75
+
+
+def _chroma_keyed_surface(surface: pygame.Surface) -> pygame.Surface:
+    """洋红色键提取：洋红系（含混色边）→ 全透明，其余像素 → 不透明（T-C4 官方光标
+    图集）。Cursors1-6[a].tga 的 alpha 通道全 0 无效，透明语义由洋红底色承载；逐像素
+    RGBA 重建（128×128 单次 lazy 加载，字节遍历毫秒级）。无显示面环境安全。"""
+    raw = bytearray(pygame.image.tobytes(surface, "RGBA"))
+    for index in range(0, len(raw), 4):
+        if _is_chroma_magenta(raw[index], raw[index + 1], raw[index + 2]):
+            raw[index + 3] = 0
+        else:
+            raw[index + 3] = 255
+    keyed = pygame.image.frombytes(bytes(raw), surface.get_size(), "RGBA")
+    if pygame.display.get_surface() is not None:
+        keyed = keyed.convert_alpha()
+    return keyed
+
+
 def _load_surface(path: Path, *, opaque: bool = False) -> pygame.Surface | None:
     """PIL 读 TGA → pygame RGBA Surface（有显示面时 convert_alpha 提速）；损坏文件跳过。
 
@@ -439,6 +473,11 @@ class MC2AssetPack:
         # T-C3 官方烧灼 overlay：Scorch0000-0002 RGBA 64×64 池（lazy 扫描）+ 尺寸缓存。
         self._crater_overlays: list[pygame.Surface] | None = None
         self._crater_overlay_scaled: dict[tuple[int, int], pygame.Surface] = {}
+        # T-C4 官方光标：walk 目标点帧（cursors.fit Cursor0 UV 取块 + 洋红色键，lazy 单帧）
+        # + 尺寸缩放缓存（None 占位 = 解析失败恒等回退）。
+        self._move_cursor_base: pygame.Surface | None = None
+        self._move_cursor_loaded = False
+        self._move_cursor_scaled: dict[int, pygame.Surface | None] = {}
         self._ground_pools: dict[str, tuple[pygame.Surface, ...]] = {}
         self._ground_scaled_cache: dict[tuple[str, int, int], pygame.Surface | None] = {}
         self._env_resolve_cache: dict[str, pygame.Surface | None] = {}
@@ -836,6 +875,69 @@ class MC2AssetPack:
             cached = pygame.transform.smoothscale(overlays[key[0]], (size_px, size_px))
             self._crater_overlay_scaled[key] = cached
         return cached
+
+    def move_cursor_frame(self, size_px: int) -> pygame.Surface | None:
+        """T-C4 官方目标点光标帧：``Data/Art/cursors.fit`` [Cursor0]（walk 语义）段
+        UV 取块 → smoothscale → 洋红色键提取（键控在缩放后：图集透明像素 RGB 仍
+        携带洋红，先缩放会把键色混入美术边缘——未预乘 alpha 经典镶边；后键控让
+        混色边随键删除）。图集优先 ``<FileName>a`` 变体（美术实测所在），base 回退；
+        fit 缺失/段缺失/图集零命中 → None（渲染层回退程序化角框，输出恒等）。"""
+        if size_px <= 0:
+            return None
+        cached = self._move_cursor_scaled.get(size_px)
+        if cached is not None or (size_px in self._move_cursor_scaled):
+            return cached
+        base = self._move_cursor_base
+        if not self._move_cursor_loaded:
+            self._move_cursor_base = base = self._load_move_cursor()
+            self._move_cursor_loaded = True
+        scaled: pygame.Surface | None = None
+        if base is not None:
+            scaled = _chroma_keyed_surface(pygame.transform.smoothscale(base, (size_px, size_px)))
+        self._move_cursor_scaled[size_px] = scaled
+        return scaled
+
+    def _load_move_cursor(self) -> pygame.Surface | None:
+        """cursors.fit [Cursor0] → 原始图集 UV 块（不透明、键前态）；任一环节缺失 → None。
+
+        fit 解析复用 parse_fit_sections（``[Cursor\\d+]`` 段名兼容既有段正则）；
+        l/st 键：FileName/UNormal/VNormal/UWidth/VHeight（HotSpot 为鼠标指针语义，
+        目标点标记居中 blit 不消费）。图集 alpha 通道全 0 无效 → opaque 强制置 255
+        （色键在缩放后由 _chroma_keyed_surface 承载透明语义）。"""
+        fit_path = self.root / "Data" / CURSORS_FIT_RELPATH
+        if not fit_path.is_file():
+            return None
+        section = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace")).get(
+            MOVE_CURSOR_SECTION_KEY
+        )
+        if section is None:
+            return None
+        file_name = section.get("FileName")
+        if not isinstance(file_name, str):
+            return None
+        stem = file_name.lower().removesuffix(".tga")
+        atlas_dir = self.root / "Data" / ART_DIR
+        sheet: pygame.Surface | None = None
+        for candidate in (stem + MOVE_CURSOR_SHEET_ALPHA_SUFFIX, stem):
+            path = atlas_dir / f"{candidate}.tga"
+            if not path.is_file():
+                continue
+            sheet = _load_surface(path, opaque=True)
+            if sheet is not None:
+                break
+        if sheet is None:
+            return None
+        u, v = section.get("UNormal", 0), section.get("VNormal", 0)
+        width = section.get("UWidth", section.get("Width"))
+        height = section.get("VHeight", section.get("Height"))
+        if not isinstance(u, int) or not isinstance(v, int):
+            return None
+        if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+            return None
+        area = pygame.Rect(u, v, width, height).clip(pygame.Rect(0, 0, sheet.get_width(), sheet.get_height()))
+        if area.width <= 0 or area.height <= 0:
+            return None
+        return sheet.subsurface(area)
 
     def _ase_frame_set(self, stem: str) -> tuple[pygame.Surface, ...] | None:
         """stem → 16 朝向原生帧（lazy 解析 + 预渲染，结果/负缓存均驻留）。"""
