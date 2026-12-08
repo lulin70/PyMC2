@@ -722,6 +722,13 @@ class Renderer:
                 band = min(2, int(t * 3))
             rim = self._crater_rim_edges(tile, crater_tiles)
             blit(self._crater_overlay_surface(band, depth, rim), top.topleft, special_flags=pygame.BLEND_RGB_SUB)
+            # T-C3 官方烧灼纹理叠加（Scorch RGBA alpha 烟熏，渐变压暗之上互补——官方
+            # 痕迹 + 坑深几何双层语义）；seed 由 tile 坐标确定性派生（禁随机源先例）。
+            # 无资产/未命中零 blit → 输出与存量恒等（回退口径）。
+            if self._assets is not None:
+                overlay = self._assets.crater_overlay((tile_x * 2654435761 ^ tile_y * 40503) & 0x7FFFFFFF, TILE_SIZE_PX)
+                if overlay is not None:
+                    blit(overlay, top.topleft)
 
     @staticmethod
     def _cross_neighbors(tile: tuple[int, int]) -> tuple[tuple[int, int], ...]:

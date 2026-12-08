@@ -436,6 +436,9 @@ class MC2AssetPack:
         self._ase_fall_phases: dict[str, tuple[tuple[pygame.Surface, ...], ...] | None] = {}
         self._ase_fall_scaled: dict[tuple[str, int, int, int], pygame.Surface | None] = {}
         self._fall_stems_baked: set[str] = set()
+        # T-C3 官方烧灼 overlay：Scorch0000-0002 RGBA 64×64 池（lazy 扫描）+ 尺寸缓存。
+        self._crater_overlays: list[pygame.Surface] | None = None
+        self._crater_overlay_scaled: dict[tuple[int, int], pygame.Surface] = {}
         self._ground_pools: dict[str, tuple[pygame.Surface, ...]] = {}
         self._ground_scaled_cache: dict[tuple[str, int, int], pygame.Surface | None] = {}
         self._env_resolve_cache: dict[str, pygame.Surface | None] = {}
@@ -809,6 +812,30 @@ class MC2AssetPack:
             self._fall_stems_baked.add(stem)
         self._ase_fall_phases[stem] = phases
         return phases
+
+    def crater_overlay(self, seed: int, size_px: int) -> pygame.Surface | None:
+        """T-C3 官方烧灼 overlay：``Data/Textures/64Overlays/Scorch*.tga``（RGBA 64×64
+        半透明烟熏，官方设计即 alpha 叠加口径）。seed 确定性池选（渲染端 tile 派生，
+        禁随机源先例）+ smoothscale 到 tile 尺寸；无资产/解析失败 → None（渲染层
+        回退存量渐变，输出恒等）。"""
+        overlays = self._crater_overlays
+        if overlays is None:
+            directory = self.root / "Data" / "Textures" / "64Overlays"
+            pooled: list[pygame.Surface] = []
+            if directory.is_dir():
+                for path in sorted(directory.glob("Scorch*.tga")):
+                    surface = _load_surface(path, opaque=False)
+                    if surface is not None:
+                        pooled.append(surface)
+            self._crater_overlays = overlays = pooled
+        if not overlays:
+            return None
+        key = (seed % len(overlays), size_px)
+        cached = self._crater_overlay_scaled.get(key)
+        if cached is None:
+            cached = pygame.transform.smoothscale(overlays[key[0]], (size_px, size_px))
+            self._crater_overlay_scaled[key] = cached
+        return cached
 
     def _ase_frame_set(self, stem: str) -> tuple[pygame.Surface, ...] | None:
         """stem → 16 朝向原生帧（lazy 解析 + 预渲染，结果/负缓存均驻留）。"""

@@ -85,6 +85,14 @@
   火焰，倾倒姿态可见。**资产内容留痕**：UrbanMechFallForward 幅度仅 27°（14 样本），Madcat 达
   6.1 rad 全翻滚（59 样本）——视觉幅度差异为官方资产本貌，非接线缺陷；FallBackward 需方向
   字段暂不接（§3 留痕）。
+- **T-C3 官方烧灼 overlay 接线 ✅（2026-12-08）**：`crater_overlay(seed, size_px)`（mc2_assets）——
+  lazy 扫 `Data/Textures/64Overlays/Scorch*.tga` 官方池（RGBA 64×64，RGB≈(27,25,24)，alpha 44-72
+  半透明烟熏，官方设计即 alpha 叠加），`key=(seed % len(overlays), size_px)` smoothscale 缓存；
+  损坏文件跳过、池空/无 pack 回退 None（渐变恒等，DOD）。renderer `_apply_crater_overlays`
+  渐变 SUB blit 后按 tile 确定性 seed（`x*2654435761 ^ y*40503`）alpha 叠加官方斑——与渐变压暗
+  互补。测试：单测 3 例（确定性选图/池空回退/损坏跳过）+ E2E 2 例（top/iso，`elevation.crater`
+  直接触发留痕，skipif 无真资产）。1135+5=1140 passed。目检：top 3×3 留痕带每 tile 一枚烟熏斑
+  形态随 seed 差异；iso 随透视放大与地形纹理同口径。ruff F401（未用 pytest import）门禁抓获修复。
 
 ## 5. 变更记录
 
@@ -93,3 +101,4 @@
 - 2026-12-06：用户裁定全量 <1GB 可全拉——§2 改全量拉取口径（批 A1/A2 取消）；§3 接线仍按白名单防渲染膨胀；修复第 1 行意外字符。
 - 2026-12-08：§4 全量收割完成回写（17664/17664、1.6G、通道故障链 5 步留痕、终值 inventory）。
 - 2026-12-08：**T-C5 官方音效纳入**（用户裁定，Use Skill: devsquad）——§1 清单加音效行、§3 加 T-C5 任务与排序更新；按项目生命周期压缩模板串行推进 T-C1 → T-C3 → T-C4 → T-C5。
+- 2026-12-08：§4 回写 T-C3 收口（官方 Scorch overlay + 1140 passed 基线）。
