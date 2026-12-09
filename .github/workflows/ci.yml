@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # T3-0：GL 渲染测试软渲染栈（mesa EGL/OSMesa → moderngl standalone context；
+      # 不可用环境测试自动 skipif——设计 §7 风险对策）。
+      - name: Install mesa software GL
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libosmesa6
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

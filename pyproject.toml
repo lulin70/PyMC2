@@ -9,6 +9,8 @@ description = "Python MechCommander 2 tactical gameplay reimplementation (learni
 requires-python = ">=3.12"
 dependencies = [
     "pygame-ce>=2.5",
+    "moderngl>=5.10",
+    "numpy>=2.0",
 ]
 
 [project.optional-dependencies]
