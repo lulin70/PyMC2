@@ -1,0 +1,98 @@
+# PyMC2 真 3D 渲染设计（T3 波）—— 2026-12-09
+
+> 状态：设计定稿，待用户批准后进入实施（DevSquad P2/P3 产物）。
+> 用户裁决：2026-12-09 选定路径 A（真 3D 全场景重写），取代此前 2.5D 深化方案（B-S/B-R）。
+> 规范：官方资产零入库；ASD-STE100；四门禁全绿；文档先行万事留痕。
+
+## 1. 目标与范围
+
+以 OpenGL（moderngl）重写表现层场景渲染，对齐 MC2 原版渲染本质：
+
+| 项 | 现状（2.5D） | 真 3D 目标 |
+|---|---|---|
+| 地形 | 行带透视 + tile 级 terrace 位移（坡面离散） | 顶点级连续高程网格（坡面天然连续，观察 ② 根治） |
+| 相机 | yaw 固定 0 解析透视 | 完整 yaw/pitch/alt/FOV 矩阵管线，连续旋转（观察 ① 根治） |
+| 机甲 | ASE 网格预烘焙精灵 blit | ASE 网格直绘（实时朝向/相位） |
+| 水面 | 半透明叠加近似 | 全局 waterElevation 平面（原版语义，观察 ③ 根治） |
+
+非目标：光照阴影系统首版从简（方向光 + 环境光）；改动不涉及 domain/services 逻辑层。
+
+## 2. 源码考证依据（官方源码本地实证，~/.pymc2/mc2-assets）
+
+- **相机**：`MCLib/Camera.h/.cpp`——`worldToCameraMatrix` + `worldToClip` 完整矩阵管线；
+  `projectionAngle=30`、`cameraRotation` 连续任意角（±180 归一）、`rotateLeft/Right(rotationInc)`
+  （键位 `SHIFT+←/→` + 鼠标边缘连续，`Code/missiongui.cpp` L236/L2585）；`usePerspective`
+  运行时切换透视/平行（CTRL+ALT+P）；`tiltUp/Down` pitch 可调；`cameraAltitude` 缩放语义。
+- **地形**：`MCLib/Terrain.h`——顶点级网格（`vertexList`、`worldUnitsPerVertex=128`、
+  `setVertexHeight/getVertexHeight`、20×20 顶点 block 分块）；`MLR_Terrain2` 渲染库；
+  `waterElevation` 全局水面平面；3 级 LOD。
+- **数据源**：官方 pak 地形包 32B/顶点（f32 高程）——[mission_pak.py](../PyMC2/src/pymc2/infrastructure/mission_pak.py)
+  已解析顶点级高程（41×41），渲染端现降级为 tile 级 int，本波恢复顶点语义。
+- **机甲网格**：[ase_parser.py](../PyMC2/src/pymc2/infrastructure/ase_parser.py) 已产出
+  `AseMeshNode(vertices/faces/uvs/face_uvs)` + `AseAnimation`（CONTROL 轨迹）+
+  `material_diffuses`；**无 `*BITMAP` 解析** → 贴图沿用 `stem+"rgb"` 约定（W5/P4 实证口径）。
+
+## 3. 技术选型
+
+- **moderngl + numpy**（新增依赖，pyproject 收编）：场景层 GPU 渲染。
+- **pygame-ce 保留**：窗口（`OPENGL` flag）、事件/输入、AudioBus、时钟。
+- **HUD 策略**：2D HUD 离屏 Surface → 每帧/脏区上传纹理 → GL 正交叠加（v1 全量上传
+  3.5MB/帧 @60fps ≈ 210MB/s 可接受；v2 优化脏区）。
+- **macOS 兼容**：M1 上限 OpenGL 4.1（Metal 转译）——moderngl modern API 在 4.1 内可用；
+  不引入 4.2+ 特性。CI（ubuntu）用 mesa llvmpipe 软渲染（T3-0 前置验证，不可行则渲染
+  测试 skipif、CI 只跑逻辑层）。
+
+## 4. 架构分层（回归安全核心）
+
+```
+presentation/
+  renderer.py      # 经典 2.5D 渲染器：零改动保留（1158 回归钉锚定）
+  renderer3d.py    # 新增：真 3D 渲染器（同 Renderer 协议接口：render/world_to_screen/
+                   #   screen_to_world/双投影参数），scene3d 子模块承接网格/纹理/管线
+main.py            # create_game 增 projection="true3d"（或渲染器注入参数）——默认值
+                   #   保持 "top"/"isometric" 全量恒等
+domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设计 §1 依赖方向不变式）
+```
+
+- **双渲染器并存**：经典 2.5D 永久保留（低配/回归基线/对照），真 3D 为可选模式。
+- **接口对齐**：renderer3d 实现 Renderer 同名公开接口，`main.py` 组合根按 projection
+  分派——战斗逻辑层对渲染实现无感知。
+- **相机**：`presentation/camera3d.py` 复刻 MC2 Camera 语义（源码对照实现：矩阵管线、
+  连续 yaw、tilt、zoom=alt、perspective/parallel 双模式）；CameraController 语义扩展。
+
+## 5. 分阶段实施（每阶段四门禁 + 目检 + 留痕 + 提交）
+
+| 阶段 | 内容 | DOD | 量级 |
+|---|---|---|---|
+| **T3-0** | 依赖安装（moderngl/numpy）；GL 上下文骨架（pygame OPENGL + moderngl）；clear 色渲染；CI 软渲染验证 | 空场景 60fps；CI 决策留痕（mesa 可行/skipif） | 0.5 天 |
+| **T3-1** | 相机（Camera 语义复刻）+ 顶点级高程地形网格（41×41，pak f32/tile 级派生）+ 官方地面纹理图集 + 连续坡面 | 同布局 2D/3D 并排截图目检；framebuffer readback 断言；slope 连续断言（相邻 tile 顶点共享） | 2-3 天 |
+| **T3-2** | 机甲 ASE 网格直绘（stem+rgb 贴图）、16 朝向实时旋转、walk 相位（CONTROL 轨迹采样）、Fall 姿态 | 与预烘焙帧并排对照目检；朝向 16 桶断言 | 3-4 天 |
+| **T3-3** | 效果层：crater Scorch decal、弹丸/粒子 billboard、waterElevation 水面平面、光标/标记 decal | T-C3/T-C4 观感 3D 版目检；水域平面与地形相交断言 | 2-3 天 |
+| **T3-4** | HUD 纹理叠加 + 输入（SHIFT+←/→ 旋转、tilt、zoom、minimap 视锥） | 全键位 E2E；HUD 面板像素钉 | 1-2 天 |
+| **T3-5** | 验收波：3D 全特性同框（对照 acceptance E2E 同构战局）+ 2D/3D 并排 + 用户人工终审 | 终审清单逐项通过 | 1 天 |
+
+合计 ≈ 2.5-3 周（串行；T3-1 与 T3-2 可部分并行）。
+
+## 6. 回归策略
+
+1. **经典模式零改动**：renderer.py 及其 1158 测试全量保留——任何阶段四门禁不绿即回退。
+2. **3D 测试独立**：新测试文件（unit/e2e 分离），像素探针改为 framebuffer readback
+   （`moderngl` fbo read → pygame Surface → 既有断言风格沿用）。
+3. **对照验收**：同构战局 2D/3D 并排截图（布局确定性相同），目检 + 用户终审。
+4. **CI**：T3-0 裁决后固化（mesa 软渲染全量跑 / 渲染测试本地取证 + CI skipif）。
+
+## 7. 风险与对策
+
+| 风险 | 对策 |
+|---|---|
+| CI 无 GPU | mesa llvmpipe 前置验证（T3-0）；不可行 → 渲染断言 skipif + 本地取证留痕 |
+| ase_parser 无 BITMAP | 沿用 stem+rgb 贴图约定（W5/P4 实证）；远期池：`*BITMAP` 解析 |
+| HUD 每帧上传带宽 | v1 全量（预算内）；v2 脏区/纹理缓存 |
+| OpenGL 4.1 上限 | 仅用 4.1 内 API；不依赖 compute shader 等 4.2+ 特性 |
+| walk 相位轨迹语义 | CONTROL 轨迹采样先 PoC（W5 bake 实证 8 相位先例）；失配回退现有相位口径 |
+| 量级失控 | 每阶段独立可交付可回退；任一阶段卡死 → 该阶段产物留痕，不影响经典模式 |
+
+## 8. 变更记录
+
+- 2026-12-09 初版：用户裁决路径 A；源码考证（Camera/Terrain/pak 顶点高程）+ 技术选型 +
+  分阶段计划定稿。
