@@ -102,3 +102,17 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   glcontext 不容忍 backend='default'/None——无参 standalone 首选 + egl/osmesa 具名链；
   moderngl 5.13 无 clear_color 属性与 Framebuffer.blit）；CI mesa 软渲染裁决成立
   （GL 3 例实跑通过）；基线 1161（1158 经典 + 3 GL）。
+* 2026-12-09 T3-1 收口：Camera3D（yaw 连续 ±180 归一/pitch 钳制 15..80/zoom=alt
+  钳制/水平 FOV 40°锚定；up = right×look 叉积——首版 -sin_y·sin_p 写法 up·look≠0
+  非正交，投影 y 偏出屏，留痕）+ TerrainMesh 顶点级高程网格（十字核平滑 + 角点
+  均值与 2D 渲染器同式；height_at 双线性）+ 官方纹理（biome grass 裁块 + cement_1
+  道路，双纹理分批 draw 规避图集 REPEAT/CLAMP 冲突）+ Lambert 方向光（0.55/0.45）。
+  实测坑留痕：moderngl 5.13 `vertex_array` kwarg 为 `index_buffer` 且 numpy 数组
+  不自动包装 Buffer（顶点/索引须显式 `ctx.buffer`）；0-tile 子集空 Buffer 报错
+  （跳过建 VAO）；部分 backend 默认态剔除开启（`disable(CULL_FACE|DEPTH_TEST)`
+  显式状态）；**索引 corner 块步长 bug**（tiles² 步长 × 子集分块 = 越界错配，乱
+  三角形铺屏成条带——POINTS/纯色纹理/UV 编码纹理/法线上色四步二分定位，步长改
+  子集 count 修复 + 单测回归钉）；纹理 mipmap + GL_LINEAR_MIPMAP_LINEAR（掠射角
+  缩小采样）。E2E：uat_t31 3D 地形截图 + 2D/3D 同布局并排（丘陵/道路/台地位置
+  一致；2D 土黄 vs 3D 草绿色调差异留痕观察）。基线 1176（1158 经典 + 18 T3 系），
+  四门禁全绿。

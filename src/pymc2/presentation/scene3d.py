@@ -1,11 +1,15 @@
-"""真 3D 场景渲染骨架（T3 波，docs/TRUE3D_DESIGN_20261209.md §4/T3-0）。
+"""真 3D 场景渲染（T3 波，docs/TRUE3D_DESIGN_20261209.md §4）。
 
 moderngl 场景层 + pygame-ce 窗口/输入/音频保留（设计 §3 技术选型）；经典 2.5D
-renderer.py 零改动并存（回归锚定）。本模块 T3-0 仅交付上下文获取与清屏管线：
+renderer.py 零改动并存（回归锚定）。
 
-- ``GLScene.create``：pygame OPENGL 窗口上下文优先（真实视频驱动），失败回退
-  standalone（CI llvmpipe/EGL 软渲染），全败 → None（优雅降级，AudioBus 先例）；
-- 渲染主循环消费：``render_frame``（清屏 + 后续阶段挂载地形/机甲/效果管线）。
+- ``GLScene``：上下文获取（T3-0）——pygame OPENGL 窗口优先（真实视频驱动），失败
+  回退 standalone（CI llvmpipe/EGL 软渲染），全败 → None（优雅降级，AudioBus 先例）；
+- ``TerrainMesh``（T3-1）：顶点级连续高程网格（41×41 顶点 = 相邻 4 tile 平滑高程
+  均值，与 2D ``_corner_elevation`` 同语义——2D/3D 观感对齐锚点）；坡面连续 =
+  网格天然属性（设计 §1 目标）；``height_at`` 双线性采样（相机贴地/单位摆放消费）；
+- 地形管线（T3-1）：官方纹理（biome grass 裁块 + cement 道路）+ Lambert 方向光
+  （环境光 0.55 + 漫反射 0.45，首版从简——设计 §1 非目标）。
 
 OpenGL 4.1 上限（macOS/Metal 转译）：仅用 4.1 内 API（设计 §7 风险对策）。
 """
@@ -15,11 +19,55 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+import numpy as np
+
+from pymc2.domain.elevation import ElevationGrid
+
 if TYPE_CHECKING:
     import moderngl as _moderngl
     import pygame
 
-CLEAR_COLOR = (0.16, 0.25, 0.14, 1.0)  # 清屏底色（草绿基调，T3-1 地形接管前占位）
+    from pymc2.presentation.camera3d import Camera3D
+
+CLEAR_COLOR = (0.16, 0.25, 0.14, 1.0)  # 清屏底色（草绿基调，地形接管前占位）
+
+TERRAIN_TILE_PX = 32  # tile 世界边长（逻辑层 TILE_SIZE_PX 口径；避免 domain 导入链）
+ELEVATION_STEP_PX = 16.0  # 1 高程级世界高（renderer.py 同常量，浮点口径）
+TERRAIN_LIGHT_DIR = (0.35, 0.5, 0.78)  # 方向光（首版固定太阳；归一化在 shader 内做）
+TERRAIN_AMBIENT = 0.55
+TERRAIN_DIFFUSE = 0.45
+
+_TERRAIN_VERTEX_SHADER = """
+#version 330
+in vec3 in_position;
+in vec3 in_normal;
+in vec2 in_uv;
+uniform mat4 u_mvp;
+out vec2 v_uv;
+out vec3 v_normal;
+void main() {
+    v_uv = in_uv;
+    v_normal = in_normal;
+    gl_Position = u_mvp * vec4(in_position, 1.0);
+}
+"""
+
+_TERRAIN_FRAGMENT_SHADER = """
+#version 330
+in vec2 v_uv;
+in vec3 v_normal;
+uniform sampler2D u_texture;
+uniform vec3 u_light_dir;
+uniform float u_ambient;
+uniform float u_diffuse;
+out vec4 frag_color;
+void main() {
+    vec3 normal = normalize(v_normal);
+    float lambert = max(dot(normal, normalize(u_light_dir)), 0.0);
+    vec3 tex = texture(u_texture, v_uv).rgb;
+    frag_color = vec4(tex * (u_ambient + u_diffuse * lambert), 1.0);
+}
+"""
 
 
 def _video_driver() -> str:
@@ -34,6 +82,7 @@ class GLScene:
         self.ctx = ctx  # moderngl.Context（运行时局部导入；mypy 走 TYPE_CHECKING 类型）
         self.size = size
         self.standalone = standalone
+        self._terrain: _TerrainBatch | None = None  # T3-1 地形批（upload_terrain 注入）
         ctx.viewport = (0, 0, size[0], size[1])
         # standalone（CI/无头）无 screen 默认帧缓冲 → 离屏 FBO 承载渲染与 readback；
         # 真实窗口路径直绘 screen（moderngl 5.13 无 Framebuffer.blit——API 实测留痕）。
@@ -75,6 +124,96 @@ class GLScene:
                 return None
         return cls(ctx, size, standalone=standalone)
 
+    # ---------------------------------------------------------------- 纹理
+
+    def create_texture_from_surface(self, surface: object) -> _moderngl.Texture:
+        """pygame Surface → GL 纹理（RGB、翻转 Y——GL 原点左下；REPEAT 支持平铺）。"""
+        import pygame
+
+        assert isinstance(surface, pygame.Surface)
+        rgba = pygame.image.tobytes(surface.convert_alpha(), "RGBA")
+        np_rgba = np.frombuffer(rgba, dtype=np.uint8).reshape(surface.get_height(), surface.get_width(), 4)
+        flipped = np.flipud(np_rgba).copy()  # GL 纹理原点左下
+        texture = self.ctx.texture((surface.get_width(), surface.get_height()), 4, flipped.tobytes())
+        texture.repeat_x = texture.repeat_y = True  # 地形平铺（T3-1 grass/cement 口径）
+        # mipmap + 三线性：掠射角缩小采样无 mipmap → moiré 条带伪影（实测留痕）
+        texture.build_mipmaps()
+        texture.filter = (0x2703, 0x2703)  # GL_LINEAR_MIPMAP_LINEAR / GL_LINEAR_MIPMAP_LINEAR
+        return texture
+
+    # ---------------------------------------------------------------- 地形管线
+
+    def upload_terrain(
+        self,
+        mesh: TerrainMesh,
+        grass_surface: object,
+        road_surface: object,
+    ) -> None:
+        """地形纹理 + 网格 VAO 上传（T3-1：草地/道路双纹理分批 draw——图集拼接的
+        REPEAT/CLAMP 冲突规避；每 tile UV 0..1 单纹理平铺）。"""
+        grass = self.create_texture_from_surface(grass_surface)
+        road = self.create_texture_from_surface(road_surface)
+        program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_TERRAIN_FRAGMENT_SHADER)
+        grass_vao = self._build_tile_vao(program, mesh, road=False)
+        # 0-tile 子集跳过建 VAO（GL Buffer 不允许空——实测留痕）。
+        road_vao = self._build_tile_vao(program, mesh, road=True) if mesh.tile_count(road=True) else None
+        self._terrain = _TerrainBatch(
+            program=program,
+            grass_vao=grass_vao,
+            road_vao=road_vao,
+            grass_texture=grass,
+            road_texture=road,
+            grass_tile_count=mesh.tile_count(road=False),
+            road_tile_count=mesh.tile_count(road=True),
+        )
+
+    def _build_tile_vao(self, program: _moderngl.Program, mesh: TerrainMesh, *, road: bool) -> _moderngl.VertexArray:
+        """单纹理 tile 集 VAO（road=True 取道路 tile 子集；顶点数据网格级共享）。"""
+        positions = mesh.quad_positions(road=road)
+        normals = mesh.quad_normals(road=road)
+        uvs = mesh.quad_uvs(road=road)
+        # 本版 moderngl 的 _vertex_array 不自动包装 numpy 数组（实测 AttributeError.mglo）
+        # → 顶点/索引统一显式建 Buffer。
+        vao = self.ctx.vertex_array(
+            program,
+            [
+                (self.ctx.buffer(positions), "3f", "in_position"),
+                (self.ctx.buffer(normals), "3f", "in_normal"),
+                (self.ctx.buffer(uvs), "2f", "in_uv"),
+            ],
+            index_buffer=self.ctx.buffer(mesh.quad_indices(road=road)),
+        )
+        return vao
+
+    def render_terrain(self, camera: Camera3D) -> None:
+        """地形绘制（T3-1：mvp = proj×view；Lambert 方向光；未上传零操作）。"""
+        batch = self._terrain
+        if batch is None:
+            return
+        import moderngl
+
+        # 显式状态：关剔除/深度（部分 backend 驱动默认态不可假设——POINTS 探针实证
+        # 三角形全被剔除，本地 Metal 4.1 转译栈留痕；moderngl 无 SCISSOR_TEST 常量）。
+        self.ctx.disable(moderngl.CULL_FACE | moderngl.DEPTH_TEST)
+        mvp = camera.proj_matrix() @ camera.view_matrix()
+        # mypy：Program.__getitem__ 返回 Uniform 联合类型 → isinstance 收窄（stub 口径）
+        u_mvp = batch.program["u_mvp"]
+        assert isinstance(u_mvp, moderngl.Uniform)
+        u_mvp.write(mvp.T.astype(np.float32).tobytes())  # column-major 上传口径
+        for name, value in (
+            ("u_light_dir", TERRAIN_LIGHT_DIR),
+            ("u_ambient", TERRAIN_AMBIENT),
+            ("u_diffuse", TERRAIN_DIFFUSE),
+        ):
+            uniform = batch.program[name]
+            assert isinstance(uniform, moderngl.Uniform)
+            uniform.value = value
+        batch.grass_texture.use(0)
+        batch.grass_vao.render(self.ctx.TRIANGLES, vertices=batch.grass_tile_count * 6)
+        if batch.road_vao is not None:  # 0-tile 道路子集（无道路任务图）跳过
+            batch.road_texture.use(0)
+            batch.road_vao.render(self.ctx.TRIANGLES, vertices=batch.road_tile_count * 6)
+
     def render_frame(self) -> None:
         """T3-0 清屏帧（T3-1 起挂载相机/地形管线；耗时钉 <16ms/帧 @60fps 预算）。
 
@@ -93,3 +232,167 @@ class GLScene:
         self.ctx.viewport = (0, 0, size[0], size[1])
         self._fbo.release()
         self._fbo = self.ctx.simple_framebuffer(size, components=4)
+
+
+class TerrainMesh:
+    """顶点级连续高程网格（T3-1）：41×41 顶点高 + 40×40 tile quad（pos/normal/uv/index）。
+
+    高程语义与 2D 渲染器对齐（观感锚点）：
+    - tile 平滑高程 = 十字核 (4×中心 + 北南西东)/8（renderer._render_elevation 同式）；
+    - 角点顶点高 = 相邻 4 tile 平滑高程均值（renderer._corner_elevation 同式），
+      × ELEVATION_STEP_PX 换算世界高；坡面连续 = 相邻 tile 共享同一角点位置（网格天然属性）。
+    """
+
+    def __init__(
+        self,
+        heights: np.ndarray,
+        road_tiles: frozenset[tuple[int, int]] | None,
+        tiles: int,
+    ) -> None:
+        self.heights = heights  # (tiles+1, tiles+1) 角点顶点世界高（px）
+        self.road_tiles = road_tiles if road_tiles is not None else frozenset()
+        self.tiles = tiles
+
+    @classmethod
+    def from_elevation(
+        cls,
+        grid: ElevationGrid,
+        tiles: int = 40,
+        road_tiles: frozenset[tuple[int, int]] | None = None,
+    ) -> TerrainMesh:
+        """逻辑 tile 级高程网格 → 顶点级渲染网格（平滑核 + 角点均值，观感对齐 2D）。"""
+        levels = np.zeros((tiles, tiles), dtype=np.float32)
+        for row in range(tiles):
+            for col in range(tiles):
+                levels[row, col] = grid.elevation_at((col, row))
+        smoothed = np.zeros((tiles, tiles), dtype=np.float32)
+        for row in range(tiles):
+            for col in range(tiles):
+                cross = 0.0
+                for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
+                    x, y = col + dx, row + dy
+                    if 0 <= x < tiles and 0 <= y < tiles:
+                        cross += levels[y, x]
+                smoothed[row, col] = (4.0 * levels[row, col] + cross) / 8.0
+        corners = np.zeros((tiles + 1, tiles + 1), dtype=np.float32)
+        for i in range(tiles + 1):
+            for j in range(tiles + 1):
+                total = 0.0
+                for ty in (i - 1, i):
+                    for tx in (j - 1, j):
+                        if 0 <= tx < tiles and 0 <= ty < tiles:
+                            total += smoothed[ty, tx]
+                corners[i, j] = total / 4.0
+        return cls(corners * ELEVATION_STEP_PX, road_tiles, tiles)
+
+    def vertex_height(self, corner_x: int, corner_y: int) -> float:
+        """角点顶点世界高（px）。"""
+        return float(self.heights[corner_y, corner_x])
+
+    def height_at(self, world_x: float, world_y: float) -> float:
+        """任意世界点地形高（双线性插值；越界钳制）——相机贴地/单位摆放消费。"""
+        gx = min(max(world_x / TERRAIN_TILE_PX, 0.0), float(self.tiles) - 1e-6)
+        gy = min(max(world_y / TERRAIN_TILE_PX, 0.0), float(self.tiles) - 1e-6)
+        j0, i0 = int(gx), int(gy)
+        fx, fy = gx - j0, gy - i0
+        h00 = float(self.heights[i0, j0])
+        h10 = float(self.heights[i0, j0 + 1])
+        h01 = float(self.heights[i0 + 1, j0])
+        h11 = float(self.heights[i0 + 1, j0 + 1])
+        return h00 * (1 - fx) * (1 - fy) + h10 * fx * (1 - fy) + h01 * (1 - fx) * fy + h11 * fx * fy
+
+    def _tile_mask(self, road: bool) -> np.ndarray:
+        """道路/草地 tile 布尔掩码（quad 子集划分；road_tiles 注入集）。"""
+        mask = np.zeros((self.tiles, self.tiles), dtype=bool)
+        for row in range(self.tiles):
+            for col in range(self.tiles):
+                mask[row, col] = (col, row) in self.road_tiles
+        return mask if road else ~mask
+
+    def _quad_corners(
+        self, road: bool
+    ) -> tuple[np.ndarray, np.ndarray, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
+        """tile 子集角点 (rows, cols, 角点高 4×)——位置/法线/UV 共用。"""
+        mask = self._tile_mask(road)
+        rows, cols = np.nonzero(mask)
+        h00 = self.heights[rows, cols]
+        h10 = self.heights[rows, cols + 1]
+        h01 = self.heights[rows + 1, cols]
+        h11 = self.heights[rows + 1, cols + 1]
+        return rows, cols, (h00, h10, h01, h11)
+
+    def quad_positions(self, *, road: bool) -> np.ndarray:
+        """tile 子集顶点位（每 tile 4 角，x 东 y 北 z 高）。"""
+        rows, cols, (h00, h10, h01, h11) = self._quad_corners(road)
+        v00 = np.stack([cols * TERRAIN_TILE_PX, rows * TERRAIN_TILE_PX, h00], axis=-1)
+        v10 = np.stack([(cols + 1) * TERRAIN_TILE_PX, rows * TERRAIN_TILE_PX, h10], axis=-1)
+        v01 = np.stack([cols * TERRAIN_TILE_PX, (rows + 1) * TERRAIN_TILE_PX, h01], axis=-1)
+        v11 = np.stack([(cols + 1) * TERRAIN_TILE_PX, (rows + 1) * TERRAIN_TILE_PX, h11], axis=-1)
+        return np.concatenate([v00, v10, v01, v11], axis=0).astype(np.float32)
+
+    def quad_normals(self, *, road: bool) -> np.ndarray:
+        """顶点法线（高度场梯度 n = normalize((-dz/dx, -dz/dy, 1))，边缘单向差分）。"""
+        heights = self.heights
+        dzdx = np.zeros_like(heights)
+        dzdy = np.zeros_like(heights)
+        dzdx[:, 1:-1] = (heights[:, 2:] - heights[:, :-2]) / (2.0 * TERRAIN_TILE_PX)
+        dzdy[1:-1, :] = (heights[2:, :] - heights[:-2, :]) / (2.0 * TERRAIN_TILE_PX)
+        normals = np.stack([-dzdx, -dzdy, np.ones_like(heights)], axis=-1)
+        lengths = np.linalg.norm(normals, axis=-1, keepdims=True)
+        normals = (normals / lengths).astype(np.float32)
+        rows, cols, _corners = self._quad_corners(road)
+        n00 = normals[rows, cols]
+        n10 = normals[rows, cols + 1]
+        n01 = normals[rows + 1, cols]
+        n11 = normals[rows + 1, cols + 1]
+        return np.concatenate([n00, n10, n01, n11], axis=0).astype(np.float32)
+
+    def quad_uvs(self, *, road: bool) -> np.ndarray:
+        """每 tile UV 0..1（单纹理平铺口径；道路/草地子集各自独立）。"""
+        _rows, _cols, _corners = self._quad_corners(road)
+        rows, cols = np.nonzero(self._tile_mask(road))
+        zero = np.zeros_like(rows, dtype=np.float32)
+        one = np.ones_like(rows, dtype=np.float32)
+        uv00 = np.stack([zero, zero], axis=-1)
+        uv10 = np.stack([one, zero], axis=-1)
+        uv01 = np.stack([zero, one], axis=-1)
+        uv11 = np.stack([one, one], axis=-1)
+        return np.concatenate([uv00, uv10, uv01, uv11], axis=0).astype(np.float32)
+
+    def quad_indices(self, *, road: bool) -> np.ndarray:
+        """tile quad 三角索引（00-10-11 / 00-11-01，逆时针朝 +z）。
+
+        顶点布局 = corner 主序且**按子集分块**（quad_positions/normals/uvs 对
+        road/grass 子集各自拼接 [v00|v10|v01|v11]，corner*count + tile，count =
+        子集 tile 数）→ 索引步长必须用 count 而非 tiles²（历史 bug 留痕：tiles²
+        步长 × 子集分块 = 索引越界错配，乱三角形铺屏成条带）。"""
+        count = int(self._tile_mask(road).sum())
+        t = np.arange(count, dtype=np.uint32)
+        tri = np.stack([t, t + count, t + 3 * count, t, t + 3 * count, t + 2 * count], axis=-1)
+        return tri.reshape(-1)
+
+    def tile_count(self, road: bool) -> int:
+        return int(self._tile_mask(road).sum())
+
+
+class _TerrainBatch:
+    """地形绘制批（GL 资源句柄 + tile 计数；upload_terrain 构造）。"""
+
+    def __init__(
+        self,
+        *,
+        program: _moderngl.Program,
+        grass_vao: _moderngl.VertexArray,
+        road_vao: _moderngl.VertexArray | None,
+        grass_texture: _moderngl.Texture,
+        road_texture: _moderngl.Texture,
+        grass_tile_count: int,
+        road_tile_count: int,
+    ) -> None:
+        self.program = program
+        self.grass_vao = grass_vao
+        self.road_vao = road_vao
+        self.grass_texture = grass_texture
+        self.road_texture = road_texture
+        self.grass_tile_count = grass_tile_count
+        self.road_tile_count = road_tile_count
