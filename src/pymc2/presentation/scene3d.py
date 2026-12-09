@@ -53,15 +53,22 @@ class GLScene:
             except Exception:  # noqa: BLE001 - 驱动/驱动栈缺失降级 standalone
                 ctx = None
         if ctx is None:
-            # CI/无头：软渲染 backend 链——None(glx/CGL 默认) → EGL(mesa headless) →
+            # CI/无头：软渲染 backend 链——无参默认（glx/CGL）→ EGL(mesa headless) →
             # OSMesa（纯软渲）；全败 → None（调用方回退经典 2.5D 渲染器，恒等）。
-            # glcontext 无 "default" backend 名（实测），首项必须传 None。
-            for backend in (None, "egl", "osmesa"):
+            # glcontext 实测：backend 需 str 名（无 "default"，None 也不容忍）→ 无参
+            # create_standalone_context() 与具名 backend 分两条调用路径。
+            try:
+                ctx = moderngl.create_standalone_context()
+                standalone = True
+            except Exception:  # noqa: BLE001 - 默认 backend 不可用，继续具名链
+                ctx = None
+            for backend in ("egl", "osmesa"):
+                if ctx is not None:
+                    break
                 try:
                     # moderngl stub 把 **extra 全标注为 dict（怪癖）；文档口径 backend=str
                     ctx = moderngl.create_context(standalone=True, backend=backend)  # type: ignore[arg-type]
                     standalone = True
-                    break
                 except Exception:  # noqa: BLE001 - 该 backend 不可用，尝试下一个
                     ctx = None
             if ctx is None:
