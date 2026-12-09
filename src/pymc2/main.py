@@ -49,6 +49,7 @@ from pymc2.domain.scripting.mission_script import (
 )
 from pymc2.domain.terrain_rules import default_road_tiles
 from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
+from pymc2.infrastructure.mission_pak import MissionTerrain
 from pymc2.presentation.audio import AudioBus
 from pymc2.presentation.briefing import BriefingData, build_briefing_data, draw_briefing, is_confirm_key
 from pymc2.presentation.camera_ctl import CameraController
@@ -238,6 +239,7 @@ def create_game(
     mission_id: str | None = None,
     requisition_points: int | None = None,
     projection: str = "top",
+    mission_terrain: MissionTerrain | None = None,  # 验收波：pak 纹理/水域注入透传（None 恒等）
 ) -> Game:
     """组装一局战斗（service/commander/asset_pack 可注入以便测试固定随机源与 AI/资产开关）。
 
@@ -245,13 +247,21 @@ def create_game(
     SELF 源自动交战指令与玩家/指挥官指令同源同路径（无需接线的直构战局保持关闭）。
     mission_id/requisition_points：V3 面板槽位内容（默认 None → 槽位不画）。
     projection：W3 投影模式（"top"|"isometric"，透传 Renderer；测试可注入）。
+    mission_terrain：pak 纹理映射数据源（Renderer 同名参数透传；水域 tile 派生 +
+    pak 纹理铺贴；默认 None → 渲染输出与存量逐字节一致）。
     """
     battle = service if service is not None else create_m2_battle()
     game = Game(
         screen=screen,
         service=battle,
         # P1-A：Renderer 高程单一数据源（service.elevation；flat/未注入 → 渲染零改动）。
-        renderer=Renderer(screen, asset_pack=asset_pack, elevation=battle.elevation, projection=projection),
+        renderer=Renderer(
+            screen,
+            asset_pack=asset_pack,
+            elevation=battle.elevation,
+            projection=projection,
+            mission_terrain=mission_terrain,
+        ),
         commander=commander,
         demo_mode=demo_mode,
         mission_id=mission_id,
