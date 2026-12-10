@@ -250,3 +250,39 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     对比）+ 2D/3D 同布局并排（t31 手法：2D isometric 侧 + 3D 侧同纹理源）。
     单测 +12（滚轮 ×5 步距/钳制、拖拽方向量合并、预设钳制）。基线 1238
     （1158 经典 + 80 T3 系），四门禁全绿。
+* 2026-12-10 终审轮（用户 6 项终审清单裁决 + 源码复核，修 3 处复刻偏差）：
+  * **W5 动画解析双 bug 实锤**（终审项 1 Fall 末相位根因）：
+    (a) [ase_parser.py](../../src/pymc2/infrastructure/ase_parser.py) `_parse_animation`
+    轨迹归属用 `re .search(text, 0, start)` 左most 语义 = **全文首个 NODE_NAME**
+    （官方 walk/fall 首节点恒 joint_root）→ 全部轨迹误归 → bake 恒等空转、
+    walk/Fall 相位零位移（W5 起真实资产动画从未生效——合成 fixture 单节点无此
+    症状）；修 = finditer 预扫 + bisect 最近前驱（注释语义本就如此）；
+    (b) 官方文件动画挂 joint_* 骨架、蒙皮网格经 NODE_PARENT 挂接（同名配对
+    永远打不中）→ 新增 AseScene.joints（NODE_NAME/NODE_PARENT/静态 NODE_TM）
+    + bake 链式世界矩阵 W(node,t)=W(parent,t)×L(t)（轨迹=父相对；缺维用 rel0
+    父相对绑定补齐；delta=W(t)·W(t₀)⁻¹ 右乘世界绑定顶点）。修后 walk 相位
+    迈步分化 ~20px、Fall 0vs7 差 24px；
+  * **Fall 末相位锚定语义**（mech.h:121 MECH_GESTURE_FALLEN_F「单帧贴地」）：
+    修后末相位 48% 顶点低于地平面——原版由地形 z-buffer 遮蔽呈现贴地 →
+    渲染状态改造：地形/机甲 = 深度写入 pass、水面/贴花/billboard = 深度测试
+    开 + 不写深度（quad.cpp:753 MC2_DRAWALPHA 半透明 pass 口径）；沉入部分
+    被地形遮挡 = 贴地观感；
+  * **贴花绘制序裁决**（终审项 3）：quad.cpp:290-299 贴花属地形 pass（:753
+    水面才提交）→ 原版水下贴花被水面覆盖；旧实现贴花后画于水面之上 = 误复刻
+    → 全部 e2e 改序（地形 → 贴花 → 水面 → 机甲 → 特效），t33 深水贴花旧位
+    正确变不可见（改贴干岸取景）；
+  * **色调差裁决**（终审项 4）：实测 2D 平地 ≈ 纹理原生 ×1.9-2.3（M2 六轮
+    观感校准链 = 原版观感代理），3D Lambert 0.55/0.45 flat 仅 ×0.90 →
+    校准 TERRAIN_AMBIENT=1.1/TERRAIN_DIFFUSE=0.9（flat ≈ ×1.81；坡面域
+    [1.1, 2.0]）——并排图两侧色调整齐（2D 土黄 vs 3D 草绿消除）；光照像素钉
+    单测改常量同源推导；
+  * 终审项 2（岸线硬边）：源码实证水面为几何相交硬边 + wAlpha 逐顶点波浪
+    调制（quad.cpp:479-486 water&64/128 → ±frameCosAlpha）——硬边与原版一致，
+    波浪 alpha 调制留后续；终审项 5（光照）= 本次校准收敛；终审项 6（水面
+    入画）：uat_t35 岸线取景水陆同框 + waterElevation 平面语义与原版一致；
+  * 深度语义连带修正：GL 单测水面 plane_z=2 过深度（z-fight 规避）、贴花/
+    billboard 改平地 tile（尖峰 tile 整面遮挡实证）、HUD 混合期望值常量同源、
+    t31 道路灰判据上界放开（cement 120×1.81≈217 钳出旧界）；机甲 e2e 贴地
+    +0.5 防脚底 z-fight；
+  * 基线 1239（+U9 轨迹归属钉），四门禁全绿；uat_t31..t35 全量重生成
+    （提亮/深度语义变更连带）。

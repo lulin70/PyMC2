@@ -88,7 +88,9 @@ def _sample_colors(surface: pygame.Surface) -> tuple[int, int]:
     """栅格采样：地形覆盖（非清屏底色）与道路灰调（r≈g≈b）像素计数。
 
     判据留痕：alt=300 源码海拔后视野 ≈6.8 tile，mipmap 三线性把 grass crop 的
-    绿斑混合成均值橄榄绿（g≈r）→ 旧 g>r+10 判据失效（历史 bug）。"""
+    绿斑混合成均值橄榄绿（g≈r）→ 旧 g>r+10 判据失效（历史 bug）。T3-5 终审轮：
+    Lambert 校准提亮（TERRAIN_AMBIENT=1.1）→ cement 120×1.81≈217 钳出旧上界
+    200 → 上界放开（灰调判据只防彩色纹理误入）。"""
     pygame.display.set_mode(SCREEN_SIZE)  # subsurface 采样需视频面就绪
     clear = (41, 64, 36)
     scaled = pygame.transform.smoothscale(surface, (320, 180))
@@ -98,7 +100,7 @@ def _sample_colors(surface: pygame.Surface) -> tuple[int, int]:
             r, g, b, *_ = scaled.get_at((x, y))
             if (r, g, b) != clear:
                 covered += 1
-            if abs(r - g) < 12 and abs(g - b) < 12 and 90 < r < 200:
+            if abs(r - g) < 12 and abs(g - b) < 12 and r > 150:
                 road_count += 1
     return covered, road_count
 

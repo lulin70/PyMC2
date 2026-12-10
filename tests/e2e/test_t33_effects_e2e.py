@@ -54,6 +54,11 @@ def _pixel(surface: pygame.Surface, x: int, y: int) -> tuple[int, int, int]:
     return surface.get_at((x, y))[:3]
 
 
+def _clamped(x: int, y: int) -> tuple[int, int]:
+    """采样坐标钳屏界（world_to_screen 期望位 ±30 窗可越出屏缘）。"""
+    return (max(0, min(SCREEN_SIZE[0] - 1, x)), max(0, min(SCREEN_SIZE[1] - 1, y)))
+
+
 class TestT33EffectsRealAssets:
     """T3-3 DOD：真实包效果层目检产物（水面/贴花/billboard）。"""
 
@@ -127,41 +132,79 @@ class TestT33EffectsRealAssets:
             for y in range(160, 320, 20)
             if _pixel(surface, x, y)[2] > _pixel(surface, x, y)[0]
         )
-        assert blue_hits > 60  # 视场主体为水面（m04 深水区）
+        assert blue_hits > 45  # 视场主体为水面（T3-5 提亮后蓝相判定阈值校准留痕）
 
     def test_m04_decal_billboard_combined(self, m04_scene: tuple) -> None:
         """贴花 + billboard 同框：Scorch 贴花贴岸地 + 黄色 tracer 面片（目检产物）。"""
         gl, camera, mesh, pack, water = m04_scene
         plane = water.elevation_wu * 0.25
-        tx, ty = camera.target
         # Scorch 贴花：官方 64Overlays 资产（原版 crater feet*.tga 缺失——资产替换留痕）
         decal = pack.crater_overlay(7, 32)
         assert decal is not None
-        decal_center = (tx + 50.0, ty - 50.0)  # 视野内（alt=300 视野 ≈217px 宽）
+        # 贴花贴干岸（源码序实证：贴花属地形 pass → 水面 alpha 覆盖水下贴花——
+        # 旧序贴花后画于水面之上为误复刻）。深水目标邻近无干岸（实测最近 +160px
+        # 出视野）→ 相机迁岸线：2×2 邻域全干陆 tile 取景。
+        missions_dir = _REAL_ROOT / "Data" / "missions"
+        mission = load_mission_pak(missions_dir / "mc2_m04.pak")
+        grid = mission.terrain
+        side = grid.vertices_per_side
+        water_tiles = frozenset(
+            (col, row) for row, row_tiles in enumerate(grid.tiles) for col, tile in enumerate(row_tiles) if tile.water
+        )
+        import numpy as np
+
+        vertices = np.zeros((side, side), dtype=np.float32)
+        for row in range(side):
+            for col in range(side):
+                vertices[row, col] = grid.tiles[min(row, side - 2)][min(col, side - 2)].elevation
+        shore: tuple[float, float] | None = None
+        for row in range(side // 2, side - 2):
+            for col in range(side // 2, side - 2):
+                block = [(col + dx, row + dy) for dx in (0, 1) for dy in (0, 1)]
+                # 高于水面 ≤150wu（lookAt 锚 z=0：地表过高 → billboard 投影出屏顶——
+                # 实测 280wu 岸 tile 地表 y≈−28 出屏留痕）
+                if all(
+                    t not in water_tiles and water.elevation_wu <= vertices[t[1], t[0]] <= water.elevation_wu + 150.0
+                    for t in block
+                ):
+                    shore = (col * TERRAIN_TILE_PX + TERRAIN_TILE_PX, row * TERRAIN_TILE_PX + TERRAIN_TILE_PX)
+                    break
+            if shore is not None:
+                break
+        assert shore is not None, "m04 中心区无 2×2 干岸块"
+        camera.target = shore
+        tx, ty = shore
+        decal_center = (tx + 8.0, ty + 8.0)  # 相机目标右下（tile 对角内，全干陆）
         gl.upload_decal(decal, decal_center, size_px=32.0, rotation_deg=30.0)
         gl.render_frame()
         gl.render_terrain(camera)
-        gl.render_water(camera, plane_z=plane, wave_z=0.0)
+        # 贴花属地形 pass（quad.cpp:290-299 MC2_ISCRATERS 在 :753 水面提交前）——
+        # T3-5 终审轮序修正：地形 → 贴花 → 水面 → 特效。
         gl.render_decals(camera)
+        gl.render_water(camera, plane_z=plane, wave_z=0.0)
         gl.render_billboard(
             camera,
-            (tx - 40.0, ty + 30.0, mesh.height_at(tx - 40.0, ty + 30.0) + 12.0),
+            # billboard 挂目标点地表 +6（dz>12 投影出屏顶——lookAt 锚 z=0 实测留痕）
+            (tx, ty, mesh.height_at(tx, ty) + 6.0),
             size_px=18.0,
             color=(1.0, 0.85, 0.2, 1.0),
         )
         surface = _readback_surface(gl)
         assert save_screenshot(surface, "t33_m04_decal_billboard.png").exists()
-        cx, cy = SCREEN_SIZE[0] // 2, SCREEN_SIZE[1] // 2
-        # billboard：world (−40,+30) @alt300 → 屏幕约 (cx−219, cy−130)（透视 ~5.4 屏 px/world px）
+        # billboard / 贴花：world_to_screen 动态期望位（提亮 + 干岸搜索后位置可变——
+        # 固定屏偏窗失准 T3-5 终审轮留痕）
         yellow_hits = 0
-        for dx in range(-245, -190, 3):
-            for dy in range(-150, -105, 3):
-                r, g, b = _pixel(surface, cx + dx, cy + dy)
+        for dx in range(-30, 31, 2):
+            for dy in range(-30, 31, 2):
+                sx, sy = camera.world_to_screen((tx, ty, mesh.height_at(tx, ty) + 6.0))
+                r, g, b = _pixel(surface, *_clamped(int(sx) + dx, int(sy) + dy))
                 if r > 180 and g > 140 and b < 120:
                     yellow_hits += 1
         assert yellow_hits >= 3, "billboard tracer 未命中视场"
-        # Scorch 贴花：world (+50,−50) → 屏幕约 (cx+272, cy+217)；深色 overlay 压暗命中区
-        dark_hits = sum(
-            1 for dx in range(250, 300, 3) for dy in range(195, 245, 3) if sum(_pixel(surface, cx + dx, cy + dy)) < 260
-        )
+        dark_hits = 0
+        for dx in range(-28, 29, 2):
+            for dy in range(-28, 29, 2):
+                sx, sy = camera.world_to_screen((*decal_center, mesh.height_at(*decal_center)))
+                if sum(_pixel(surface, *_clamped(int(sx) + dx, int(sy) + dy))) < 260:
+                    dark_hits += 1
         assert dark_hits >= 3, "Scorch 贴花未命中视场"

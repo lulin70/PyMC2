@@ -196,3 +196,37 @@ class TestParseAnimationTracks:
         assert len(anim.tracks) == 27
         assert sum(len(t.samples) for t in anim.tracks) == 753
         assert (anim.first_tick, anim.last_tick) == (4960, 9760)
+
+    def test_u9_track_attribution_nearest_preceding(self, tmp_path: Path) -> None:
+        """轨迹归属 = 块前最近 *NODE_NAME（U9 归属钉；历史 bug：re .search 左most
+        语义返回全文首名——官方 walk/fall 全部轨迹误归首节点 → bake 恒等空转）。"""
+        path = tmp_path / "TestMechWalk.ase"
+        write_walk_ase(path)
+        text = path.read_text(encoding="ascii")
+        second_block = (
+            "*GEOMOBJECT {\n"
+            '\t*NODE_NAME "tm_second"\n'
+            "\t*MESH {\n"
+            "\t\t*TIMEVALUE 0\n"
+            "\t\t*MESH_NUMVERTEX 1\n\t\t*MESH_NUMFACES 1\n"
+            "\t\t*MESH_VERTEX_LIST {\n"
+            "\t\t\t*MESH_VERTEX 0\t0.0000\t0.0000\t0.0000\n"
+            "\t\t}\n"
+            "\t\t*MESH_FACE_LIST {\n"
+            "\t\t\t*MESH_FACE    0:    A:    0 B:    0 C:    0 AB:    1 BC:    1 CA:    1\t*MESH_MTLID 0\n"
+            "\t\t}\n"
+            "\t}\n"
+            "\t*TM_ANIMATION {\n"
+            "\t\t*CONTROL_POS_TRACK {\n"
+            "\t\t\t*CONTROL_POS_SAMPLE 160\t2.0000\t0.0000\t0.0000\n"
+            "\t\t}\n"
+            "\t}\n"
+            "}\n"
+        )
+        path.write_text(text + second_block, encoding="ascii")
+        anim = parse_ase(path).animation
+        assert anim is not None
+        by_name = {t.node_name: t for t in anim.tracks}
+        assert "tm_second" in by_name  # 新块轨迹归 tm_second（非全文首名节点）
+        assert by_name["tm_second"].samples[0].value == (2.0, 0.0, 0.0)
+        assert ("tm_arrow", "pos") in {(t.node_name, t.kind) for t in anim.tracks}  # 原归属不受扰

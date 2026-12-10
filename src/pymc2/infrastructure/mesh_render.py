@@ -370,33 +370,100 @@ def _apply(m: tuple[tuple[float, ...], ...], v: tuple[float, float, float]) -> t
 def bake_walk_mesh_phases(
     scene: AseScene, phases: int = WALK_PHASE_COUNT
 ) -> tuple[tuple[AseMeshNode, ...], ...] | None:
-    """AseScene → phases 组相位网格（delta 变换 v' = M(t)·M(0)⁻¹·v，设计 D3）。
+    """AseScene → phases 组相位网格（层级骨架 delta，设计 D3）。
 
-    - scene.animation 为 None 或零跨度（静态场景/损坏）→ None（回退静态帧）；
-    - 网格节点动画条件：同节点名同时具有 pos + rot 轨迹（世界坐标轨迹 ↔ 世界坐标
-      顶点，逐节点独立刚体运动；单轨迹节点层级耦合缺失，恒等处理保守回退）；
+    ASE 语义（官方 MadcatWalk/FallForward 实测 + 标准导出口径）：*NODE_TM = 世界
+    绑定矩阵；*TM_ANIMATION 轨迹样本 = 父相对空间；蒙皮网格经 *NODE_PARENT 挂接。
+
+    - 逐节点世界矩阵 W(node,t) = W(parent,t) × L(node,t) 链式合成（memo 递归）；
+      L(t)：pos/rot 轨迹齐备 → 样本矩阵；单轨迹 → 缺维用 rel0（= W_p(0)⁻¹·W_j(0)
+      父相对绑定）对应分量补齐；无轨迹 → rel0（静态关节随父刚体运动）；
+    - delta = W(node,t)·W(node,t₀)⁻¹（t₀ = 首 tick = 绑定姿态；根 TM_POS ≡ 首
+      pos 样本实测留痕）→ 世界绑定顶点右乘 delta；
+    - 历史 bug 留痕：同名配对 + re .search 左most 归属曾致全轨迹误归 joint_root
+      → 恒等空转、walk/Fall 相位零位移（T3-5 终审轮修正）；
+    - 合成 fixture（网格节点自带双轨迹、无父链）行为不变（delta = M(t)·M(t₀)⁻¹）；
     - 相位 tick = first + span·p/phases（p=0..phases-1），最近样本采样；
-    - 输出复用 AseMeshNode（顶点替换，面/UV/节点名不变）——直接喂 render_heading_frames。"""
+    - 输出复用 AseMeshNode（顶点替换，面/UV/节点名不变）。"""
     animation = scene.animation
     if animation is None or animation.last_tick <= animation.first_tick:
         return None
-    tracks_by_node: dict[str, dict[str, AseAnimTrack]] = {}
+    tracks: dict[str, dict[str, AseAnimTrack]] = {}
     for track in animation.tracks:
-        tracks_by_node.setdefault(track.node_name, {})[track.kind] = track
-    first, span = animation.first_tick, animation.last_tick - animation.first_tick
+        tracks.setdefault(track.node_name, {})[track.kind] = track
+    static_tm = {j.name: j for j in scene.joints}
+    parent_of = {j.name: j.parent for j in scene.joints}
+    base = animation.first_tick
+    base_world = {name: node_matrix(j.pos, j.rot) for name, j in static_tm.items()}
+    # 父相对绑定矩阵 rel0（缺轨迹维度回退源；根关节 = 世界静态矩阵）。
+    rel0 = {
+        name: (
+            _mat_mul(_rigid_inverse(base_world[j.parent]), base_world[name])
+            if j.parent in static_tm
+            else base_world[name]
+        )
+        for name, j in static_tm.items()
+    }
+
+    def _local(name: str, tick: int) -> tuple[tuple[float, ...], ...]:
+        own = tracks.get(name) or {}
+        pos_t, rot_t = own.get("pos"), own.get("rot")
+        if pos_t is not None and rot_t is not None:
+            return node_matrix(sample_track(pos_t, tick).value, sample_track(rot_t, tick).value)
+        if rot_t is not None:  # 仅旋转：绑定平移（rel0 平移列）× 样本旋转
+            return _mat_mul(
+                _translation_m(_translation_of(rel0[name])),
+                node_matrix((0.0, 0.0, 0.0), sample_track(rot_t, tick).value),
+            )
+        if pos_t is not None:  # 仅平移：样本平移 × 绑定旋转（rel0 去平移列）
+            r0 = rel0[name]
+            bottom = (0.0, 0.0, 0.0, 1.0)
+            rot_only = tuple(tuple(v if ci < 3 else 0.0 for ci, v in enumerate(row)) for row in r0[:3]) + (bottom,)
+            sample = sample_track(pos_t, tick).value
+            pos3 = (sample[0], sample[1], sample[2])
+            return _mat_mul(_translation_m(pos3), rot_only)
+        return rel0[name]
+
+    def _world(name: str, tick: int, memo: dict[str, tuple[tuple[float, ...], ...]]) -> tuple[tuple[float, ...], ...]:
+        if name in memo:
+            return memo[name]
+        matrix = _local(name, tick)
+        parent = parent_of.get(name, "")
+        if parent in static_tm:
+            matrix = _mat_mul(_world(parent, tick, memo), matrix)
+        memo[name] = matrix
+        return matrix
+
+    base_memo: dict[str, tuple[tuple[float, ...], ...]] = {}
     phase_groups: list[tuple[AseMeshNode, ...]] = []
+    span = animation.last_tick - base
     for phase in range(phases):
-        tick = first + span * phase // phases
+        tick = base + span * phase // phases
+        memo: dict[str, tuple[tuple[float, ...], ...]] = {}
         nodes: list[AseMeshNode] = []
         for node in scene.nodes:
-            pair = tracks_by_node.get(node.name)
-            if pair is None or "pos" not in pair or "rot" not in pair:
-                nodes.append(node)  # 无轨迹 / 单轨迹：恒等（FR-6.5 排序与静态件不动）
+            if node.name not in static_tm:
+                nodes.append(node)  # 无 TM 信息节点（合成兼容）：恒等（FR-6.5 静态件不动）
                 continue
-            base = node_matrix(sample_track(pair["pos"], first).value, sample_track(pair["rot"], first).value)
-            current = node_matrix(sample_track(pair["pos"], tick).value, sample_track(pair["rot"], tick).value)
-            delta = _mat_mul(current, _rigid_inverse(base))
+            w_tick = _world(node.name, tick, memo)
+            w_base = _world(node.name, base, base_memo)
+            delta = _mat_mul(w_tick, _rigid_inverse(w_base))
             vertices = tuple(_apply(delta, v) for v in node.vertices)
             nodes.append(AseMeshNode(node.name, vertices, node.faces, node.uvs, node.face_uvs))
         phase_groups.append(tuple(nodes))
     return tuple(phase_groups)
+
+
+def _translation_of(matrix: tuple[tuple[float, ...], ...]) -> tuple[float, float, float]:
+    """取矩阵平移列（bind rel0 平移分量）。"""
+    return matrix[0][3], matrix[1][3], matrix[2][3]
+
+
+def _translation_m(pos: tuple[float, float, float]) -> tuple[tuple[float, ...], ...]:
+    """纯平移矩阵。"""
+    return (
+        (1.0, 0.0, 0.0, pos[0]),
+        (0.0, 1.0, 0.0, pos[1]),
+        (0.0, 0.0, 1.0, pos[2]),
+        (0.0, 0.0, 0.0, 1.0),
+    )

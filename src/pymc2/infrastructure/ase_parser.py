@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +37,12 @@ _TRACK_SAMPLE_RES: dict[str, re.Pattern[str]] = {
     "rot": re.compile(r"\*CONTROL_ROT_SAMPLE\s+(-?\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)"),
 }
 _NODE_NAME_RE = re.compile(r'\*NODE_NAME\s+"([^"]+)"')
+_NODE_PARENT_RE = re.compile(r'\*NODE_PARENT\s+"([^"]+)"')
+_OBJECT_OPEN_RE = re.compile(r"\*(?:HELPEROBJECT|GEOMOBJECT)\s*\{")
+_TM_POS_RE = re.compile(r"\*TM_POS\s+(\S+)\s+(\S+)\s+(\S+)")
+_TM_ROTAXIS_RE = re.compile(r"\*TM_ROTAXIS\s+(\S+)\s+(\S+)\s+(\S+)")
+_TM_ROTANGLE_RE = re.compile(r"\*TM_ROTANGLE\s+(\S+)")
+_TM_OPEN_RE = re.compile(r"\*NODE_TM\s*\{")
 
 
 class AseParseError(Exception):
@@ -90,15 +97,31 @@ class AseAnimation:
 
 
 @dataclass(frozen=True)
+class AseJoint:
+    """骨架节点（HELPEROBJECT/GEOMOBJECT 通用）：静态局部 TM + 父名（层级动画）。
+
+    官方 walk/fall 文件语义（实测 MadcatWalk.ase）：动画轨迹挂在 joint_* 骨架
+    关节上，蒙皮网格（mc_*）经 *NODE_PARENT 挂接——bake 按链式世界矩阵传播。
+    静态 TM = 绑定姿态（与动画首 tick 样本一致，实测留痕）。"""
+
+    name: str
+    parent: str
+    pos: tuple[float, float, float]
+    rot: tuple[float, float, float, float]  # 轴角 (x, y, z, angle_rad)
+
+
+@dataclass(frozen=True)
 class AseScene:
     """解析结果：网格节点清单（仅含网格节点）+ 材质 diffuse 色 + 帧数统计。
 
-    animation：CONTROL 轨迹（无轨迹场景恒 None——MadCat.ase 等静态文件零改动）。"""
+    animation：CONTROL 轨迹（无轨迹场景恒 None——MadCat.ase 等静态文件零改动）；
+    joints：骨架节点表（层级动画输入；静态文件恒空元组）。"""
 
     nodes: tuple[AseMeshNode, ...]
     material_diffuses: tuple[tuple[float, float, float], ...]
     frame_count: int
     animation: AseAnimation | None = None
+    joints: tuple[AseJoint, ...] = ()
 
 
 def _parse_face_line(stripped: str) -> AseFace | None:
@@ -233,11 +256,17 @@ def _parse_animation(text: str) -> AseAnimation | None:
     轨迹归属节点 = 块位置之前最近的 *NODE_NAME（轨迹内嵌于 GEOMOBJECT/HELPEROBJECT
     块，节点名先于动画段）。"""
     tracks: list[AseAnimTrack] = []
+    # 节点名位置预扫描（一次 finditer；逐轨迹二分取「最近前驱」）。
+    name_positions = [(m.start(), m.group(1)) for m in _NODE_NAME_RE.finditer(text)]
+    name_keys = [p for p, _ in name_positions]
     for match in _TRACK_OPEN_RE.finditer(text):
         node = ""
-        last = _NODE_NAME_RE.search(text, 0, match.start())
-        if last is not None:
-            node = last.group(1)
+        # 归属 = 轨迹块前**最近**的 *NODE_NAME（历史 bug 留痕：re .search 左most
+        # 语义返回全文首名——官方 walk/fall 文件首节点恒 joint_root，全部轨迹误归
+        # → bake 恒等空转、walk/Fall 相位零位移；最近前驱修正）。
+        hi = bisect_left(name_keys, match.start())
+        if hi > 0:
+            node = name_positions[hi - 1][1]
         track = _parse_track(_track_block(text, match.end()), node, match.group(1).lower())
         if track is not None:
             tracks.append(track)
@@ -245,6 +274,56 @@ def _parse_animation(text: str) -> AseAnimation | None:
         return None
     ticks = [s.tick for track in tracks for s in track.samples]
     return AseAnimation(tracks=tuple(tracks), first_tick=min(ticks), last_tick=max(ticks))
+
+
+def _joint_of_block(block: str) -> AseJoint | None:
+    """对象块文本 → AseJoint（无 NODE_NAME 块 None）。
+
+    静态 TM 取块内首个 *NODE_TM（TM_POS 缺省 0、ROT 缺省恒等——BAD 导出容忍）。"""
+    name_match = _NODE_NAME_RE.search(block)
+    if name_match is None:
+        return None
+    parent_match = _NODE_PARENT_RE.search(block)
+    pos = (0.0, 0.0, 0.0)
+    rot = (0.0, 0.0, 1.0, 0.0)
+    tm = _TM_OPEN_RE.search(block)
+    if tm is not None:
+        tm_slice = block[tm.start() : tm.start() + 2000]
+        pos_match = _TM_POS_RE.search(tm_slice)
+        if pos_match is not None:
+            pos = (float(pos_match.group(1)), float(pos_match.group(2)), float(pos_match.group(3)))
+        axis_match = _TM_ROTAXIS_RE.search(tm_slice)
+        angle_match = _TM_ROTANGLE_RE.search(tm_slice)
+        if axis_match is not None and angle_match is not None:
+            rot = (
+                float(axis_match.group(1)),
+                float(axis_match.group(2)),
+                float(axis_match.group(3)),
+                float(angle_match.group(1)),
+            )
+    return AseJoint(
+        name=name_match.group(1),
+        parent=parent_match.group(1) if parent_match is not None else "",
+        pos=pos,
+        rot=rot,
+    )
+
+
+def _parse_joints(text: str) -> tuple[AseJoint, ...]:
+    """全文本 → 骨架节点表（HELPEROBJECT/GEOMOBJECT 块平铺扫描，兄弟块按开括号切分）。
+
+    同名节点（官方文件 NODE_NAME 在 TM 子块重复出现）取首见——块内首 NODE_NAME
+    即块头名。零骨架（无对象块）→ 空元组。"""
+    opens = list(_OBJECT_OPEN_RE.finditer(text))
+    joints: list[AseJoint] = []
+    seen: set[str] = set()
+    for i, match in enumerate(opens):
+        end = opens[i + 1].start() if i + 1 < len(opens) else len(text)
+        joint = _joint_of_block(text[match.start() : end])
+        if joint is not None and joint.name not in seen:
+            seen.add(joint.name)
+            joints.append(joint)
+    return tuple(joints)
 
 
 def parse_ase(path: Path) -> AseScene:
@@ -277,4 +356,5 @@ def parse_ase(path: Path) -> AseScene:
         material_diffuses=material_diffuses,
         frame_count=max(frame_count, 1),
         animation=_parse_animation(text),
+        joints=_parse_joints(text),
     )

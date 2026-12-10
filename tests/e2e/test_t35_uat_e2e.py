@@ -159,21 +159,22 @@ class TestT35Acceptance:
         assert decal is not None
         decal_center = (tx + 25.0, ty + 25.0)
         gl.upload_decal(decal, decal_center, size_px=32.0, rotation_deg=30.0)
-        # 基准帧（无机甲/billboard——机甲命中用差分判定）
+        # 基准帧（无机甲/billboard——机甲命中用差分判定；贴花=地形 pass 先于水面，
+        # quad.cpp:290-299 → :753 提交序实证）
         gl.render_frame()
         gl.render_terrain(camera)
-        gl.render_water(camera, plane_z=plane, wave_z=wave, frame=0)
         gl.render_decals(camera)
+        gl.render_water(camera, plane_z=plane, wave_z=wave, frame=0)
         base = _readback_surface(gl)
         # 全特性帧
         gl.render_frame()
         gl.render_terrain(camera)
-        gl.render_water(camera, plane_z=plane, wave_z=wave, frame=0)
         gl.render_decals(camera)
+        gl.render_water(camera, plane_z=plane, wave_z=wave, frame=0)
         gl.upload_mech(meshes[0], texture)
-        gl.render_mech(camera, mech_a, heading_deg=45.0, z=mesh.height_at(*mech_a))
+        gl.render_mech(camera, mech_a, heading_deg=45.0, z=mesh.height_at(*mech_a) + 0.5)
         gl.upload_mech(meshes[1], texture)
-        gl.render_mech(camera, mech_b, heading_deg=135.0, z=mesh.height_at(*mech_b))
+        gl.render_mech(camera, mech_b, heading_deg=135.0, z=mesh.height_at(*mech_b) + 0.5)
         # billboard 挂目标点地表 +6（dz>12 投影出屏顶——lookAt 锚 z=0 平面实测留痕）
         bb_z = mesh.height_at(tx, ty) + 6.0
         gl.render_billboard(camera, (tx, ty, bb_z), size_px=18.0, color=(1.0, 0.85, 0.2, 1.0))

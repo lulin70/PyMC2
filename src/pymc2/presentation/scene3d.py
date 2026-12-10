@@ -36,8 +36,11 @@ CLEAR_COLOR = (0.16, 0.25, 0.14, 1.0)  # 清屏底色（草绿基调，地形接
 TERRAIN_TILE_PX = 32  # tile 世界边长（逻辑层 TILE_SIZE_PX 口径；避免 domain 导入链）
 ELEVATION_STEP_PX = 16.0  # 1 高程级世界高（renderer.py 同常量，浮点口径）
 TERRAIN_LIGHT_DIR = (0.35, 0.5, 0.78)  # 方向光（首版固定太阳；归一化在 shader 内做）
-TERRAIN_AMBIENT = 0.55
-TERRAIN_DIFFUSE = 0.45
+# Lambert 系数（T3-5 终审轮校准：2D 顶面观感为原版观感代理——M2 六轮校准链，
+# 2D 平地实测 ≈ 纹理原生 ×1.9-2.3（uat 色调差取证），3D flat = 1.1+0.9×0.79 ≈ 1.81
+# 对齐；坡面域 [1.1, 2.0] 保山体明暗对比）。
+TERRAIN_AMBIENT = 1.1
+TERRAIN_DIFFUSE = 0.9
 
 _TERRAIN_VERTEX_SHADER = """
 #version 330
@@ -311,7 +314,11 @@ class GLScene:
             return
         import moderngl
 
-        self.ctx.disable(moderngl.CULL_FACE | moderngl.DEPTH_TEST)
+        # 水面 = 半透明 pass（quad.cpp:753-756 MC2_DRAWALPHA）：深度测试开 + 不写
+        # 深度（translucent 不占 z——后序机甲/贴花不被水面深度遮挡）。
+        self.ctx.disable(moderngl.CULL_FACE)
+        self.ctx.enable(moderngl.DEPTH_TEST)
+        self.ctx.depth_mask = False  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
         self.ctx.enable(moderngl.BLEND)
         self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
         mvp = camera.proj_matrix() @ camera.view_matrix()
@@ -380,7 +387,11 @@ class GLScene:
             return
         import moderngl
 
-        self.ctx.disable(moderngl.CULL_FACE | moderngl.DEPTH_TEST)
+        # 机甲 = 不透明 pass：深度测试开（地形遮挡沉入地下部分——原版 Fall 末相位
+        # 「单帧贴地」观感语义，mech.h MECH_GESTURE_FALLEN_F）+ 写深度。
+        self.ctx.disable(moderngl.CULL_FACE)
+        self.ctx.enable(moderngl.DEPTH_TEST)
+        self.ctx.depth_mask = True  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
         model = _mech_model_matrix(position, heading_deg, z)
         mvp = camera.proj_matrix() @ camera.view_matrix() @ model
         u_mvp = batch.program["u_mvp"]
@@ -445,11 +456,16 @@ class GLScene:
             stale.texture.release()
 
     def render_decals(self, camera: Camera3D) -> None:
-        """贴花绘制（alpha blend + Lambert；无贴花零操作）。"""
+        """贴花绘制（alpha blend + Lambert；无贴花零操作）。
+
+        深度测试开 + 不写深度（quad.cpp:290-299 MC2_ISCRATERS 属地形 alpha pass）；
+        贴花顶点 height_at+0.5 抬升防 z-fight。"""
         import moderngl
 
         for batch in self._decals:
-            self.ctx.disable(moderngl.CULL_FACE | moderngl.DEPTH_TEST)
+            self.ctx.disable(moderngl.CULL_FACE)
+            self.ctx.enable(moderngl.DEPTH_TEST)
+            self.ctx.depth_mask = False  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
             self.ctx.enable(moderngl.BLEND)
             self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
             mvp = camera.proj_matrix() @ camera.view_matrix()
@@ -516,7 +532,10 @@ class GLScene:
         )  # 两三角 0-1-2 / 0-2-3（6 顶点直绘，无索引）
         buffer = self.ctx.buffer(data)
         vao = self.ctx.vertex_array(program, [(buffer, "3f", "in_position")])
-        self.ctx.disable(moderngl.CULL_FACE | moderngl.DEPTH_TEST)
+        # 特效 pass：深度测试开（山体遮挡）+ 不写深度（MC2_ISEFFECTS alpha 口径）。
+        self.ctx.disable(moderngl.CULL_FACE)
+        self.ctx.enable(moderngl.DEPTH_TEST)
+        self.ctx.depth_mask = False  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
         self.ctx.enable(moderngl.BLEND)
         self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
         mvp = camera.proj_matrix() @ camera.view_matrix()
@@ -648,9 +667,12 @@ class GLScene:
             return
         import moderngl
 
-        # 显式状态：关剔除/深度（部分 backend 驱动默认态不可假设——POINTS 探针实证
-        # 三角形全被剔除，本地 Metal 4.1 转译栈留痕；moderngl 无 SCISSOR_TEST 常量）。
-        self.ctx.disable(moderngl.CULL_FACE | moderngl.DEPTH_TEST)
+        # 显式状态：地形 = 深度写入 pass（后续机甲/贴花 z-buffer 遮蔽依赖——原版
+        # quad.cpp 地形 pass 写深度；关剔除（部分 backend 驱动默认态不可假设——
+        # POINTS 探针实证三角形全被剔除，本地 Metal 4.1 转译栈留痕）。
+        self.ctx.disable(moderngl.CULL_FACE)
+        self.ctx.enable(moderngl.DEPTH_TEST)
+        self.ctx.depth_mask = True  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
         mvp = camera.proj_matrix() @ camera.view_matrix()
         # mypy：Program.__getitem__ 返回 Uniform 联合类型 → isinstance 收窄（stub 口径）
         u_mvp = batch.program["u_mvp"]
