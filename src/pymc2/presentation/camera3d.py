@@ -113,6 +113,47 @@ class Camera3D:
         上界 testMax 钳制，Camera.cpp:2492-2495）。"""
         self.altitude = self._clamp_altitude(self.altitude + amount * ZOOM_RATE)
 
+    def scale_factor(self) -> float:
+        """缩放因子（Camera.cpp:505/2447 同式）：1 − (alt−AltitudeMinimum)/testMax。
+
+        ∈0..1——越拉越近 factor 越大；scroll/zoom 步长缩放消费（missiongui
+        scrollFactor = scrollInc / scaleFactor）。"""
+        angle_percent = (self.pitch_deg - MIN_PERSPECTIVE) / (MAX_PERSPECTIVE - MIN_PERSPECTIVE)
+        test_max = ALTITUDE_MAX_LO + (ALTITUDE_MAX_HI - ALTITUDE_MAX_LO) * angle_percent
+        return 1.0 - (self.altitude - ALTITUDE_MINIMUM) / test_max
+
+    def _move(self, dir_x: float, dir_y: float, amount_px: float) -> None:
+        """target 平移（Camera::moveUp/Down/Left/Right 语义：OppRotate 方向向量 ×
+        amount × setPosition——目标点移动，姿态基不变）。"""
+        self.target = (self.target[0] + dir_x * amount_px, self.target[1] + dir_y * amount_px)
+
+    def _rotated_axis(self, dir_x: float, dir_y: float) -> tuple[float, float]:
+        """方向向量绕 yaw 反向旋转（Camera.cpp:2814 OppRotate(direction, rotation)）。"""
+        yaw = math.radians(-self.yaw_deg)
+        cos_a, sin_a = math.cos(yaw), math.sin(yaw)
+        return (dir_x * cos_a - dir_y * sin_a, dir_x * sin_a + dir_y * cos_a)
+
+    def move_up(self, amount_px: float) -> None:
+        """屏幕上方平移（Camera::moveUp 透视分支：direction = OppRotate(0,−1,0)）。"""
+        dx, dy = self._rotated_axis(0.0, -1.0)
+        self._move(dx, dy, amount_px)
+
+    def move_down(self, amount_px: float) -> None:
+        """屏幕下方平移（Camera::moveDown 透视分支：direction = OppRotate(0,1,0)）。"""
+        dx, dy = self._rotated_axis(0.0, 1.0)
+        self._move(dx, dy, amount_px)
+
+    def move_left(self, amount_px: float) -> None:
+        """屏幕左方平移（Camera::moveLeft **透视分支** direction=(1,0)——源码
+        透视与正交分支方向向量相反，Camera.cpp:2753 实证）。"""
+        dx, dy = self._rotated_axis(1.0, 0.0)
+        self._move(dx, dy, amount_px)
+
+    def move_right(self, amount_px: float) -> None:
+        """屏幕右方平移（Camera::moveRight 透视分支 direction=(−1,0)，Camera.cpp:2781）。"""
+        dx, dy = self._rotated_axis(-1.0, 0.0)
+        self._move(dx, dy, amount_px)
+
     # ---------------------------------------------------------------- 姿态基
 
     def basis(self) -> tuple[tuple[float, float, float], ...]:

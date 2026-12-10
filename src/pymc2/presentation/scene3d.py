@@ -139,6 +139,27 @@ void main() {
 }
 """
 
+_HUD_VERTEX_SHADER = """
+#version 330
+in vec2 in_position;
+in vec2 in_uv;
+out vec2 v_uv;
+void main() {
+    v_uv = in_uv;
+    gl_Position = vec4(in_position, 0.0, 1.0);
+}
+"""
+
+_HUD_FRAGMENT_SHADER = """
+#version 330
+in vec2 v_uv;
+uniform sampler2D u_texture;
+out vec4 frag_color;
+void main() {
+    frag_color = texture(u_texture, v_uv);
+}
+"""
+
 
 def _video_driver() -> str:
     """当前 SDL 视频驱动名（dummy = 无显示面环境，GL 窗口上下文不可用）。"""
@@ -159,6 +180,8 @@ class GLScene:
         self._terrain_mesh: TerrainMesh | None = None  # 贴花贴地采样（upload_terrain 注入）
         self._decal_program: _moderngl.Program | None = None  # 贴花 program（惰性建）
         self._flat_program: _moderngl.Program | None = None  # billboard program（惰性建）
+        self._hud: _HudBatch | None = None  # T3-4 HUD 正交叠加（upload_hud 注入）
+        self._cursor: _CursorBatch | None = None  # T3-4 光标 sprite（upload_cursor 注入）
         ctx.viewport = (0, 0, size[0], size[1])
         # standalone（CI/无头）无 screen 默认帧缓冲 → 离屏 FBO 承载渲染与 readback；
         # 真实窗口路径直绘 screen（moderngl 5.13 无 Framebuffer.blit——API 实测留痕）。
@@ -508,6 +531,116 @@ class GLScene:
         vao.release()
         buffer.release()
 
+    # ---------------------------------------------------------------- HUD/光标叠加（T3-4）
+
+    def _create_sprite_texture(self, surface: object) -> _moderngl.Texture:
+        """pygame Surface → CLAMP GL 纹理（RGBA 直源——HUD/光标 sprite 不平铺）。"""
+        import pygame
+
+        assert isinstance(surface, pygame.Surface)
+        rgba = pygame.image.tobytes(surface.convert_alpha(), "RGBA")
+        np_rgba = np.frombuffer(rgba, dtype=np.uint8).reshape(surface.get_height(), surface.get_width(), 4)
+        flipped = np.flipud(np_rgba).copy()  # GL 纹理原点左下
+        texture = self.ctx.texture((surface.get_width(), surface.get_height()), 4, flipped.tobytes())
+        texture.repeat_x = texture.repeat_y = False  # CLAMP（sprite 语义）
+        texture.filter = (0x2601, 0x2601)  # GL_LINEAR/GL_LINEAR
+        return texture
+
+    def upload_hud(self, hud_surface: object) -> None:
+        """HUD 面板上传（屏幕空间全幅 2D 纹理——设计 §3 v1 全量上传口径）。
+
+        NDC quad 直接 CPU 构造（全幅 (−1,−1)-(1,1)）；纹理 alpha 直通（blend）。"""
+
+        program = self.ctx.program(vertex_shader=_HUD_VERTEX_SHADER, fragment_shader=_HUD_FRAGMENT_SHADER)
+        # UV 轴向钉：纹理 flipud 上传 → v=1 = 表面顶行 = NDC y=+1（屏幕顶）——
+        # quad UV 必须反向指派（首版直配 uv(0,0)@顶 = 垂直镜像，实测留痕）
+        quad = np.asarray(
+            [
+                (-1.0, 1.0, 0.0, 1.0),
+                (1.0, 1.0, 1.0, 1.0),
+                (1.0, -1.0, 1.0, 0.0),
+                (-1.0, 1.0, 0.0, 1.0),
+                (1.0, -1.0, 1.0, 0.0),
+                (-1.0, -1.0, 0.0, 0.0),
+            ],
+            dtype=np.float32,
+        )
+        vao = self.ctx.vertex_array(
+            program,
+            [
+                (self.ctx.buffer(np.ascontiguousarray(quad[:, 0:2])), "2f", "in_position"),
+                (self.ctx.buffer(np.ascontiguousarray(quad[:, 2:4])), "2f", "in_uv"),
+            ],
+        )
+        texture = self._create_sprite_texture(hud_surface)
+        self._hud = _HudBatch(program=program, vao=vao, texture=texture)
+
+    def render_hud(self) -> None:
+        """HUD 绘制（场景之后：blend + 全幅 quad；无 HUD 零操作）。"""
+        batch = self._hud
+        if batch is None:
+            return
+        import moderngl
+
+        self.ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
+        self.ctx.enable(moderngl.BLEND)
+        self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+        batch.texture.use(0)
+        batch.vao.render(self.ctx.TRIANGLES, vertices=6)
+        self.ctx.disable(moderngl.BLEND)
+
+    def upload_cursor(self, cursor_surface: object, size: tuple[float, float], hotspot: tuple[float, float]) -> None:
+        """光标 sprite 上传（cursors.fit 口径：Width/Height 尺寸 + HotSpot 热点）。"""
+
+        program = self.ctx.program(vertex_shader=_HUD_VERTEX_SHADER, fragment_shader=_HUD_FRAGMENT_SHADER)
+        texture = self._create_sprite_texture(cursor_surface)
+        # NDC quad（UV 全幅）；位置 Buffer 逐帧经 render_cursor 重写（单 32px quad，
+        # 软渲染可承受——避免逐帧重建 Buffer 对象）。
+        positions = self.ctx.buffer(np.zeros((6, 2), dtype=np.float32))
+        vao = self.ctx.vertex_array(
+            program,
+            [
+                (positions, "2f", "in_position"),
+                (
+                    self.ctx.buffer(
+                        np.asarray(
+                            [(0.0, 1.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0), (1.0, 0.0), (0.0, 0.0)], dtype=np.float32
+                        )
+                    ),
+                    "2f",
+                    "in_uv",
+                ),
+            ],
+        )
+        self._cursor = _CursorBatch(
+            program=program, vao=vao, positions=positions, texture=texture, size=size, hotspot=hotspot
+        )
+
+    def render_cursor(self, screen_x: float, screen_y: float) -> None:
+        """光标绘制（热点对齐：sprite 左上角 = 光标位 − hotspot；cursors.fit 口径）。"""
+        batch = self._cursor
+        if batch is None:
+            return
+        import moderngl
+
+        width, height = self.size
+        w_px, h_px = batch.size
+        left = screen_x - batch.hotspot[0]
+        top = screen_y - batch.hotspot[1]
+        # NDC：屏幕 y 下向 → GL y 上向翻转
+        x0 = left / width * 2.0 - 1.0
+        x1 = (left + w_px) / width * 2.0 - 1.0
+        y1 = 1.0 - top / height * 2.0  # 屏幕上边 → NDC 高 y
+        y0 = 1.0 - (top + h_px) / height * 2.0
+        quad = np.asarray([(x0, y1), (x1, y1), (x1, y0), (x0, y1), (x1, y0), (x0, y0)], dtype=np.float32)
+        batch.positions.write(quad.tobytes())
+        self.ctx.disable(moderngl.DEPTH_TEST | moderngl.CULL_FACE)
+        self.ctx.enable(moderngl.BLEND)
+        self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+        batch.texture.use(0)
+        batch.vao.render(self.ctx.TRIANGLES, vertices=6)
+        self.ctx.disable(moderngl.BLEND)
+
     def render_terrain(self, camera: Camera3D) -> None:
         """地形绘制（T3-1：mvp = proj×view；Lambert 方向光；未上传零操作）。"""
         batch = self._terrain
@@ -836,6 +969,42 @@ class _DecalBatch:
         self.vao = vao
         self.texture = texture
         self.vertex_count = vertex_count
+
+
+class _HudBatch:
+    """HUD 正交叠加批（GL 资源句柄；upload_hud 构造——屏幕空间 2D 纹理，设计 §3）。"""
+
+    def __init__(
+        self,
+        *,
+        program: _moderngl.Program,
+        vao: _moderngl.VertexArray,
+        texture: _moderngl.Texture,
+    ) -> None:
+        self.program = program
+        self.vao = vao
+        self.texture = texture
+
+
+class _CursorBatch:
+    """光标 sprite 批（GL 资源句柄；upload_cursor 构造——cursors.fit 图集口径）。"""
+
+    def __init__(
+        self,
+        *,
+        program: _moderngl.Program,
+        vao: _moderngl.VertexArray,
+        positions: _moderngl.Buffer,
+        texture: _moderngl.Texture,
+        size: tuple[float, float],
+        hotspot: tuple[float, float],
+    ) -> None:
+        self.program = program
+        self.vao = vao
+        self.positions = positions  # 顶点 Buffer（render_cursor 逐帧重写 NDC quad）
+        self.texture = texture
+        self.size = size  # sprite 屏幕尺寸（px；cursors.fit Width/Height）
+        self.hotspot = hotspot  # 热点偏移（cursors.fit HotSpotX/Y）
 
 
 def water_wave_z(elevation_wu: float, frequency: float, amplitude_wu: float, elapsed_s: float) -> tuple[float, float]:

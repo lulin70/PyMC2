@@ -68,7 +68,7 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
 | **T3-1** | 相机（Camera 语义复刻）+ 顶点级高程地形网格（41×41，pak f32/tile 级派生）+ 官方地面纹理图集 + 连续坡面        | 同布局 2D/3D 并排截图目检；framebuffer readback 断言；slope 连续断言（相邻 tile 顶点共享） | 2-3 天 |
 | **T3-2** | 机甲 ASE 网格直绘（stem+rgb 贴图）、16 朝向实时旋转、walk 相位（CONTROL 轨迹采样）、Fall 姿态           | 与预烘焙帧并排对照目检；朝向 16 桶断言                                             | 3-4 天 |
 | **T3-3** | 效果层：crater Scorch decal、弹丸/粒子 billboard、waterElevation 水面平面、光标/标记 decal（已完成 2026-12-10：水面 pass + 贴花 + billboard；光标 marker 移交 T3-4——源码实证无 3D 光标 decal）    | T-C3/T-C4 观感 3D 版目检；水域平面与地形相交断言（uat_t33 双帧截图 + 像素钉）                                   | 2-3 天 |
-| **T3-4** | HUD 纹理叠加 + 输入（SHIFT+←/→ 旋转、tilt、zoom、minimap 视锥）                           | 全键位 E2E；HUD 面板像素钉                                                 | 1-2 天 |
+| **T3-4** | HUD 纹理叠加 + 输入（SHIFT+←/→ 旋转、tilt、zoom、minimap 视锥）（已完成 2026-12-10：键位表/HUD 叠加/官方光标；**minimap 取消——源码实证无此组件**） | 全键位 E2E；HUD 面板像素钉（uat_t34 同框截图 + 键位取景对比）                                                 | 1-2 天 |
 | **T3-5** | 验收波：3D 全特性同框（对照 acceptance E2E 同构战局）+ 2D/3D 并排 + 用户人工终审                    | 终审清单逐项通过                                                          | 1 天   |
 
 合计 ≈ 2.5-3 周（串行；T3-1 与 T3-2 可部分并行）。
@@ -197,3 +197,31 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     贴花/billboard 同框截图目检（水面蓝相 + 水纹质感 + 岸线 + 深色烙印 + tracer）。
     留痕观察：岸线硬边（alphaDepth 渐变未实装）；贴花绘制于水面之后（水下地形
     贴花可见——原版语义待 T3-5 终审）。基线 1208（1158 经典 + 50 T3 系），四门禁全绿。
+* 2026-12-10 T3-4 收口（HUD 叠加 + 输入键位，源码考证先行）：
+  * **键位表直源**（missiongui.cpp:197-307 commands 表）：方向键（无修饰）= scroll
+    （moveUp/Down/Left/Right）、SHIFT+←/→ = rotateLeft/Right（realRotation 累进
+    degPerSecRot，达 rotationInc=11.25°=360/32 步进+清零）、SHIFT+↑/↓ = tiltUp/
+    tiltDown——**源码 GUI 名反转实证**（tiltUp() 调 eye->tiltDown，:2603-2616）、
+    +/=/-/_ = zoomIn/zoomOut（zoomInc×frameFactor×scaleFactor）；
+  * **CameraData fit 直源**（missionscrn.fit:3-14）：RotationDegPerSec=6000/
+    RotationIncrement=11.25/ZoomIncrement=10/ScrollIncrement=5000wu/BaseFrameLength=15；
+  * **量纲校准留痕**：源码 frameLength 传秒（0.0167s）而 BaseFrameLength=15——
+    frameFactor≈0.0011 给出原版合理速率（旋转 ~6.7°/帧、scroll ~2.3px/帧、zoom
+    满量程 ~2s）；frameLength 传 ms 则 scroll 一步 3.6 屏（非原版观感）；
+  * **Camera3D 增量**：scale_factor()（1−(alt−Min)/testMax，Camera.cpp:2447 同式）
+    + move_up/down/left/right（OppRotate 方向向量 × target 平移）——**透视分支
+    moveLeft/Right 方向向量与正交分支相反**（moveLeft=+x 东，Camera.cpp:2753 实证）；
+  * **HUD 正交叠加**（GLScene.upload_hud/render_hud）：屏幕空间全幅 2D 纹理
+    （设计 §3 v1 全量上传口径）——实测坑：flipud 纹理 UV 轴向反配 = 垂直镜像
+    （v=1=表面顶行=NDC 顶，UV 反向指派修复+单测钉）；
+  * **光标 sprite**（upload_cursor/render_cursor）：复用 T-C4 官方 walk 光标链
+    （cursors.fit Cursor0 + Cursors 图集色键 move_cursor_frame）+ 热点居中口径 +
+    NDC Buffer 逐帧重写（免逐帧重建 Buffer 对象）；
+  * **minimap 取消（勘误）**：MC2 源码全库 grep 无 minimap/radar 组件——设计 §5
+    T3-4 的 minimap 项为设计期假设，源码实证不存在，取消留痕（2D bake_minimap 为
+    项目自研简报缩略图，非原版组件）；
+  * 滚轮 zoomChoiceIn/Out（×5）与右键拖拽 rotate/tilt 留 T3-5（键盘口径先行）；
+    main.py create_game true3d 集成随 T3-5 验收波（main 零改动回归安全）；
+  * E2E：uat_t34 mc2_m04 真实包 3D 视图 + HUD 底板 + 官方 walk 光标同框截图 +
+    键位驱动取景对比（SHIFT+← 6 帧累进 → yaw 33.75° 三步进 + scroll 平移，岸线
+    位置/角度显著变化）。基线 1223（1158 经典 + 65 T3 系），四门禁全绿。

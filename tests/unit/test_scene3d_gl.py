@@ -320,3 +320,64 @@ class TestEffectsPipeline:
         px = _pixel_at(data, _SIZE, _SIZE[0] // 2 + 5, _SIZE[1] // 2 - 8)
         red, green, blue = px
         assert red > 200 and green > 180 and blue < 100  # 黄色 tracer 命中
+
+
+class TestHudCursorPipeline:
+    """T3-4 DOD：HUD 正交叠加 + 光标 sprite 渲染像素钉（GL 冒烟——设计 §3 纹理叠加）。"""
+
+    def test_hud_overlay_bottom_bar(self) -> None:
+        """HUD 全幅 quad：底部半透明面板压过地形（屏幕空间 2D 叠加语义钉）。"""
+        scene = _scene()
+        pygame.init()
+        pygame.display.set_mode(_SIZE)
+        grass, road = _flat_surfaces()
+        scene.upload_terrain(TerrainMesh.from_elevation(_hill_grid()), grass, road)
+        hud = pygame.Surface(_SIZE, pygame.SRCALPHA)
+        hud.fill((0, 0, 0, 0))  # 全透明主体（场景透出）
+        bar = pygame.Rect(0, _SIZE[1] - 80, _SIZE[0], 80)
+        hud.fill((40, 40, 48, 220), bar)  # 底部 HUD 面板（近实心）
+        scene.upload_hud(hud)
+        camera = Camera3D(_SIZE)
+        camera.target = (20 * TERRAIN_TILE_PX, 20 * TERRAIN_TILE_PX)
+        scene.render_frame()
+        scene.render_terrain(camera)
+        scene.render_hud()
+        data = scene.read_pixels()
+        px_top = _pixel_at(data, _SIZE, _SIZE[0] // 2, 100)  # 透明区 → 草地透出
+        px_bar = _pixel_at(data, _SIZE, _SIZE[0] // 2, _SIZE[1] - 40)  # 面板区 → HUD 色
+        red, green, blue = px_top
+        assert green > red and green > blue  # 透明区场景主导
+        br, bg, bb = px_bar
+        assert abs(br - 40) < 20 and abs(bg - 40) < 20 and abs(bb - 48) < 20  # 面板色命中（alpha 220 混合）
+
+    def test_cursor_sprite_rendered_at_position(self) -> None:
+        """光标 sprite：热点对齐 NDC 重绘（32px sprite 于 (100,100) 命中）。"""
+        scene = _scene()
+        pygame.init()
+        pygame.display.set_mode(_SIZE)
+        cursor = pygame.Surface((32, 32), pygame.SRCALPHA)
+        cursor.fill((255, 200, 0, 255))  # 黄色 sprite（贴图色替身）
+        scene.upload_cursor(cursor, size=(32.0, 32.0), hotspot=(16.0, 16.0))
+        scene.render_frame()
+        scene.render_cursor(100.0, 100.0)
+        data = scene.read_pixels()
+        px = _pixel_at(data, _SIZE, 100, 100)  # 光标中心 = 热点（16,16）→ 屏 (100,100)
+        red, green, blue = px
+        assert red > 200 and green > 150 and blue < 120  # 黄色 sprite 命中
+
+    def test_cursor_follows_position(self) -> None:
+        """光标逐帧重写 NDC quad（两位置 sprite 不同屏——机制钉）。"""
+        scene = _scene()
+        pygame.init()
+        pygame.display.set_mode(_SIZE)
+        cursor = pygame.Surface((32, 32), pygame.SRCALPHA)
+        cursor.fill((255, 60, 60, 255))
+        scene.upload_cursor(cursor, size=(32.0, 32.0), hotspot=(16.0, 16.0))
+
+        def red_at(x: int, y: int) -> bool:
+            scene.render_frame()
+            scene.render_cursor(float(x), float(y))
+            r, g, b = _pixel_at(scene.read_pixels(), _SIZE, x, y)
+            return r > 180 and g < 120
+
+        assert red_at(200, 200) and red_at(420, 360)  # 两位置均命中（Buffer 重写生效）
