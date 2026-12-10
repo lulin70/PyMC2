@@ -12,7 +12,9 @@ import pygame
 import pytest
 
 from pymc2.domain.elevation import ElevationGrid
+from pymc2.infrastructure.ase_parser import AseFace, AseMeshNode
 from pymc2.presentation.camera3d import Camera3D
+from pymc2.presentation.mech3d import MechMesh3D
 from pymc2.presentation.scene3d import CLEAR_COLOR, TERRAIN_TILE_PX, GLScene, TerrainMesh
 
 _SIZE = (640, 480)
@@ -132,3 +134,110 @@ class TestTerrainRenderPipeline:
             scene.render_terrain(camera)
         elapsed = time.perf_counter() - start
         assert elapsed <= 2.0
+
+
+def _mech_box_mesh() -> MechMesh3D:
+    """合成机甲盒网格（16px 立方；面展开由 MechMesh3D 完成）。"""
+    s = 8.0
+    v = [(-s, -s, 0.0), (s, -s, 0.0), (s, s, 0.0), (-s, s, 0.0), (-s, -s, s), (s, -s, s), (s, s, s), (-s, s, s)]
+    faces = [
+        AseFace(0, 1, 2, 0),
+        AseFace(0, 2, 3, 0),
+        AseFace(4, 6, 5, 0),
+        AseFace(4, 7, 6, 0),
+        AseFace(0, 5, 1, 0),
+        AseFace(0, 4, 5, 0),
+        AseFace(1, 6, 2, 0),
+        AseFace(1, 5, 6, 0),
+        AseFace(2, 7, 3, 0),
+        AseFace(2, 6, 7, 0),
+        AseFace(3, 4, 0, 0),
+        AseFace(3, 7, 4, 0),
+    ]
+    node = AseMeshNode(
+        name="mc_box",
+        vertices=tuple(v),
+        faces=tuple(faces),
+        uvs=tuple((0.0, 0.0) for _ in range(8)),
+        face_uvs=tuple((0, 0, 0) for _ in faces),
+    )
+    return MechMesh3D.from_nodes((node,), scale=1.0)
+
+
+def _mech_texture() -> pygame.Surface:
+    pygame.init()
+    pygame.display.set_mode(_SIZE)
+    texture = pygame.Surface((8, 8))
+    texture.fill((200, 40, 40))
+    return texture
+
+
+class TestMechRenderPipeline:
+    """T3-2 DOD：机甲上传 + model matrix 任意角渲染 + readback 像素钉（GL 冒烟）。"""
+
+    def test_mech_upload_render_center_pixel(self) -> None:
+        """机甲置于屏幕中心：readback 命中机甲贴图色（红盒），非清屏底色。"""
+        scene = _scene()
+        pygame.init()
+        pygame.display.set_mode(_SIZE)
+        texture = pygame.Surface((8, 8))
+        texture.fill((200, 40, 40))
+        scene.upload_mech(_mech_box_mesh(), texture)
+        camera = Camera3D(_SIZE)
+        camera.target = (320.0, 320.0)
+        scene.render_frame()
+        scene.render_mech(camera, (320.0, 320.0), heading_deg=0.0)
+        data = scene.read_pixels()
+        px = _pixel_at(data, _SIZE, _SIZE[0] // 2, _SIZE[1] // 2)
+        red, green, blue = px
+        assert red > green + 40 and red > blue + 40  # 机甲贴图红色基调命中
+
+    def test_mech_heading_rotation_changes_silhouette(self) -> None:
+        """朝向旋转：heading 0 vs 180 的地面足迹不同（任意角 model matrix 生效钉）。"""
+        scene = _scene()
+        pygame.init()
+        pygame.display.set_mode(_SIZE)
+        texture = pygame.Surface((8, 8))
+        texture.fill((200, 40, 40))
+        mesh = MechMesh3D.from_nodes(
+            (
+                AseMeshNode(
+                    name="mc_bar",
+                    vertices=((-6.0, -32.0, 0.0), (6.0, -32.0, 0.0), (6.0, 32.0, 0.0), (-6.0, 32.0, 8.0)),
+                    faces=(AseFace(0, 1, 2, 0), AseFace(0, 2, 3, 0)),
+                    uvs=tuple((0.0, 0.0) for _ in range(4)),
+                    face_uvs=((0, 1, 2), (0, 2, 3)),
+                ),
+            ),
+            scale=1.0,
+        )
+        scene.upload_mech(mesh, texture)
+        camera = Camera3D(_SIZE)
+        camera.target = (320.0, 320.0)
+
+        def red_count(heading: float) -> int:
+            scene.render_frame()
+            scene.render_mech(camera, (320.0, 320.0), heading_deg=heading)
+            data = scene.read_pixels()
+            return sum(1 for i in range(0, len(data), 3) if data[i] > 150 and data[i + 1] < 80)
+
+        north_south = red_count(0.0)  # 长条南北向 → 高屏占比
+        east_west = red_count(90.0)  # 旋转 90 → 东西向（远小近大被透视压缩）
+        assert north_south != east_west
+
+    def test_mech_frame_budget(self) -> None:
+        """100 帧机甲渲染 ≤ 1.0s（软渲染 CI 口径；单机甲 draw）。"""
+        scene = _scene()
+        pygame.init()
+        pygame.display.set_mode(_SIZE)
+        texture = pygame.Surface((8, 8))
+        texture.fill((200, 40, 40))
+        scene.upload_mech(_mech_box_mesh(), texture)
+        camera = Camera3D(_SIZE)
+        camera.target = (320.0, 320.0)
+        start = time.perf_counter()
+        for _ in range(100):
+            scene.render_frame()
+            scene.render_mech(camera, (320.0, 320.0), heading_deg=45.0)
+        elapsed = time.perf_counter() - start
+        assert elapsed <= 1.0

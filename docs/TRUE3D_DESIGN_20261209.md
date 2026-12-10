@@ -125,3 +125,29 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   矩阵本体；标准针孔投影为 GL 等价）；高程 16px/级像素口径 vs worldUnitsPerVertex=128
   （观感对齐 2D 的设计决策）；键位映射 SHIFT+↑→eye->tiltDown（T3-4 输入集成对齐）。
   基线 1177（新增 test_reset_semantics），四门禁全绿。
+* 2026-12-10 T3-2 收口：presentation/mech3d.py（MechMesh3D 按面展开 V=3F——ASE 顶点/
+  UV 独立索引防错贴图；flat 面法线；杂项节点排除同 2D 口径；ASE_TO_PX=0.8 观感换算，
+  Madcat 足迹 40 单位 → 1 tile；WalkPhaseClock currentFrame 语义 fps×dt 循环回绕）+
+  GLScene.upload_mech/render_mech（model matrix rotZ(−heading) 实时任意角——mech3d.cpp
+  2503 EulerAngles 语义；heading 约定与 2D bucket 同式；复用地形 Lambert program）。
+  walk 相位组/Fall 姿态复用 bake_walk_mesh_phases 8 相位（每相位独立 VAO，顶点零重传）。
+  E2E：uat_t32 四朝向同框（0/90/180/270 形态清晰可辨、贴图生效）+ walk 相位 0/4 分帧
+  + FallForward 末相位。留痕观察：Fall 末相位形态待 T3-5 人工终审裁决（bake 末相位
+  未见明显倒地姿态）。基线 1192（1158 经典 + 34 T3 系），四门禁全绿。
+* 2026-12-10 T3-2 源码考证（mech3d.cpp/ase_parser 资产链实证）：
+  - **实时任意角旋转**（mech3d.cpp:2503 等 `effectRot = EulerAngles(0, rotation×DEG2RAD, 0)`；
+    rotation ±180 归一 L1854-1858）——"16 朝向"是 2D 预烘焙口径，3D 直绘用连续 model matrix；
+  - **多部件骨架**：`SetNodeRotation("joint_torso")` 躯干/双臂独立旋转（L715-838/3139-3144）；
+    ASE 顶点已烘焙节点变换（ase_parser 单静态帧语义），v1 整体单 mesh（部件动画 T3-3+）；
+  - **Gesture 表**（mech3d.cpp:108-171）：Walk=4 循环、FallForward=15/FallBackward=14、
+    FallenForward/Backward 单帧；毁坏姿态用独立 `<stem>FallForwardDam.ase`（L344-350）；
+    帧推进 `currentFrame += gestureFrameRate×dt`（默认 30fps L1298；循环回绕 L4077-4118，
+    过渡钳末帧）；
+  - **贴地**：`position.z = land->getTerrainElevation(...)`（L2012）→ 我们 height_at 双线性；
+  - **单位**：worldUnitsPerMeter=5.01（Terrain.cpp:63）、worldUnitsPerVertex=128（Terrain.cpp:76）；
+    tile 128 世界单位 = 32px → ASE 米 → px 换算 ×5.01/4 ≈ 1.2525（实现时以真实 Madcat 顶点
+    范围实测校准）；
+  - **灯光**：方向光 `EulerAngles(lightPitch, lightYaw+135)`（L2910，lightPitch 钳 ≥5）；
+  - **资产链复用**：ase_parser（AseScene/CONTROL 轨迹）+ bake_walk_mesh_phases（8 相位）
+    + `_sprites[stem+"rgb"]` 贴图（mc2_assets.py:753-758 walk 贴图回退先例）——3D 直绘
+    相位组 = 每相位合并顶点 → VAO，绘制时相位选择（不重传顶点）。

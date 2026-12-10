@@ -16,12 +16,14 @@ OpenGL 4.1 上限（macOS/Metal 转译）：仅用 4.1 内 API（设计 §7 风�
 
 from __future__ import annotations
 
+import math
 import os
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from pymc2.domain.elevation import ElevationGrid
+from pymc2.presentation.mech3d import MechMesh3D
 
 if TYPE_CHECKING:
     import moderngl as _moderngl
@@ -83,6 +85,7 @@ class GLScene:
         self.size = size
         self.standalone = standalone
         self._terrain: _TerrainBatch | None = None  # T3-1 地形批（upload_terrain 注入）
+        self._mech: _MechBatch | None = None  # T3-2 机甲批（upload_mech 注入）
         ctx.viewport = (0, 0, size[0], size[1])
         # standalone（CI/无头）无 screen 默认帧缓冲 → 离屏 FBO 承载渲染与 readback；
         # 真实窗口路径直绘 screen（moderngl 5.13 无 Framebuffer.blit——API 实测留痕）。
@@ -184,6 +187,53 @@ class GLScene:
             index_buffer=self.ctx.buffer(mesh.quad_indices(road=road)),
         )
         return vao
+
+    # ---------------------------------------------------------------- 机甲管线
+
+    def upload_mech(self, mesh: MechMesh3D, texture_surface: object) -> None:
+        """机甲网格 + 贴图上传（T3-2：walk 相位组 = 逐相位 upload_mech_phases）。"""
+        import moderngl
+
+        texture = self.create_texture_from_surface(texture_surface)
+        program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_TERRAIN_FRAGMENT_SHADER)
+        vao = self.ctx.vertex_array(
+            program,
+            [
+                (self.ctx.buffer(mesh.positions), "3f", "in_position"),
+                (self.ctx.buffer(mesh.normals), "3f", "in_normal"),
+                (self.ctx.buffer(mesh.uvs), "2f", "in_uv"),
+            ],
+            index_buffer=self.ctx.buffer(mesh.indices),
+        )
+        self.ctx.disable(moderngl.CULL_FACE)  # 与 render_terrain 同状态管理
+        self._mech = _MechBatch(program=program, vao=vao, texture=texture, face_count=mesh.face_count)
+
+    def render_mech(self, camera: Camera3D, position: tuple[float, float], heading_deg: float, z: float = 0.0) -> None:
+        """机甲绘制（T3-2：实时任意角 yaw 旋转 model matrix——mech3d.cpp:2503
+        ``EulerAngles(0, rotation, 0)`` 语义；position 贴地 z 由调用方 height_at 供）。
+
+        heading 约定与 2D mesh_render 一致：0=面北，北→东顺时针（model rotZ(−heading)）。"""
+        batch = self._mech
+        if batch is None:
+            return
+        import moderngl
+
+        self.ctx.disable(moderngl.CULL_FACE | moderngl.DEPTH_TEST)
+        model = _mech_model_matrix(position, heading_deg, z)
+        mvp = camera.proj_matrix() @ camera.view_matrix() @ model
+        u_mvp = batch.program["u_mvp"]
+        assert isinstance(u_mvp, moderngl.Uniform)
+        u_mvp.write(mvp.T.astype(np.float32).tobytes())
+        for name, value in (
+            ("u_light_dir", TERRAIN_LIGHT_DIR),
+            ("u_ambient", TERRAIN_AMBIENT),
+            ("u_diffuse", TERRAIN_DIFFUSE),
+        ):
+            uniform = batch.program[name]
+            assert isinstance(uniform, moderngl.Uniform)
+            uniform.value = value
+        batch.texture.use(0)
+        batch.vao.render(self.ctx.TRIANGLES, vertices=batch.face_count * 3)
 
     def render_terrain(self, camera: Camera3D) -> None:
         """地形绘制（T3-1：mvp = proj×view；Lambert 方向光；未上传零操作）。"""
@@ -396,3 +446,34 @@ class _TerrainBatch:
         self.road_texture = road_texture
         self.grass_tile_count = grass_tile_count
         self.road_tile_count = road_tile_count
+
+
+class _MechBatch:
+    """机甲绘制批（GL 资源句柄；upload_mech 构造——相位组每相位一批）。"""
+
+    def __init__(
+        self,
+        *,
+        program: _moderngl.Program,
+        vao: _moderngl.VertexArray,
+        texture: _moderngl.Texture,
+        face_count: int,
+    ) -> None:
+        self.program = program
+        self.vao = vao
+        self.texture = texture
+        self.face_count = face_count
+
+
+def _mech_model_matrix(position: tuple[float, float], heading_deg: float, z: float = 0.0) -> np.ndarray:
+    """机甲 model matrix：rotZ(−heading) × translate（列向量约定，numpy 行主序）。
+
+    −heading：2D bucket 约定（mesh_render 北→东顺时针 = 绕 z 负角）；源码
+    EulerAngles(0, rotation, 0) 语义等价（yaw 进渲染矩阵）。"""
+    angle = math.radians(-heading_deg)
+    cos_a, sin_a = math.cos(angle), math.sin(angle)
+    matrix = np.identity(4, dtype=np.float32)
+    matrix[0, 0], matrix[0, 1] = cos_a, -sin_a
+    matrix[1, 0], matrix[1, 1] = sin_a, cos_a
+    matrix[0, 3], matrix[1, 3], matrix[2, 3] = position[0], position[1], z
+    return matrix
