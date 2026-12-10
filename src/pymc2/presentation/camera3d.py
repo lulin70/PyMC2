@@ -24,9 +24,15 @@ if TYPE_CHECKING:
     import numpy.typing as npt
 
 PITCH_DEG = 30.0  # 原版默认 pitch（Camera::init projectionAngle=30，与 projection.py 同源）
-FOV_X_DEG = 40.0  # 原版水平 FOV（alariq/mc2 camera.cpp 口径，projection.py M2 先例）
-ALTITUDE_MIN = 200.0  # 缩放下限（原版 AltitudeMinimum 语义的像素世界换算）
-ALTITUDE_MAX = 2400.0
+FOV_X_DEG = 40.0  # 原版水平 FOV（Camera.cpp:499 camera_fov=40.0 实证）
+# ---- MC2 源码常量（Camera.cpp:108-122 逐行实证，2026-12-10 review 对齐）----
+MIN_PERSPECTIVE = 10.0  # Camera.cpp:108
+MAX_PERSPECTIVE = 88.0  # Camera.cpp:110
+NORM_PERSPECTIVE = 35.0  # Camera.cpp:113 #define NORM_PERSPECTIVE（tiltNormal 复位值）
+ALTITUDE_MINIMUM = 560.0  # Camera.cpp:119 AltitudeMinimum（原版缩放下限）
+ALTITUDE_MAX_LO = 1500.0  # Camera.cpp:120（动态上界下限：pitch=10 时）
+ALTITUDE_MAX_HI = 1600.0  # Camera.cpp:121（动态上界上限：pitch=88 时）
+ZOOM_RATE = 1500.0  # ZoomIn/ZoomOut 线性步进 amount×1500（Camera.cpp:2464/2492）
 YAW_MAX_DEG = 180.0  # cameraRotation ±180 归一（Camera.cpp setCameraRotation 口径）
 
 
@@ -56,21 +62,49 @@ class Camera3D:
         self.yaw_deg = 0.0  # cameraRotation
         self.pitch_deg = pitch_deg
         self.fov_x_deg = fov_x_deg
-        self.altitude = max(ALTITUDE_MIN, min(ALTITUDE_MAX, altitude))
+        self.altitude = 1200.0
+        self.altitude = self._clamp_altitude(altitude)
 
     # ---------------------------------------------------------------- 姿态控制
 
+    def _clamp_altitude(self, value: float) -> float:
+        """海拔钳制 [AltitudeMinimum, testMax]（源码 ZoomIn/ZoomOut 同式）。
+
+        testMax = AltitudeMaximumLo + (Hi-Lo)×anglePercent——pitch 越大（越俯视）
+        允许拉得越高（Camera.cpp:2445 动态上界口径）。"""
+        angle_percent = (self.pitch_deg - MIN_PERSPECTIVE) / (MAX_PERSPECTIVE - MIN_PERSPECTIVE)
+        test_max = ALTITUDE_MAX_LO + (ALTITUDE_MAX_HI - ALTITUDE_MAX_LO) * angle_percent
+        return max(ALTITUDE_MINIMUM, min(test_max, value))
+
     def rotate(self, delta_deg: float) -> None:
-        """连续 yaw 旋转（原版 rotateLeft/Right 语义，任意步长）。"""
+        """连续 yaw 旋转（Camera::rotateLeft/Right 语义：+=/-= amount，任意步长）。"""
         self.yaw_deg = _normalize_angle(self.yaw_deg + delta_deg)
 
-    def tilt(self, delta_deg: float) -> None:
-        """pitch 调整（原版 tiltUp/Down 语义；钳制 15..80 防翻转）。"""
-        self.pitch_deg = max(15.0, min(80.0, self.pitch_deg + delta_deg))
+    def rotate_normal(self) -> None:
+        """旋转复位（Camera::rotateNormal：-170°，Camera.cpp:2673）。"""
+        self.yaw_deg = -170.0
 
-    def zoom(self, factor: float) -> None:
-        """缩放 = cameraAltitude 语义（factor<1 拉近；ALTITUDE 钳制）。"""
-        self.altitude = max(ALTITUDE_MIN, min(ALTITUDE_MAX, self.altitude * factor))
+    def tilt(self, delta_deg: float) -> None:
+        """pitch 调整（Camera::tiltUp/Down 合并口径；钳制 MIN..MAX_PERSPECTIVE）。
+
+        源码方向约定：tiltUp -= amount（减 = 抬视点，钳 MIN_PERSPECTIVE）、
+        tiltDown += amount（增 = 俯视，钳 MAX_PERSPECTIVE）——本方法 delta 正负
+        自带方向，钳制范围一致。"""
+        self.pitch_deg = max(MIN_PERSPECTIVE, min(MAX_PERSPECTIVE, self.pitch_deg + delta_deg))
+
+    def tilt_normal(self) -> None:
+        """pitch 复位（Camera::tiltNormal：NORM_PERSPECTIVE=35，Camera.cpp:2666）。"""
+        self.pitch_deg = NORM_PERSPECTIVE
+
+    def zoom_in(self, amount: float) -> None:
+        """拉近 = cameraAltitude 线性减（Camera::ZoomIn：alt -= amount×1500，
+        下界 AltitudeMinimum 钳制，Camera.cpp:2464-2467）。"""
+        self.altitude = self._clamp_altitude(self.altitude - amount * ZOOM_RATE)
+
+    def zoom_out(self, amount: float) -> None:
+        """拉远 = cameraAltitude 线性增（Camera::ZoomOut：alt += amount×1500，
+        上界 testMax 钳制，Camera.cpp:2492-2495）。"""
+        self.altitude = self._clamp_altitude(self.altitude + amount * ZOOM_RATE)
 
     # ---------------------------------------------------------------- 姿态基
 

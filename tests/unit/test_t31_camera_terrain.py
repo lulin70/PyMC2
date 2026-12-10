@@ -9,7 +9,7 @@ import math
 import numpy as np
 
 from pymc2.domain.elevation import ElevationGrid
-from pymc2.presentation.camera3d import ALTITUDE_MAX, ALTITUDE_MIN, Camera3D
+from pymc2.presentation.camera3d import Camera3D
 from pymc2.presentation.scene3d import ELEVATION_STEP_PX, TERRAIN_TILE_PX, TerrainMesh
 
 _TILES = 40
@@ -62,17 +62,36 @@ class TestCamera3D:
         assert math.isclose(camera.yaw_deg, -170.0)
 
     def test_tilt_and_zoom_clamps(self) -> None:
-        """tilt 钳制 15..80；zoom=alt 语义钳制 ALTITUDE_MIN..MAX。"""
+        """源码口径钳制钉（Camera.cpp:108-121）：pitch 10..88；zoom 线性 ±amount×1500。
+
+        AltitudeMinimum=560；上界 testMax = 1500+100×anglePercent 动态（pitch=30 →
+        1500+100×20/78≈1525.6）。"""
         camera = Camera3D((1280, 720))
         camera.tilt(-100.0)
-        assert camera.pitch_deg == 15.0
+        assert camera.pitch_deg == 10.0  # MIN_PERSPECTIVE
         camera.tilt(200.0)
-        assert camera.pitch_deg == 80.0
-        camera.altitude = 1.0
-        camera.zoom(0.1)
-        assert camera.altitude == ALTITUDE_MIN
-        camera.zoom(1e9)
-        assert camera.altitude == ALTITUDE_MAX
+        assert camera.pitch_deg == 88.0  # MAX_PERSPECTIVE
+        camera.tilt_normal()
+        assert camera.pitch_deg == 35.0  # NORM_PERSPECTIVE
+        camera.zoom_in(1000.0)  # 1200 - 1000×1500 → 远低于下限
+        assert camera.altitude == 560.0  # AltitudeMinimum
+        camera2 = Camera3D((1280, 720), pitch_deg=30.0, altitude=1200.0)
+        camera2.zoom_out(1000.0)  # 1200 + 1000×1500 → 远超上界
+        expected_max = 1500.0 + 100.0 * (30.0 - 10.0) / (88.0 - 10.0)
+        assert math.isclose(camera2.altitude, expected_max, rel_tol=1e-6)
+        camera3 = Camera3D((1280, 720), pitch_deg=88.0, altitude=1200.0)
+        camera3.zoom_out(10.0)
+        assert math.isclose(camera3.altitude, 1600.0)  # pitch=88 → testMax=Hi
+
+    def test_reset_semantics(self) -> None:
+        """复位语义钉（Camera.cpp:2664-2678）：tiltNormal=35、rotateNormal=-170°。"""
+        camera = Camera3D((1280, 720))
+        camera.tilt(50.0)
+        camera.tilt_normal()
+        assert camera.pitch_deg == 35.0
+        camera.rotate(60.0)
+        camera.rotate_normal()
+        assert math.isclose(camera.yaw_deg, -170.0)
 
     def test_world_to_screen_centered(self) -> None:
         """目标点投影 = 屏幕中心（lookAt 语义自洽钉）。"""

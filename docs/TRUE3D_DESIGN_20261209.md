@@ -116,3 +116,12 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   缩小采样）。E2E：uat_t31 3D 地形截图 + 2D/3D 同布局并排（丘陵/道路/台地位置
   一致；2D 土黄 vs 3D 草绿色调差异留痕观察）。基线 1176（1158 经典 + 18 T3 系），
   四门禁全绿。
+* 2026-12-10 源码一致性 review（用户指令：实现多参考源码）：Camera.cpp:108-122/2439-2501/
+  2617-2678/2916-2943 逐行对照，修正 5 项偏差——AltitudeMinimum 200→560、海拔上界
+  2400 固定→testMax=1500+100×anglePercent 动态（pitch 相关 1500..1600）、zoom 乘法
+  因子→ZoomIn/ZoomOut 线性 ±amount×1500、pitch 钳制 15..80→MIN/MAX_PERSPECTIVE
+  10..88、补 tiltNormal=35/rotateNormal=-170 复位语义（camera3d.py 常量全部带源码
+  行号留痕）。留痕不修：FOV=40 一致（源码 sphereClip 常数为球面裁剪用途，非投影
+  矩阵本体；标准针孔投影为 GL 等价）；高程 16px/级像素口径 vs worldUnitsPerVertex=128
+  （观感对齐 2D 的设计决策）；键位映射 SHIFT+↑→eye->tiltDown（T3-4 输入集成对齐）。
+  基线 1177（新增 test_reset_semantics），四门禁全绿。
