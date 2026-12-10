@@ -122,6 +122,20 @@ class MissionTerrain:
 
 
 @dataclass(frozen=True)
+class WaterParams:
+    """任务 fit [Water] 水面参数（Terrain.cpp:1349-1355 直源）。
+
+    elevation_wu = 水面海拔（quad.cpp:459 z=Terrain::waterElevation 直源）；
+    frequency/amplitude_wu = 波动画参数（mapdata.cpp:703-708：frameAngle += freq×dt、
+    frameCos = cos(angle)×amplitude）。
+    """
+
+    elevation_wu: float = 0.0
+    frequency: float = 4.0
+    amplitude_wu: float = 10.0
+
+
+@dataclass(frozen=True)
 class FitPart:
     """任务 .fit [PartN] 单位布置记录（mission.cpp MoverSpec 子集）。"""
 
@@ -159,7 +173,11 @@ def _parse_terrain(blob: bytes) -> TerrainGrid:
     """PostcompVertex 数组 → TerrainGrid（每 tile 取左上顶点 TerrainTile）。
 
     W1 任务 1：解析 textureData u32@16 + terrainType u32@24（全零→None 回退）；
-    W9 2.12：water u8@29 旗标（非零→True）。
+    W9 2.12：water u8@29 旗标；T3-3 源码修正（quad.cpp:454 ``pVertex->water & 1``）：
+    只取 bit0 为水域位——calcWater（mapdata.cpp:277-298）在 0x40/0x80 写入随机
+    波向 marker 位，非零判定会把干地误判水域（m02a pak 实测字节分布
+    {0,64,128,192} 全 dry，旧口径误报 75% 水域）。
+    tile 水域 = 4 角顶点 bit0 任一（quad.cpp:454-457 任一角触发水面 pass 口径）。
     """
     if len(blob) % _POSTCOMP_VERTEX_SIZE != 0:
         raise MissionPakError(f"terrain packet size {len(blob)} not a multiple of {_POSTCOMP_VERTEX_SIZE}")
@@ -168,26 +186,38 @@ def _parse_terrain(blob: bytes) -> TerrainGrid:
     if side * side != vertex_count or side < 2:
         raise MissionPakError(f"terrain vertex count {vertex_count} is not a square >= 2x2")
 
-    # 解析所有顶点属性（elevation + textureData + terrainType + water 旗标）
+    # 逐顶点解析属性；water 只留 bit0（0x40/0x80 为随机波向 marker 位，非水域）
+    water_bits = bytearray(vertex_count)
     tiles_data: list[TerrainTile] = []
     for index in range(vertex_count):
         offset = index * _POSTCOMP_VERTEX_SIZE
         (elevation,) = struct.unpack_from("<f", blob, offset + _ELEVATION_OFFSET)
         (texture_data,) = struct.unpack_from("<I", blob, offset + _TEXTURE_DATA_OFFSET)  # u32
         (terrain_type_raw,) = struct.unpack_from("<I", blob, offset + _TERRAIN_TYPE_OFFSET)  # u32
-        water_flag = blob[offset + _WATER_FLAG_OFFSET] != 0  # u8（水域位）
+        water_bits[index] = blob[offset + _WATER_FLAG_OFFSET] & 0x01  # bit0 = 水域位
 
         # 全零字段 → None（triple fallback 由 mc2_assets.py + renderer.py 处理）
         texture_id = texture_data if texture_data != 0 else None
         terrain_type = terrain_type_raw if terrain_type_raw != 0 else None
 
         tiles_data.append(
-            TerrainTile(elevation=elevation, texture_id=texture_id, terrain_type=terrain_type, water=water_flag)
+            TerrainTile(elevation=elevation, texture_id=texture_id, terrain_type=terrain_type, water=False)
         )
 
     # tile = 左上顶点：tiles/边 = side − 1（dterrain.h TILESPERSIDE）
-    tiles = tuple(tuple(tiles_data[row * side + col] for col in range(side - 1)) for row in range(side - 1))
-    return TerrainGrid(vertices_per_side=side, tiles=tiles)
+    # 水域 = 4 角顶点 bit0 任一（任一角触发水面 pass，quad.cpp 口径）
+    rows: list[list[TerrainTile]] = [
+        [tiles_data[row * side + col] for col in range(side - 1)] for row in range(side - 1)
+    ]
+    for row in range(side - 1):
+        for col in range(side - 1):
+            top_left = row * side + col
+            if any(water_bits[top_left + d] for d in (0, 1, side, side + 1)):
+                base = tiles_data[top_left]
+                rows[row][col] = TerrainTile(
+                    elevation=base.elevation, texture_id=base.texture_id, terrain_type=base.terrain_type, water=True
+                )
+    return TerrainGrid(vertices_per_side=side, tiles=tuple(tuple(row) for row in rows))
 
 
 def _parse_objects(blob: bytes) -> tuple[ObjPlacement, ...]:
@@ -242,6 +272,21 @@ def load_mission_fit(path: Path) -> tuple[FitPart, ...]:
         )
     parts.sort(key=lambda part: part.part_index)
     return tuple(parts)
+
+
+def load_mission_water(path: Path) -> WaterParams:
+    """任务 .fit [Water] → WaterParams（Terrain.cpp:1343-1365 readIdFloat 口径）。
+
+    键名 ``Ampliture`` 为原版拼写（Terrain.cpp:1354）；缺 [Water] 块/缺键 →
+    Terrain.cpp:107-115 静态默认（elevation=0/frequency=4.0/amplitude=10.0）。
+    """
+    sections = _parse_fit_sections(path.read_text(encoding="utf-8", errors="replace"))
+    values = sections.get("Water", {})
+    return WaterParams(
+        elevation_wu=_as_float(values.get("elevation"), 0.0),
+        frequency=_as_float(values.get("frequency"), 4.0),
+        amplitude_wu=_as_float(values.get("ampliture"), 10.0),
+    )
 
 
 def load_object_types(path: Path) -> dict[int, ObjectTypeDef]:

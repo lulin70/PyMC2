@@ -194,3 +194,30 @@ class TestTerrainMesh:
         assert math.isclose(mesh.height_at(20 * TERRAIN_TILE_PX, 20 * TERRAIN_TILE_PX), mesh.vertex_height(20, 20))
         h_edge = mesh.height_at(19.5 * TERRAIN_TILE_PX, 20 * TERRAIN_TILE_PX)
         assert mesh.vertex_height(19, 20) <= h_edge <= mesh.vertex_height(20, 20) or h_edge >= 0
+
+    def test_water_subset_geometry(self) -> None:
+        """水面子集几何钉（T3-3）：water_tiles 掩码 → 平面 z 顶点 + UV + 索引同构。"""
+        water = frozenset({(3, 3), (4, 3)})
+        mesh = TerrainMesh.from_elevation(_hill_grid(), water_tiles=water)
+        assert mesh.water_tile_count() == 2
+        positions = mesh.water_positions(plane_z=-12.5)
+        assert positions.shape == (4 * 2, 3)
+        assert (positions[:, 2] == -12.5).all()  # 平面统一高（quad.cpp:459 水面平面口径）
+        cols = sorted({p for p in positions[:, 0].tolist()})
+        assert cols == [3 * TERRAIN_TILE_PX, 4 * TERRAIN_TILE_PX, 5 * TERRAIN_TILE_PX]
+        uvs = mesh.water_uvs()
+        assert uvs.shape == (4 * 2, 2)
+        indices = mesh.water_indices().reshape(-1, 3)
+        assert int(indices.max()) < 4 * 2  # 子集分块步长（quad_indices 同构回归钉）
+        corners_of = indices // 2
+        assert (corners_of[0::2] == np.array([[0, 1, 3]])).all()
+
+    def test_water_wave_z_source_formula(self) -> None:
+        """波动画公式钉（mapdata.cpp:703-708）：cos(freq×t)×amp×0.25 + 平面 elev×0.25。"""
+        from pymc2.presentation.scene3d import water_wave_z
+
+        plane, wave = water_wave_z(50.0, 9.0, 2.0, elapsed_s=0.0)
+        assert math.isclose(plane, 12.5)
+        assert math.isclose(wave, 2.0 * 0.25)  # cos(0)=1
+        _, wave_quarter = water_wave_z(50.0, 9.0, 2.0, elapsed_s=90.0)  # 9×90=810°→90°
+        assert math.isclose(wave_quarter, 0.0, abs_tol=1e-6)  # cos(90°)=0

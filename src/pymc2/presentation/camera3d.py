@@ -115,6 +115,10 @@ class Camera3D:
 
     # ---------------------------------------------------------------- 姿态基
 
+    def basis(self) -> tuple[tuple[float, float, float], ...]:
+        """(look, up, right) 单位向量（public 口径——billboard 面向等外部消费）。"""
+        return self._basis()
+
     def _basis(self) -> tuple[tuple[float, float, float], ...]:
         """(look, up, right) 单位向量：yaw/pitch 全参数旋转（正交基手工构造）。"""
         yaw = math.radians(self.yaw_deg)

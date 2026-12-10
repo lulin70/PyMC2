@@ -71,6 +71,74 @@ void main() {
 }
 """
 
+_WATER_VERTEX_SHADER = """#version 330
+in vec3 in_position;
+in vec3 in_normal;
+in vec2 in_uv;
+uniform mat4 u_mvp;
+uniform float u_wave_z;
+out vec2 v_uv;
+out vec3 v_normal;
+void main() {
+    v_uv = in_uv;
+    v_normal = in_normal;
+    gl_Position = u_mvp * vec4(in_position + vec3(0.0, 0.0, u_wave_z), 1.0);
+}
+"""
+
+_WATER_FRAGMENT_SHADER = """
+#version 330
+in vec2 v_uv;
+in vec3 v_normal;
+uniform sampler2D u_texture;
+uniform vec3 u_light_dir;
+uniform float u_ambient;
+uniform float u_diffuse;
+uniform float u_alpha;
+out vec4 frag_color;
+void main() {
+    vec3 normal = normalize(v_normal);
+    float lambert = max(dot(normal, normalize(u_light_dir)), 0.0);
+    vec3 tex = texture(u_texture, v_uv).rgb;
+    frag_color = vec4(tex * (u_ambient + u_diffuse * lambert), u_alpha);
+}
+"""
+
+_DECAL_FRAGMENT_SHADER = """
+#version 330
+in vec2 v_uv;
+in vec3 v_normal;
+uniform sampler2D u_texture;
+uniform vec3 u_light_dir;
+uniform float u_ambient;
+uniform float u_diffuse;
+out vec4 frag_color;
+void main() {
+    vec3 normal = normalize(v_normal);
+    float lambert = max(dot(normal, normalize(u_light_dir)), 0.0);
+    vec4 tex = texture(u_texture, v_uv);
+    frag_color = vec4(tex.rgb * (u_ambient + u_diffuse * lambert), tex.a);
+}
+"""
+
+_FLAT_VERTEX_SHADER = """
+#version 330
+in vec3 in_position;
+uniform mat4 u_mvp;
+void main() {
+    gl_Position = u_mvp * vec4(in_position, 1.0);
+}
+"""
+
+_FLAT_FRAGMENT_SHADER = """
+#version 330
+uniform vec4 u_color;
+out vec4 frag_color;
+void main() {
+    frag_color = u_color;
+}
+"""
+
 
 def _video_driver() -> str:
     """当前 SDL 视频驱动名（dummy = 无显示面环境，GL 窗口上下文不可用）。"""
@@ -86,6 +154,11 @@ class GLScene:
         self.standalone = standalone
         self._terrain: _TerrainBatch | None = None  # T3-1 地形批（upload_terrain 注入）
         self._mech: _MechBatch | None = None  # T3-2 机甲批（upload_mech 注入）
+        self._water: _WaterBatch | None = None  # T3-3 水面批（upload_terrain 注入）
+        self._decals: list[_DecalBatch] = []  # T3-3 贴花批（upload_decal 追加，环队裁剪）
+        self._terrain_mesh: TerrainMesh | None = None  # 贴花贴地采样（upload_terrain 注入）
+        self._decal_program: _moderngl.Program | None = None  # 贴花 program（惰性建）
+        self._flat_program: _moderngl.Program | None = None  # billboard program（惰性建）
         ctx.viewport = (0, 0, size[0], size[1])
         # standalone（CI/无头）无 screen 默认帧缓冲 → 离屏 FBO 承载渲染与 readback；
         # 真实窗口路径直绘 screen（moderngl 5.13 无 Framebuffer.blit——API 实测留痕）。
@@ -151,9 +224,16 @@ class GLScene:
         mesh: TerrainMesh,
         grass_surface: object,
         road_surface: object,
+        *,
+        water_surfaces: tuple[object, ...] = (),
+        water_alpha: float = 0.7,
     ) -> None:
         """地形纹理 + 网格 VAO 上传（T3-1：草地/道路双纹理分批 draw——图集拼接的
-        REPEAT/CLAMP 冲突规避；每 tile UV 0..1 单纹理平铺）。"""
+        REPEAT/CLAMP 冲突规避；每 tile UV 0..1 单纹理平铺）。
+
+        T3-3 水面：mesh.water_tiles 非空且 water_surfaces 提供水纹帧池 → 水面
+        VAO（半透明 pass；quad.cpp:453-457 水面独立于地形纹理的 pass 口径）。
+        水面平面高由 render_water(wave_z) 传入的 water_wave_z 计算值锚定。"""
         grass = self.create_texture_from_surface(grass_surface)
         road = self.create_texture_from_surface(road_surface)
         program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_TERRAIN_FRAGMENT_SHADER)
@@ -169,6 +249,65 @@ class GLScene:
             grass_tile_count=mesh.tile_count(road=False),
             road_tile_count=mesh.tile_count(road=True),
         )
+        self._terrain_mesh = mesh
+        self._water = self._build_water_batch(mesh, water_surfaces, water_alpha)
+
+    def _build_water_batch(
+        self,
+        mesh: TerrainMesh,
+        water_surfaces: tuple[object, ...],
+        water_alpha: float,
+    ) -> _WaterBatch | None:
+        """水面批构造（0 tile / 0 帧池 → None，调用方回退无水面渲染）。"""
+        if mesh.water_tile_count() == 0 or not water_surfaces:
+            return None
+        import moderngl
+
+        program = self.ctx.program(vertex_shader=_WATER_VERTEX_SHADER, fragment_shader=_WATER_FRAGMENT_SHADER)
+        count = mesh.water_tile_count()
+        positions = mesh.water_positions(plane_z=0.0)  # 平面高经 u_wave_z 统一注入
+        normals = np.tile(np.array([[0.0, 0.0, 1.0]], dtype=np.float32), (count * 4, 1))
+        vao = self.ctx.vertex_array(
+            program,
+            [
+                (self.ctx.buffer(positions), "3f", "in_position"),
+                (self.ctx.buffer(normals), "3f", "in_normal"),
+                (self.ctx.buffer(mesh.water_uvs()), "2f", "in_uv"),
+            ],
+            index_buffer=self.ctx.buffer(mesh.water_indices()),
+        )
+        textures = tuple(self.create_texture_from_surface(surface) for surface in water_surfaces)
+        self.ctx.disable(moderngl.CULL_FACE)
+        return _WaterBatch(program=program, vao=vao, textures=textures, tile_count=count, alpha=water_alpha)
+
+    def render_water(self, camera: Camera3D, plane_z: float, wave_z: float, *, frame: int = 0) -> None:
+        """水面绘制（T3-3：固定高平面 + 全局 frameCos 波动——quad.cpp:459/488 口径；
+        帧池纹理循环 = 2D water_frame 同源观感）。plane_z/wave_z 由 water_wave_z 供。"""
+        batch = self._water
+        if batch is None:
+            return
+        import moderngl
+
+        self.ctx.disable(moderngl.CULL_FACE | moderngl.DEPTH_TEST)
+        self.ctx.enable(moderngl.BLEND)
+        self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+        mvp = camera.proj_matrix() @ camera.view_matrix()
+        u_mvp = batch.program["u_mvp"]
+        assert isinstance(u_mvp, moderngl.Uniform)
+        u_mvp.write(mvp.T.astype(np.float32).tobytes())
+        for name, value in (
+            ("u_wave_z", plane_z + wave_z),
+            ("u_light_dir", TERRAIN_LIGHT_DIR),
+            ("u_ambient", TERRAIN_AMBIENT),
+            ("u_diffuse", TERRAIN_DIFFUSE),
+            ("u_alpha", batch.alpha),
+        ):
+            uniform = batch.program[name]
+            assert isinstance(uniform, moderngl.Uniform)
+            uniform.value = value
+        batch.textures[frame % len(batch.textures)].use(0)
+        batch.vao.render(self.ctx.TRIANGLES, vertices=batch.tile_count * 6)
+        self.ctx.disable(moderngl.BLEND)
 
     def _build_tile_vao(self, program: _moderngl.Program, mesh: TerrainMesh, *, road: bool) -> _moderngl.VertexArray:
         """单纹理 tile 集 VAO（road=True 取道路 tile 子集；顶点数据网格级共享）。"""
@@ -235,6 +374,140 @@ class GLScene:
         batch.texture.use(0)
         batch.vao.render(self.ctx.TRIANGLES, vertices=batch.face_count * 3)
 
+    # ---------------------------------------------------------------- 效果层（T3-3）
+
+    def upload_decal(
+        self,
+        texture_surface: object,
+        center: tuple[float, float],
+        size_px: float,
+        rotation_deg: float = 0.0,
+    ) -> None:
+        """地面贴花上传（crater.cpp:202-267 口径：4 角点各自 getTerrainElevation
+        贴地弯折 + OppRotate 旋转；顶点布局同机甲按面展开——直接 6 顶点无索引）。"""
+        mesh = self._terrain_mesh
+        if mesh is None:
+            return
+        if self._decal_program is None:
+            self._decal_program = self.ctx.program(
+                vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_DECAL_FRAGMENT_SHADER
+            )
+        program = self._decal_program
+        half = size_px / 2.0
+        angle = math.radians(rotation_deg)
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        vertices: list[tuple[float, float, float, float, float]] = []
+        for corner_u, corner_v in ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 0.0), (1.0, 1.0), (0.0, 1.0)):
+            dx, dy = (-half if corner_u == 0.0 else half, -half if corner_v == 0.0 else half)
+            rx = dx * cos_a - dy * sin_a
+            ry = dx * sin_a + dy * cos_a
+            wx, wy = center[0] + rx, center[1] + ry
+            z = mesh.height_at(wx, wy) + 0.5  # +0.5px 防 z-fight（贴花浮于地表）
+            vertices.append((wx, wy, z, corner_u, corner_v))
+        data = np.asarray(vertices, dtype=np.float32)
+        vao = self.ctx.vertex_array(
+            program,
+            [
+                (self.ctx.buffer(np.ascontiguousarray(data[:, 0:3])), "3f", "in_position"),
+                (self.ctx.buffer(np.tile(np.array([[0.0, 0.0, 1.0]], dtype=np.float32), (6, 1))), "3f", "in_normal"),
+                (self.ctx.buffer(np.ascontiguousarray(data[:, 3:5])), "2f", "in_uv"),
+            ],
+        )
+        texture = self.create_texture_from_surface(texture_surface)
+        self._decals.append(_DecalBatch(program=program, vao=vao, texture=texture, vertex_count=6))
+        max_decals = 64  # 环队容量（crater.cpp MAX_FOOTPRINTS=64 口径）
+        if len(self._decals) > max_decals:
+            stale = self._decals.pop(0)
+            stale.vao.release()
+            stale.texture.release()
+
+    def render_decals(self, camera: Camera3D) -> None:
+        """贴花绘制（alpha blend + Lambert；无贴花零操作）。"""
+        import moderngl
+
+        for batch in self._decals:
+            self.ctx.disable(moderngl.CULL_FACE | moderngl.DEPTH_TEST)
+            self.ctx.enable(moderngl.BLEND)
+            self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+            mvp = camera.proj_matrix() @ camera.view_matrix()
+            u_mvp = batch.program["u_mvp"]
+            assert isinstance(u_mvp, moderngl.Uniform)
+            u_mvp.write(mvp.T.astype(np.float32).tobytes())
+            for name, value in (
+                ("u_light_dir", TERRAIN_LIGHT_DIR),
+                ("u_ambient", TERRAIN_AMBIENT),
+                ("u_diffuse", TERRAIN_DIFFUSE),
+            ):
+                uniform = batch.program[name]
+                assert isinstance(uniform, moderngl.Uniform)
+                uniform.value = value
+            batch.texture.use(0)
+            batch.vao.render(self.ctx.TRIANGLES, vertices=batch.vertex_count)
+        if self._decals:
+            self.ctx.disable(moderngl.BLEND)
+
+    def render_billboard(
+        self,
+        camera: Camera3D,
+        position: tuple[float, float, float],
+        size_px: float,
+        color: tuple[float, float, float, float] = (1.0, 1.0, 0.4, 1.0),
+    ) -> None:
+        """粒子 billboard 绘制（MC2_ISEFFECTS bucket 口径：相机面向 alpha 面片——
+        CPU 相机 right/up 基构造 quad；弹丸 tracer 首版纯色）。
+        position = 世界坐标（含贴地 z，调用方 height_at 供）。"""
+        import moderngl
+
+        if self._flat_program is None:
+            self._flat_program = self.ctx.program(
+                vertex_shader=_FLAT_VERTEX_SHADER, fragment_shader=_FLAT_FRAGMENT_SHADER
+            )
+        program = self._flat_program
+        _look, up, right = camera.basis()  # 同包相机基（billboard 面向口径）
+        half = size_px / 2.0
+        px, py, pz = position
+        corners = [
+            (
+                px - right[0] * half - up[0] * half,
+                py - right[1] * half - up[1] * half,
+                pz - right[2] * half - up[2] * half,
+            ),
+            (
+                px + right[0] * half - up[0] * half,
+                py + right[1] * half - up[1] * half,
+                pz + right[2] * half - up[2] * half,
+            ),
+            (
+                px + right[0] * half + up[0] * half,
+                py + right[1] * half + up[1] * half,
+                pz + right[2] * half + up[2] * half,
+            ),
+            (
+                px - right[0] * half + up[0] * half,
+                py - right[1] * half + up[1] * half,
+                pz - right[2] * half + up[2] * half,
+            ),
+        ]
+        data = np.asarray(
+            [corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]], dtype=np.float32
+        )  # 两三角 0-1-2 / 0-2-3（6 顶点直绘，无索引）
+        buffer = self.ctx.buffer(data)
+        vao = self.ctx.vertex_array(program, [(buffer, "3f", "in_position")])
+        self.ctx.disable(moderngl.CULL_FACE | moderngl.DEPTH_TEST)
+        self.ctx.enable(moderngl.BLEND)
+        self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+        mvp = camera.proj_matrix() @ camera.view_matrix()
+        u_mvp = program["u_mvp"]
+        assert isinstance(u_mvp, moderngl.Uniform)
+        u_mvp.write(mvp.T.astype(np.float32).tobytes())
+        u_color = program["u_color"]
+        assert isinstance(u_color, moderngl.Uniform)
+        u_color.value = color
+        vao.render(self.ctx.TRIANGLES, vertices=6)
+        self.ctx.disable(moderngl.BLEND)
+        vao.release()
+        buffer.release()
+
     def render_terrain(self, camera: Camera3D) -> None:
         """地形绘制（T3-1：mvp = proj×view；Lambert 方向光；未上传零操作）。"""
         batch = self._terrain
@@ -298,9 +571,11 @@ class TerrainMesh:
         heights: np.ndarray,
         road_tiles: frozenset[tuple[int, int]] | None,
         tiles: int,
+        water_tiles: frozenset[tuple[int, int]] | None = None,
     ) -> None:
         self.heights = heights  # (tiles+1, tiles+1) 角点顶点世界高（px）
         self.road_tiles = road_tiles if road_tiles is not None else frozenset()
+        self.water_tiles = water_tiles if water_tiles is not None else frozenset()
         self.tiles = tiles
 
     @classmethod
@@ -309,6 +584,7 @@ class TerrainMesh:
         grid: ElevationGrid,
         tiles: int = 40,
         road_tiles: frozenset[tuple[int, int]] | None = None,
+        water_tiles: frozenset[tuple[int, int]] | None = None,
     ) -> TerrainMesh:
         """逻辑 tile 级高程网格 → 顶点级渲染网格（平滑核 + 角点均值，观感对齐 2D）。"""
         levels = np.zeros((tiles, tiles), dtype=np.float32)
@@ -333,13 +609,14 @@ class TerrainMesh:
                         if 0 <= tx < tiles and 0 <= ty < tiles:
                             total += smoothed[ty, tx]
                 corners[i, j] = total / 4.0
-        return cls(corners * ELEVATION_STEP_PX, road_tiles, tiles)
+        return cls(corners * ELEVATION_STEP_PX, road_tiles, tiles, water_tiles)
 
     @classmethod
     def from_world_heights(
         cls,
         vertices_wu: np.ndarray,
         road_tiles: frozenset[tuple[int, int]] | None = None,
+        water_tiles: frozenset[tuple[int, int]] | None = None,
     ) -> TerrainMesh:
         """连续 f32 世界高网格 → 渲染网格（**源码机制**：quad 顶点 z = elevation
         f32 直读，无量化/平滑——tgl/Terrain 顶点高程口径）。
@@ -349,7 +626,7 @@ class TerrainMesh:
         是 2D 逻辑层决策，3D 渲染层不经过（观感 = 原版连续起伏）。"""
         heights = np.asarray(vertices_wu, dtype=np.float32) * WU_TO_PX
         tiles = int(heights.shape[0] - 1)
-        return cls(heights, road_tiles, tiles)
+        return cls(heights, road_tiles, tiles, water_tiles)
 
     def vertex_height(self, corner_x: int, corner_y: int) -> float:
         """角点顶点世界高（px）。"""
@@ -440,6 +717,50 @@ class TerrainMesh:
     def tile_count(self, road: bool) -> int:
         return int(self._tile_mask(road).sum())
 
+    # ---------------------------------------------------------------- 水面子集
+
+    def _water_mask(self) -> np.ndarray:
+        """水域 tile 布尔掩码（water_tiles 注入集；quad.cpp:454-457 任一角 water&1
+        触发水面 pass——mission_pak 已按任一角归并，此处直接查 tile 集）。"""
+        mask = np.zeros((self.tiles, self.tiles), dtype=bool)
+        for row in range(self.tiles):
+            for col in range(self.tiles):
+                mask[row, col] = (col, row) in self.water_tiles
+        return mask
+
+    def water_tile_count(self) -> int:
+        return int(self._water_mask().sum())
+
+    def water_positions(self, plane_z: float) -> np.ndarray:
+        """水面 tile 顶点位（每 tile 4 角，x 东 y 北，z = 水面平面统一高——
+        quad.cpp:459 水面为固定 waterElevation 平面 + 全局 frameCos 波动）。"""
+        rows, cols = np.nonzero(self._water_mask())
+        zero_z = np.full(rows.shape, plane_z, dtype=np.float32)
+        v00 = np.stack([cols * TERRAIN_TILE_PX, rows * TERRAIN_TILE_PX, zero_z], axis=-1)
+        v10 = np.stack([(cols + 1) * TERRAIN_TILE_PX, rows * TERRAIN_TILE_PX, zero_z], axis=-1)
+        v01 = np.stack([cols * TERRAIN_TILE_PX, (rows + 1) * TERRAIN_TILE_PX, zero_z], axis=-1)
+        v11 = np.stack([(cols + 1) * TERRAIN_TILE_PX, (rows + 1) * TERRAIN_TILE_PX, zero_z], axis=-1)
+        return np.concatenate([v00, v10, v01, v11], axis=0).astype(np.float32)
+
+    def water_uvs(self) -> np.ndarray:
+        """水面 tile UV 0..1（水纹平铺口径，与 quad_uvs 同构）。"""
+        rows, cols = np.nonzero(self._water_mask())
+        count = len(rows)
+        zero = np.zeros(count, dtype=np.float32)
+        one = np.ones(count, dtype=np.float32)
+        uv00 = np.stack([zero, zero], axis=-1)
+        uv10 = np.stack([one, zero], axis=-1)
+        uv01 = np.stack([zero, one], axis=-1)
+        uv11 = np.stack([one, one], axis=-1)
+        return np.concatenate([uv00, uv10, uv01, uv11], axis=0).astype(np.float32)
+
+    def water_indices(self) -> np.ndarray:
+        """水面 tile 三角索引（corner 主序分块布局，与 quad_indices 同构）。"""
+        count = self.water_tile_count()
+        t = np.arange(count, dtype=np.uint32)
+        tri = np.stack([t, t + count, t + 3 * count, t, t + 3 * count, t + 2 * count], axis=-1)
+        return tri.reshape(-1)
+
 
 class _TerrainBatch:
     """地形绘制批（GL 资源句柄 + tile 计数；upload_terrain 构造）。"""
@@ -479,6 +800,54 @@ class _MechBatch:
         self.vao = vao
         self.texture = texture
         self.face_count = face_count
+
+
+class _WaterBatch:
+    """水面绘制批（GL 资源句柄；upload_terrain 构造——quad.cpp 水面 pass 口径）。"""
+
+    def __init__(
+        self,
+        *,
+        program: _moderngl.Program,
+        vao: _moderngl.VertexArray,
+        textures: tuple[_moderngl.Texture, ...],
+        tile_count: int,
+        alpha: float,
+    ) -> None:
+        self.program = program
+        self.vao = vao
+        self.textures = textures
+        self.tile_count = tile_count
+        self.alpha = alpha
+
+
+class _DecalBatch:
+    """地面贴花批（GL 资源句柄；upload_decal 构造——crater.cpp 贴地弯折口径）。"""
+
+    def __init__(
+        self,
+        *,
+        program: _moderngl.Program,
+        vao: _moderngl.VertexArray,
+        texture: _moderngl.Texture,
+        vertex_count: int,
+    ) -> None:
+        self.program = program
+        self.vao = vao
+        self.texture = texture
+        self.vertex_count = vertex_count
+
+
+def water_wave_z(elevation_wu: float, frequency: float, amplitude_wu: float, elapsed_s: float) -> tuple[float, float]:
+    """水面高度 + 波动偏移（mapdata.cpp:703-708 源码机制）。
+
+    frameAngle += frequency×dt（度）；frameCosAlpha = cos(frameAngle)、
+    frameCos = frameCosAlpha × amplitude。返回 (plane_z_px, wave_z_px)：
+    plane = elevation_wu × 0.25、wave = cos × amplitude_wu × 0.25。"""
+    angle_deg = (frequency * elapsed_s) % 360.0
+    plane_z = elevation_wu * WU_TO_PX
+    wave_z = math.cos(math.radians(angle_deg)) * amplitude_wu * WU_TO_PX
+    return plane_z, wave_z
 
 
 def _mech_model_matrix(position: tuple[float, float], heading_deg: float, z: float = 0.0) -> np.ndarray:

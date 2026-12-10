@@ -36,14 +36,20 @@ def make_pak(packet_specs: Sequence[tuple[PacketStorageType, bytes]], *, version
     return bytes(out)
 
 
-def make_terrain_blob(elevations: Sequence[Sequence[float]]) -> bytes:
-    """顶点高程二维数组（side×side）→ PostcompVertex 数组（32B/顶点，normal 等字段置零）。"""
+def make_terrain_blob(
+    elevations: Sequence[Sequence[float]],
+    water: Sequence[Sequence[int]] | None = None,
+) -> bytes:
+    """顶点高程二维数组（side×side）→ PostcompVertex 数组（32B/顶点，normal 等字段置零）。
+
+    water 可选同形数组（逐顶点 water u8 原值——marker 位 0x40/0x80 可注入，
+    T3-3 water&1 位判定测试用）。"""
     side = len(elevations)
     out = bytearray()
-    for row in elevations:
+    for row_index, row in enumerate(elevations):
         if len(row) != side:
             raise ValueError(f"terrain rows must be square, got {side}x{len(row)}")
-        for value in row:
+        for col_index, value in enumerate(row):
             out += struct.pack(
                 "<3f f III 4B",
                 0.0,
@@ -54,7 +60,7 @@ def make_terrain_blob(elevations: Sequence[Sequence[float]]) -> bytes:
                 0,  # localRGBLight
                 0,  # terrainType
                 0,  # selected
-                0,  # water
+                water[row_index][col_index] if water is not None else 0,  # water
                 0,  # shadow
                 0,  # highlighted
             )

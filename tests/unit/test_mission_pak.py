@@ -30,6 +30,7 @@ from pymc2.infrastructure.mission_pak import (
     MissionPakError,
     load_mission_fit,
     load_mission_pak,
+    load_mission_water,
     load_object_types,
 )
 from pymc2.infrastructure.pak_parser import PacketStorageType
@@ -87,6 +88,59 @@ def test_terrain_bad_size_rejected(tmp_path: Path) -> None:
     bad_square = _write(tmp_path / "bad.pak", make_pak([(Z, truncated), (Z, make_objects_blob([]))]))
     with pytest.raises(MissionPakError, match="not a multiple"):
         load_mission_pak(bad_square)
+
+
+# ---------------------------------------------------------------- 水域旗标（T3-3 源码修正）
+
+
+def test_water_bit0_ignores_marker_bits(tmp_path: Path) -> None:
+    """water 字节仅 bit0 = 水域位（quad.cpp:454 ``water & 1``）：0x40/0x80 为
+    calcWater 随机波向 marker 位（mapdata.cpp:297-298）→ 非 0 字节不得判水域
+    （历史 bug 留痕：旧口径 ``!= 0`` 把 m02a 全 dry 地图误判 75% 水域）。"""
+    side = 3
+    water = [[192 for _ in range(side)] for _ in range(side)]  # marker 位全开、bit0=0
+    pak = _write(
+        tmp_path / "t.pak",
+        make_pak([(Z, make_terrain_blob(_side_elevations(side), water)), (Z, make_objects_blob([]))]),
+    )
+    mission = load_mission_pak(pak)
+    assert all(not tile.water for row_tiles in mission.terrain.tiles for tile in row_tiles)
+
+
+def test_water_any_corner_triggers_tile(tmp_path: Path) -> None:
+    """tile 水域 = 4 角顶点 bit0 任一（quad.cpp:454-457 任一角触发水面 pass）。"""
+    side = 3
+    water = [[0 for _ in range(side)] for _ in range(side)]
+    water[1][1] = 65  # 仅右下角顶点 bit0=1（+marker 位）
+    pak = _write(
+        tmp_path / "t.pak",
+        make_pak([(Z, make_terrain_blob(_side_elevations(side), water)), (Z, make_objects_blob([]))]),
+    )
+    mission = load_mission_pak(pak)
+    tiles = mission.terrain.tiles
+    assert all(tile.water for row_tiles in tiles for tile in row_tiles)  # 2×2 tile 四角均含 (1,1)
+
+
+# ---------------------------------------------------------------- fit [Water] 参数（T3-3）
+
+
+def test_load_mission_water_params(tmp_path: Path) -> None:
+    """fit [Water] Elevation/Frequency/Ampliture 直读（Terrain.cpp:1349-1355 键名）。"""
+    fit = tmp_path / "t.fit"
+    fit.write_text(
+        "FITini\n\n[Water]\nf Elevation = 50.0\nf Frequency = 9.0\nf Ampliture = 2.0\nFITEnd\n",
+        encoding="ascii",
+    )
+    params = load_mission_water(fit)
+    assert (params.elevation_wu, params.frequency, params.amplitude_wu) == (50.0, 9.0, 2.0)
+
+
+def test_load_mission_water_defaults(tmp_path: Path) -> None:
+    """缺 [Water] 块/缺键 → Terrain.cpp:107-115 静态默认（0/4.0/10.0）。"""
+    fit = tmp_path / "t.fit"
+    fit.write_text("FITini\n\n[Terrain]\nl UserMin = 0\nFITEnd\n", encoding="ascii")
+    params = load_mission_water(fit)
+    assert (params.elevation_wu, params.frequency, params.amplitude_wu) == (0.0, 4.0, 10.0)
 
 
 # ---------------------------------------------------------------- 对象表提取
@@ -275,13 +329,14 @@ def test_real_mc2_01_terrain_type_dump_evidence() -> None:
     distribution = Counter(tile.terrain_type for tile in tiles)
     assert dict(distribution) == {2: 9680, 13: 78, 14: 15, 15: 7, 16: 10, 20: 11}
 
-    # §2 水域反证：水旗 tile 99% 落 tt=2，536 个 tt=2 陆地 tile → terrain_type 不编码水域
+    # §2 水域反证（T3-3 源码修正后重取证：quad.cpp:454 water&1 bit0 口径）：
+    # 水旗 tile 100% 落 tt=2（7830/7830），1850 个 tt=2 陆地 tile → terrain_type 不编码水域
     water_tiles = [tile for tile in tiles if tile.water]
-    assert len(water_tiles) == 9233
-    assert Counter(tile.terrain_type for tile in water_tiles)[2] == 9144
-    assert Counter(tile.terrain_type for tile in tiles if not tile.water)[2] == 536
+    assert len(water_tiles) == 7830
+    assert Counter(tile.terrain_type for tile in water_tiles)[2] == 7830
+    assert Counter(tile.terrain_type for tile in tiles if not tile.water)[2] == 1850
     official_water = water_tiles_from_grid(grid)
-    assert len(official_water) == 9233  # 官方旗标位驱动的水域全链集合
+    assert len(official_water) == 7830  # 官方旗标位驱动的水域全链集合
 
     # §3 森林反证：树对象 97.3% 落 tt=2（与裸地同码）→ 不编码森林；引擎集恒空（不定码）
     types = load_object_types(OBJECTS_PAK)

@@ -67,7 +67,7 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
 | **T3-0** | 依赖安装（moderngl/numpy）；GL 上下文骨架（pygame OPENGL + moderngl）；clear 色渲染；CI 软渲染验证 | 空场景 60fps；CI 决策留痕（mesa 可行/skipif）                                 | 0.5 天 |
 | **T3-1** | 相机（Camera 语义复刻）+ 顶点级高程地形网格（41×41，pak f32/tile 级派生）+ 官方地面纹理图集 + 连续坡面        | 同布局 2D/3D 并排截图目检；framebuffer readback 断言；slope 连续断言（相邻 tile 顶点共享） | 2-3 天 |
 | **T3-2** | 机甲 ASE 网格直绘（stem+rgb 贴图）、16 朝向实时旋转、walk 相位（CONTROL 轨迹采样）、Fall 姿态           | 与预烘焙帧并排对照目检；朝向 16 桶断言                                             | 3-4 天 |
-| **T3-3** | 效果层：crater Scorch decal、弹丸/粒子 billboard、waterElevation 水面平面、光标/标记 decal    | T-C3/T-C4 观感 3D 版目检；水域平面与地形相交断言                                   | 2-3 天 |
+| **T3-3** | 效果层：crater Scorch decal、弹丸/粒子 billboard、waterElevation 水面平面、光标/标记 decal（已完成 2026-12-10：水面 pass + 贴花 + billboard；光标 marker 移交 T3-4——源码实证无 3D 光标 decal）    | T-C3/T-C4 观感 3D 版目检；水域平面与地形相交断言（uat_t33 双帧截图 + 像素钉）                                   | 2-3 天 |
 | **T3-4** | HUD 纹理叠加 + 输入（SHIFT+←/→ 旋转、tilt、zoom、minimap 视锥）                           | 全键位 E2E；HUD 面板像素钉                                                 | 1-2 天 |
 | **T3-5** | 验收波：3D 全特性同框（对照 acceptance E2E 同构战局）+ 2D/3D 并排 + 用户人工终审                    | 终审清单逐项通过                                                          | 1 天   |
 
@@ -169,3 +169,31 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   * **资产链复用**：ase\_parser（AseScene/CONTROL 轨迹）+ bake\_walk\_mesh\_phases（8 相位）
     * `_sprites[stem+"rgb"]` 贴图（mc2\_assets.py:753-758 walk 贴图回退先例）——3D 直绘
       相位组 = 每相位合并顶点 → VAO，绘制时相位选择（不重传顶点）。
+* 2026-12-10 T3-3 收口（效果层，源码考证先行）：
+  * **water 位源码级修正**（quad.cpp:454 `pVertex->water & 1`）：calcWater
+    （mapdata.cpp:277-298）在 0x40/0x80 写入随机波向 marker 位——旧口径 `!= 0`
+    把干地误判水域（m02a pak 实测字节分布 {0,64,128,192} 全 dry，误报 75% 水域）；
+    tile 水域 = 4 角顶点 bit0 任一（quad.cpp:454-457 任一角触发水面 pass）。
+    mc2_01 取证锁重取证：水旗 tile 100% 落 tt=2（7830/7830，修正前 9144/9233）；
+  * **fit [Water] 参数直源**（Terrain.cpp:1343-1365）：load_mission_water 解析
+    Elevation/Frequency/Ampliture（原版拼写留痕）；缺省 = Terrain.cpp:107-115 静态
+    默认（0/4.0/10.0）；m04 实测 50/9/2；
+  * **水面 pass**（quad.cpp:453-457/459/488）：水面独立于地形纹理的半透明 pass——
+    固定 waterElevation 平面 + 全局 frameCos 波动（mapdata.cpp:703-708
+    frameAngle += freq×dt、cos×amp）；帧池纹理循环（与 2D ground_pool("water")
+    同源）；GLScene.\_build_water_batch/render_water（u_wave_z 顶点注波）；
+  * **Scorch 贴花**（crater.cpp:202-267 口径）：4 角点各自 height_at 贴地弯折 +
+    OppRotate 旋转 + alpha blend + 环队 64（MAX_FOOTPRINTS 口径）；贴图复用
+    64Overlays/Scorch*.tga——原版 crater feet*.tga 真实包缺失（资产替换留痕）；
+    SCORCHMARKS 调用在 mech.cpp:5324 #if 0 死代码——原版实装 = 脚印/弹坑；
+  * **粒子 billboard**（txmmgr MC2_ISEFFECTS bucket 口径）：CPU 相机 right/up 基
+    构造面向 quad + alpha blend（弹丸 tracer 首版纯色，Camera3D.basis() public 化）；
+  * **光标 marker 移交 T3-4**：源码实证无 3D 光标 decal（missiongui.cpp:3979+
+    GUI 2D overlay + appearance tint）；
+  * 实测坑留痕：numpy 切片 `data[:, 0:3]` 非 C-contiguous（Buffer 拒收——
+    ascontiguousarray）；水面/decal/billboard 像素断言取样点须取 quad 投影内部
+    （边缘像素误判）；alt=300 透视 ~5.4 屏 px/world px；
+  * E2E：uat_t33 mc2_m04 真实包水面（fit 参数 + pak water 子集 + 波动双帧）+
+    贴花/billboard 同框截图目检（水面蓝相 + 水纹质感 + 岸线 + 深色烙印 + tracer）。
+    留痕观察：岸线硬边（alphaDepth 渐变未实装）；贴花绘制于水面之后（水下地形
+    贴花可见——原版语义待 T3-5 终审）。基线 1208（1158 经典 + 50 T3 系），四门禁全绿。
