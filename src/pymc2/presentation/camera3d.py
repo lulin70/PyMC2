@@ -26,14 +26,22 @@ if TYPE_CHECKING:
 PITCH_DEG = 30.0  # 原版默认 pitch（Camera::init projectionAngle=30，与 projection.py 同源）
 FOV_X_DEG = 40.0  # 原版水平 FOV（Camera.cpp:499 camera_fov=40.0 实证）
 # ---- MC2 源码常量（Camera.cpp:108-122 逐行实证，2026-12-10 review 对齐）----
+# 像素世界 = 世界单位 ×0.25（tile 128wu = 32px）→ 海拔常量同步换算（历史 bug 留痕：
+# 首版直接沿用 wu 值当 px，视野 27 tile ≠ 原版 6.8 tile，观感缩 4 倍）。
+WU_TO_PX = 0.25
 MIN_PERSPECTIVE = 10.0  # Camera.cpp:108
 MAX_PERSPECTIVE = 88.0  # Camera.cpp:110
 NORM_PERSPECTIVE = 35.0  # Camera.cpp:113 #define NORM_PERSPECTIVE（tiltNormal 复位值）
-ALTITUDE_MINIMUM = 560.0  # Camera.cpp:119 AltitudeMinimum（原版缩放下限）
-ALTITUDE_MAX_LO = 1500.0  # Camera.cpp:120（动态上界下限：pitch=10 时）
-ALTITUDE_MAX_HI = 1600.0  # Camera.cpp:121（动态上界上限：pitch=88 时）
-ZOOM_RATE = 1500.0  # ZoomIn/ZoomOut 线性步进 amount×1500（Camera.cpp:2464/2492）
+ALTITUDE_MINIMUM = 140.0  # Camera.cpp:119 AltitudeMinimum=560wu ×0.25
+ALTITUDE_MAX_LO = 375.0  # Camera.cpp:120 AltitudeMaximumLo=1500wu ×0.25（pitch=10 时上界）
+ALTITUDE_MAX_HI = 400.0  # Camera.cpp:121 AltitudeMaximumHi=1600wu ×0.25（pitch=88 时上界）
+ZOOM_RATE = 375.0  # ZoomIn/ZoomOut 线性步进 amount×1500wu ×0.25（Camera.cpp:2464/2492）
+DEFAULT_ALTITUDE = 300.0  # Camera.h:352 cameraAltitude=1200wu ×0.25
 YAW_MAX_DEG = 180.0  # cameraRotation ±180 归一（Camera.cpp setCameraRotation 口径）
+# 裁剪面（Camera.cpp:131-132 NearPlaneDistance=-400/FarPlaneDistance=61555 世界单位；
+# D3D 0..1 clip 负 near 口径 → GL 等效正 near；px 换算 ×0.25 = near 100 / far 15389）
+NEAR_PX = 100.0
+FAR_PX = 15389.0
 
 
 def _normalize_angle(deg: float) -> float:
@@ -55,14 +63,13 @@ class Camera3D:
         *,
         pitch_deg: float = PITCH_DEG,
         fov_x_deg: float = FOV_X_DEG,
-        altitude: float = 1200.0,
+        altitude: float = DEFAULT_ALTITUDE,
     ) -> None:
         self.size = size
         self.target = (640.0, 640.0)  # lookAt 目标（世界像素坐标；原版 cameraShift 语义）
         self.yaw_deg = 0.0  # cameraRotation
         self.pitch_deg = pitch_deg
         self.fov_x_deg = fov_x_deg
-        self.altitude = 1200.0
         self.altitude = self._clamp_altitude(altitude)
 
     # ---------------------------------------------------------------- 姿态控制
@@ -146,10 +153,12 @@ class Camera3D:
         return matrix
 
     def proj_matrix(self) -> npt.NDArray[np.float32]:
-        """透视投影：水平 FOV 锚定（原版口径），竖直随画幅比派生；深度 -1..1。"""
+        """透视投影：水平 FOV 锚定针孔模型（Camera.cpp:1899-1905 setOrthogonal
+        同构：left = near×tan(hfov/2)，fovy 由画幅比派生）；裁剪面按源码
+        NearPlane/FarPlane px 换算（NEAR_PX/FAR_PX）；深度 -1..1（GL 口径）。"""
         width, height = self.size
-        near = 10.0
-        far = 12000.0
+        near = NEAR_PX
+        far = FAR_PX
         fx = (width / 2.0) / math.tan(math.radians(self.fov_x_deg) / 2.0)
         fovy = 2.0 * math.atan((height / 2.0) / fx)
         f = 1.0 / math.tan(fovy / 2.0)

@@ -100,54 +100,72 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   分阶段计划定稿。
 * 2026-12-09 T3-0 收口：moderngl 5.13 + numpy 落地；GLScene 三级降级上下文（实测坑留痕：
   glcontext 不容忍 backend='default'/None——无参 standalone 首选 + egl/osmesa 具名链；
-  moderngl 5.13 无 clear_color 属性与 Framebuffer.blit）；CI mesa 软渲染裁决成立
+  moderngl 5.13 无 clear\_color 属性与 Framebuffer.blit）；CI mesa 软渲染裁决成立
   （GL 3 例实跑通过）；基线 1161（1158 经典 + 3 GL）。
 * 2026-12-09 T3-1 收口：Camera3D（yaw 连续 ±180 归一/pitch 钳制 15..80/zoom=alt
-  钳制/水平 FOV 40°锚定；up = right×look 叉积——首版 -sin_y·sin_p 写法 up·look≠0
+  钳制/水平 FOV 40°锚定；up = right×look 叉积——首版 -sin\_y·sin\_p 写法 up·look≠0
   非正交，投影 y 偏出屏，留痕）+ TerrainMesh 顶点级高程网格（十字核平滑 + 角点
-  均值与 2D 渲染器同式；height_at 双线性）+ 官方纹理（biome grass 裁块 + cement_1
+  均值与 2D 渲染器同式；height\_at 双线性）+ 官方纹理（biome grass 裁块 + cement\_1
   道路，双纹理分批 draw 规避图集 REPEAT/CLAMP 冲突）+ Lambert 方向光（0.55/0.45）。
   实测坑留痕：moderngl 5.13 `vertex_array` kwarg 为 `index_buffer` 且 numpy 数组
   不自动包装 Buffer（顶点/索引须显式 `ctx.buffer`）；0-tile 子集空 Buffer 报错
   （跳过建 VAO）；部分 backend 默认态剔除开启（`disable(CULL_FACE|DEPTH_TEST)`
   显式状态）；**索引 corner 块步长 bug**（tiles² 步长 × 子集分块 = 越界错配，乱
   三角形铺屏成条带——POINTS/纯色纹理/UV 编码纹理/法线上色四步二分定位，步长改
-  子集 count 修复 + 单测回归钉）；纹理 mipmap + GL_LINEAR_MIPMAP_LINEAR（掠射角
-  缩小采样）。E2E：uat_t31 3D 地形截图 + 2D/3D 同布局并排（丘陵/道路/台地位置
+  子集 count 修复 + 单测回归钉）；纹理 mipmap + GL\_LINEAR\_MIPMAP\_LINEAR（掠射角
+  缩小采样）。E2E：uat\_t31 3D 地形截图 + 2D/3D 同布局并排（丘陵/道路/台地位置
   一致；2D 土黄 vs 3D 草绿色调差异留痕观察）。基线 1176（1158 经典 + 18 T3 系），
   四门禁全绿。
 * 2026-12-10 源码一致性 review（用户指令：实现多参考源码）：Camera.cpp:108-122/2439-2501/
   2617-2678/2916-2943 逐行对照，修正 5 项偏差——AltitudeMinimum 200→560、海拔上界
   2400 固定→testMax=1500+100×anglePercent 动态（pitch 相关 1500..1600）、zoom 乘法
-  因子→ZoomIn/ZoomOut 线性 ±amount×1500、pitch 钳制 15..80→MIN/MAX_PERSPECTIVE
+  因子→ZoomIn/ZoomOut 线性 ±amount×1500、pitch 钳制 15..80→MIN/MAX\_PERSPECTIVE
   10..88、补 tiltNormal=35/rotateNormal=-170 复位语义（camera3d.py 常量全部带源码
   行号留痕）。留痕不修：FOV=40 一致（源码 sphereClip 常数为球面裁剪用途，非投影
   矩阵本体；标准针孔投影为 GL 等价）；高程 16px/级像素口径 vs worldUnitsPerVertex=128
   （观感对齐 2D 的设计决策）；键位映射 SHIFT+↑→eye->tiltDown（T3-4 输入集成对齐）。
-  基线 1177（新增 test_reset_semantics），四门禁全绿。
+  基线 1177（新增 test\_reset\_semantics），四门禁全绿。
 * 2026-12-10 T3-2 收口：presentation/mech3d.py（MechMesh3D 按面展开 V=3F——ASE 顶点/
-  UV 独立索引防错贴图；flat 面法线；杂项节点排除同 2D 口径；ASE_TO_PX=0.8 观感换算，
+  UV 独立索引防错贴图；flat 面法线；杂项节点排除同 2D 口径；ASE\_TO\_PX=0.8 观感换算，
   Madcat 足迹 40 单位 → 1 tile；WalkPhaseClock currentFrame 语义 fps×dt 循环回绕）+
-  GLScene.upload_mech/render_mech（model matrix rotZ(−heading) 实时任意角——mech3d.cpp
+  GLScene.upload\_mech/render\_mech（model matrix rotZ(−heading) 实时任意角——mech3d.cpp
   2503 EulerAngles 语义；heading 约定与 2D bucket 同式；复用地形 Lambert program）。
-  walk 相位组/Fall 姿态复用 bake_walk_mesh_phases 8 相位（每相位独立 VAO，顶点零重传）。
-  E2E：uat_t32 四朝向同框（0/90/180/270 形态清晰可辨、贴图生效）+ walk 相位 0/4 分帧
-  + FallForward 末相位。留痕观察：Fall 末相位形态待 T3-5 人工终审裁决（bake 末相位
-  未见明显倒地姿态）。基线 1192（1158 经典 + 34 T3 系），四门禁全绿。
-* 2026-12-10 T3-2 源码考证（mech3d.cpp/ase_parser 资产链实证）：
-  - **实时任意角旋转**（mech3d.cpp:2503 等 `effectRot = EulerAngles(0, rotation×DEG2RAD, 0)`；
+  walk 相位组/Fall 姿态复用 bake\_walk\_mesh\_phases 8 相位（每相位独立 VAO，顶点零重传）。
+  E2E：uat\_t32 四朝向同框（0/90/180/270 形态清晰可辨、贴图生效）+ walk 相位 0/4 分帧
+  * FallForward 末相位。留痕观察：Fall 末相位形态待 T3-5 人工终审裁决（bake 末相位
+    未见明显倒地姿态）。基线 1192（1158 经典 + 34 T3 系），四门禁全绿。
+* 2026-12-10 二次 review（用户质询"4 项留痕不修的理由/截图是否复刻 MC2"）：
+  - 4 项复核：FOV 留痕**升级为源码实证**（Camera.cpp:1899-1905 setOrthogonal 透视
+    = 标准针孔，与 proj_matrix 同构——原推断成立）；键位映射属排期未到（非拒绝）；
+    rotateLeft 已一致；**高程 16px/级留痕撤回**——pak 实测 elevation 是连续 f32
+    0..374（非整级），源码 quad 顶点 z 直读 → 修；
+  - 观感偏差修正 4 项：**ASE_TO_PX 0.8→0.25**（tgl.cpp:788 直读无缩放，机甲比原版
+    大 3.2 倍历史 bug）；**MC2.x = −ASE.x 镜像**（tgl.cpp:788，法线叉积交换顺序
+    补偿绕向反转）；**相机海拔常量 ×0.25**（alt 1200wu→300px、Min 560→140、
+    MaxLo/Hi 1500/1600→375/400、ZoomRate 1500→375——首版直接沿用 wu 值当 px，
+    视野 27 tile ≠ 原版 6.8 tile，观感缩 4 倍）；near/far 对齐（-400/61555wu →
+    100/15389px）；
+  - **TerrainMesh.from_world_heights**：连续 f32 顶点高直读入口（×0.25px，无量化
+    无平滑）——整级量化保留为 2D 逻辑层决策，3D 渲染不经过；
+  - 轴映射复核结论：MUNGA UP_AXIS=Y（Stuff/Vector3D.hpp:50）+ MadCat.ase 实测
+    z-up（脚部顶点第三列贴地）+ tgl.cpp 映射组合 → 直通 (x,y,z) 且 x 取负成立；
+  - E2E：uat_t32 新增真实 pak（mc2_m02a）连续高程地形 + 机甲贴地截图；T3-1 覆盖
+    判据修（alt=300 后 mipmap 混合抹平绿斑，改非清屏覆盖计数）。基线 1196，
+    四门禁全绿。
+* 2026-12-10 T3-2 源码考证（mech3d.cpp/ase\_parser 资产链实证）：
+  * **实时任意角旋转**（mech3d.cpp:2503 等 `effectRot = EulerAngles(0, rotation×DEG2RAD, 0)`；
     rotation ±180 归一 L1854-1858）——"16 朝向"是 2D 预烘焙口径，3D 直绘用连续 model matrix；
-  - **多部件骨架**：`SetNodeRotation("joint_torso")` 躯干/双臂独立旋转（L715-838/3139-3144）；
-    ASE 顶点已烘焙节点变换（ase_parser 单静态帧语义），v1 整体单 mesh（部件动画 T3-3+）；
-  - **Gesture 表**（mech3d.cpp:108-171）：Walk=4 循环、FallForward=15/FallBackward=14、
+  * **多部件骨架**：`SetNodeRotation("joint_torso")` 躯干/双臂独立旋转（L715-838/3139-3144）；
+    ASE 顶点已烘焙节点变换（ase\_parser 单静态帧语义），v1 整体单 mesh（部件动画 T3-3+）；
+  * **Gesture 表**（mech3d.cpp:108-171）：Walk=4 循环、FallForward=15/FallBackward=14、
     FallenForward/Backward 单帧；毁坏姿态用独立 `<stem>FallForwardDam.ase`（L344-350）；
     帧推进 `currentFrame += gestureFrameRate×dt`（默认 30fps L1298；循环回绕 L4077-4118，
     过渡钳末帧）；
-  - **贴地**：`position.z = land->getTerrainElevation(...)`（L2012）→ 我们 height_at 双线性；
-  - **单位**：worldUnitsPerMeter=5.01（Terrain.cpp:63）、worldUnitsPerVertex=128（Terrain.cpp:76）；
+  * **贴地**：`position.z = land->getTerrainElevation(...)`（L2012）→ 我们 height\_at 双线性；
+  * **单位**：worldUnitsPerMeter=5.01（Terrain.cpp:63）、worldUnitsPerVertex=128（Terrain.cpp:76）；
     tile 128 世界单位 = 32px → ASE 米 → px 换算 ×5.01/4 ≈ 1.2525（实现时以真实 Madcat 顶点
     范围实测校准）；
-  - **灯光**：方向光 `EulerAngles(lightPitch, lightYaw+135)`（L2910，lightPitch 钳 ≥5）；
-  - **资产链复用**：ase_parser（AseScene/CONTROL 轨迹）+ bake_walk_mesh_phases（8 相位）
-    + `_sprites[stem+"rgb"]` 贴图（mc2_assets.py:753-758 walk 贴图回退先例）——3D 直绘
-    相位组 = 每相位合并顶点 → VAO，绘制时相位选择（不重传顶点）。
+  * **灯光**：方向光 `EulerAngles(lightPitch, lightYaw+135)`（L2910，lightPitch 钳 ≥5）；
+  * **资产链复用**：ase\_parser（AseScene/CONTROL 轨迹）+ bake\_walk\_mesh\_phases（8 相位）
+    * `_sprites[stem+"rgb"]` 贴图（mc2\_assets.py:753-758 walk 贴图回退先例）——3D 直绘
+      相位组 = 每相位合并顶点 → VAO，绘制时相位选择（不重传顶点）。

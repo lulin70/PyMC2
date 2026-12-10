@@ -85,18 +85,22 @@ def _render_3d(scene: GLScene, camera: Camera3D) -> pygame.Surface:
 
 
 def _sample_colors(surface: pygame.Surface) -> tuple[int, int]:
-    """栅格采样：草地基调（g>r）与道路灰调（r≈g≈b）像素计数。"""
+    """栅格采样：地形覆盖（非清屏底色）与道路灰调（r≈g≈b）像素计数。
+
+    判据留痕：alt=300 源码海拔后视野 ≈6.8 tile，mipmap 三线性把 grass crop 的
+    绿斑混合成均值橄榄绿（g≈r）→ 旧 g>r+10 判据失效（历史 bug）。"""
     pygame.display.set_mode(SCREEN_SIZE)  # subsurface 采样需视频面就绪
+    clear = (41, 64, 36)
     scaled = pygame.transform.smoothscale(surface, (320, 180))
-    grass_count = road_count = 0
+    covered = road_count = 0
     for x in range(320):
         for y in range(180):
             r, g, b, *_ = scaled.get_at((x, y))
-            if g > r + 10 and g > b + 10:
-                grass_count += 1
-            elif abs(r - g) < 12 and abs(g - b) < 12 and 90 < r < 200:
+            if (r, g, b) != clear:
+                covered += 1
+            if abs(r - g) < 12 and abs(g - b) < 12 and 90 < r < 200:
                 road_count += 1
-    return grass_count, road_count
+    return covered, road_count
 
 
 class TestT31True3DTerrain:
@@ -115,8 +119,8 @@ class TestT31True3DTerrain:
         camera = Camera3D(SCREEN_SIZE)
         camera.target = (20 * TERRAIN_TILE_PX, 20 * TERRAIN_TILE_PX)
         surface = _render_3d(scene, camera)
-        grass_count, road_count = _sample_colors(surface)
-        assert grass_count > 2000, f"草地覆盖不足：{grass_count}/57600"
+        covered, road_count = _sample_colors(surface)
+        assert covered > 50000, f"地形覆盖不足：{covered}/57600"
         assert road_count > 50, f"道路纹理未命中：{road_count}/57600"
         assert save_screenshot(surface, "t31_3d_terrain.png").exists()
 

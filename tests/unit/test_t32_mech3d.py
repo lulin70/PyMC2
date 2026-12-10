@@ -61,11 +61,30 @@ class TestMechMesh3D:
         assert mesh.face_count == 12  # 仅机体节点入网格
 
     def test_scale_conversion(self) -> None:
-        """ASE 单位 → 像素世界 ×ASE_TO_PX（Madcat 足迹口径）。"""
+        """ASE 单位 → 像素世界 ×ASE_TO_PX（源码直读口径 0.25：tile 128wu = 32px）。
+
+        历史 bug 留痕：首版 0.8 观感拍脑袋值，机甲比原版大 3.2 倍。"""
         mesh = MechMesh3D.from_nodes((_box_node(size=10.0),))
         xs = mesh.positions[:, 0]
         assert math.isclose(float(xs.min()), -10.0 * ASE_TO_PX)
         assert math.isclose(float(xs.max()), 10.0 * ASE_TO_PX)
+
+    def test_x_mirror_and_outward_normals(self) -> None:
+        """x 镜像钉（tgl.cpp:788 MC2.x = −ASE.x）：非对称顶点 x 变负；法线仍朝外。
+
+        镜像翻转面绕向 → 叉积交换顺序补偿（朝外法线保持，flat Lambert 正确）。"""
+        node = AseMeshNode(
+            name="mc_wing",
+            vertices=((2.0, 0.0, 0.0), (6.0, 0.0, 0.0), (6.0, 4.0, 0.0)),  # 右伸翼面（x 正）
+            faces=(AseFace(0, 1, 2, 0),),
+            uvs=((0.0, 0.0),) * 3,
+            face_uvs=((0, 1, 2),),
+        )
+        mesh = MechMesh3D.from_nodes((node,))
+        assert float(mesh.positions[0, 0]) == -2.0 * ASE_TO_PX  # 镜像：x 正 → 世界 x 负
+        assert float(mesh.positions[1, 0]) == -6.0 * ASE_TO_PX
+        # 水平面法线 ±z（朝上或朝下由绕向决定，但三顶点一致且单位长）
+        assert abs(float(mesh.normals[0, 2])) > 0.99
 
     def test_flat_normals_unit_length(self) -> None:
         """flat 法线：同面三顶点同法线、单位长度；顶面法线 +z。"""

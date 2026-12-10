@@ -14,6 +14,7 @@ from pymc2.domain.elevation import ElevationGrid
 from pymc2.infrastructure.ase_parser import AseScene, parse_ase
 from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
 from pymc2.infrastructure.mesh_render import bake_walk_mesh_phases
+from pymc2.infrastructure.mission_pak import load_mission_pak
 from pymc2.presentation.camera3d import Camera3D
 from pymc2.presentation.mech3d import ASE_TO_PX, MechMesh3D
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX
@@ -83,9 +84,9 @@ class TestMech3DRealAssets:
         assert gl is not None
         camera = _flat_terrain_scene(gl)
         gl.upload_mech(mesh, texture)
-        # 2×2 网格摆位：四朝向各占一角（世界 px 偏移 ±160）
+        # 2×2 网格摆位：四朝向各占一角（alt=300 视野 ≈217px → ±50px 在屏内）
         spots = [(0.0, 0.0), (90.0, 0.0), (180.0, 0.0), (270.0, 0.0)]
-        offsets = [(-160.0, 160.0), (160.0, 160.0), (-160.0, -160.0), (160.0, -160.0)]
+        offsets = [(-50.0, 50.0), (50.0, 50.0), (-50.0, -50.0), (50.0, -50.0)]
         gl.render_frame()
         gl.render_terrain(camera)
         for (heading, _unused), (dx, dy) in zip(spots, offsets, strict=True):
@@ -151,7 +152,10 @@ class TestMech3DRealAssets:
         assert save_screenshot(_readback_surface(gl), "t32_fall_forward_last_phase.png").exists()
 
     def test_mech_scale_ase_to_px(self, screen: pygame.Surface) -> None:
-        """单位换算钉：Madcat 高 53 ASE 单位 → 42px（ASE_TO_PX=0.8 观感口径）。"""
+        """单位换算钉：Madcat 高 52.8 ASE 单位（=wu 直读）→ 13.2px @ ASE_TO_PX=0.25。
+
+        历史 bug 留痕：首版 0.8 观感拍脑袋值（机甲大 3.2 倍）；源码 tgl.cpp 直读
+        无缩放，tile 128wu = 32px。"""
         assert _REAL_ROOT is not None
         pack = MC2AssetPack.load(_REAL_ROOT)
         assert pack is not None
@@ -160,5 +164,47 @@ class TestMech3DRealAssets:
         scene_ase = parse_ase(ase_path)
         all_z = [v[2] for node in scene_ase.nodes for v in node.vertices]
         height_ase = max(all_z) - min(all_z)
-        assert 40 < height_ase < 70  # 源码单位实证：≈10.6m @ worldUnitsPerMeter=5.01
-        assert abs(height_ase * ASE_TO_PX - height_ase * 0.8) < 1e-6
+        assert 40 < height_ase < 70  # 源码单位实证：≈10.5m @ worldUnitsPerMeter=5.01
+        assert abs(height_ase * ASE_TO_PX - height_ase * 0.25) < 1e-6
+
+    def test_mission_pak_terrain_mech_placed(self, screen: pygame.Surface) -> None:
+        """真实 pak 连续 f32 高程地形 + 机甲贴地（源码机制观感对照：0..374wu 连续
+        起伏直读 ×0.25px，机甲 0.25 比例贴 height_at）。"""
+        assert _REAL_ROOT is not None
+        pak_path = _REAL_ROOT / "Data" / "missions" / "mc2_m02a.pak"
+        assert pak_path.exists(), "真实任务 pak 缺失"
+        mission = load_mission_pak(pak_path)
+        grid = mission.terrain
+        side = grid.vertices_per_side
+        assert side >= 100  # 原版地形顶点网格量级（mc2_m02a: 120）
+        import numpy as np
+
+        vertices = np.zeros((side, side), dtype=np.float32)
+        for row in range(side):
+            for col in range(side):
+                # tile = 左上顶点（mission_pak 契约）→ 顶点网格直取
+                vertices[row, col] = grid.tiles[min(row, side - 2)][min(col, side - 2)].elevation
+        mesh = TerrainMesh.from_world_heights(vertices)
+        assert float(mesh.heights.max()) > 60.0  # 连续高差显著（374wu×0.25 ≈ 93px）
+        pack = MC2AssetPack.load(_REAL_ROOT)
+        assert pack is not None
+        grass = pack.biome_sheet("grass")
+        assert grass is not None
+        grass_block = grass.subsurface((0, 0, 64, 64)).copy()
+        gl = GLScene.create(SCREEN_SIZE)
+        assert gl is not None
+        gl.upload_terrain(mesh, grass_block, grass_block)
+        camera = Camera3D(SCREEN_SIZE)
+        world_center = (side - 1) * TERRAIN_TILE_PX / 2
+        camera.target = (world_center, world_center)
+        # 机甲贴地（height_at 双线性 = 源码 getTerrainElevation 语义）
+        scene_ase = parse_ase(pack._find_ase("madcat"))
+        assert scene_ase is not None
+        texture = pack._sprites.get("madcatrgb")
+        assert texture is not None
+        gl.upload_mech(MechMesh3D.from_nodes(scene_ase.nodes), texture)
+        mech_x, mech_y = world_center + 60.0, world_center - 60.0  # alt=300 视野 ≈217px 宽（±60px 在屏内）
+        gl.render_frame()
+        gl.render_terrain(camera)
+        gl.render_mech(camera, (mech_x, mech_y), heading_deg=45.0, z=mesh.height_at(mech_x, mech_y))
+        assert save_screenshot(_readback_surface(gl), "t32_pak_terrain_mech.png").exists()

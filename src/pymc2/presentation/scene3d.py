@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pymc2.domain.elevation import ElevationGrid
-from pymc2.presentation.mech3d import MechMesh3D
+from pymc2.presentation.mech3d import WU_TO_PX, MechMesh3D
 
 if TYPE_CHECKING:
     import moderngl as _moderngl
@@ -334,6 +334,22 @@ class TerrainMesh:
                             total += smoothed[ty, tx]
                 corners[i, j] = total / 4.0
         return cls(corners * ELEVATION_STEP_PX, road_tiles, tiles)
+
+    @classmethod
+    def from_world_heights(
+        cls,
+        vertices_wu: np.ndarray,
+        road_tiles: frozenset[tuple[int, int]] | None = None,
+    ) -> TerrainMesh:
+        """连续 f32 世界高网格 → 渲染网格（**源码机制**：quad 顶点 z = elevation
+        f32 直读，无量化/平滑——tgl/Terrain 顶点高程口径）。
+
+        vertices_wu = (n+1, n+1) 顶点高世界单位（mission_pak PostcompVertex 直源，
+        0..374 连续值域实测）→ ×WU_TO_PX(0.25) 像素世界。整级量化（from_elevation）
+        是 2D 逻辑层决策，3D 渲染层不经过（观感 = 原版连续起伏）。"""
+        heights = np.asarray(vertices_wu, dtype=np.float32) * WU_TO_PX
+        tiles = int(heights.shape[0] - 1)
+        return cls(heights, road_tiles, tiles)
 
     def vertex_height(self, corner_x: int, corner_y: int) -> float:
         """角点顶点世界高（px）。"""

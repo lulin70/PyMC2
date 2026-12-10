@@ -62,10 +62,9 @@ class TestCamera3D:
         assert math.isclose(camera.yaw_deg, -170.0)
 
     def test_tilt_and_zoom_clamps(self) -> None:
-        """源码口径钳制钉（Camera.cpp:108-121）：pitch 10..88；zoom 线性 ±amount×1500。
-
-        AltitudeMinimum=560；上界 testMax = 1500+100×anglePercent 动态（pitch=30 →
-        1500+100×20/78≈1525.6）。"""
+        """源码口径钳制钉（Camera.cpp:108-121 ×0.25px 换算）：pitch 10..88；zoom 线性
+        ±amount×375px。AltitudeMinimum=140px（560wu）；上界 testMax 动态（pitch=30 →
+        375+25×20/78 ≈ 381.4px）。"""
         camera = Camera3D((1280, 720))
         camera.tilt(-100.0)
         assert camera.pitch_deg == 10.0  # MIN_PERSPECTIVE
@@ -73,15 +72,15 @@ class TestCamera3D:
         assert camera.pitch_deg == 88.0  # MAX_PERSPECTIVE
         camera.tilt_normal()
         assert camera.pitch_deg == 35.0  # NORM_PERSPECTIVE
-        camera.zoom_in(1000.0)  # 1200 - 1000×1500 → 远低于下限
-        assert camera.altitude == 560.0  # AltitudeMinimum
-        camera2 = Camera3D((1280, 720), pitch_deg=30.0, altitude=1200.0)
-        camera2.zoom_out(1000.0)  # 1200 + 1000×1500 → 远超上界
-        expected_max = 1500.0 + 100.0 * (30.0 - 10.0) / (88.0 - 10.0)
+        camera.zoom_in(1000.0)  # 300 - 1000×375 → 远低于下限
+        assert camera.altitude == 140.0  # AltitudeMinimum=560wu ×0.25
+        camera2 = Camera3D((1280, 720), pitch_deg=30.0)
+        camera2.zoom_out(1000.0)  # 300 + 1000×375 → 远超上界
+        expected_max = 375.0 + 25.0 * (30.0 - 10.0) / (88.0 - 10.0)
         assert math.isclose(camera2.altitude, expected_max, rel_tol=1e-6)
-        camera3 = Camera3D((1280, 720), pitch_deg=88.0, altitude=1200.0)
+        camera3 = Camera3D((1280, 720), pitch_deg=88.0)
         camera3.zoom_out(10.0)
-        assert math.isclose(camera3.altitude, 1600.0)  # pitch=88 → testMax=Hi
+        assert math.isclose(camera3.altitude, 400.0)  # pitch=88 → testMax=Hi ×0.25
 
     def test_reset_semantics(self) -> None:
         """复位语义钉（Camera.cpp:2664-2678）：tiltNormal=35、rotateNormal=-170°。"""
@@ -92,6 +91,20 @@ class TestCamera3D:
         camera.rotate(60.0)
         camera.rotate_normal()
         assert math.isclose(camera.yaw_deg, -170.0)
+
+    def test_near_far_source_aligned(self) -> None:
+        """裁剪面源码口径钉（Camera.cpp:131-132 Near=-400/Far=61555 wu → px ×0.25）。"""
+        from pymc2.presentation.camera3d import FAR_PX, NEAR_PX
+
+        assert NEAR_PX == 100.0 and FAR_PX == 15389.0
+        camera = Camera3D((1280, 720))
+        proj = camera.proj_matrix()
+        # GL 深度 -1..1：near/far 进 A/B 系数（投影目标点 ndc z ≈ 0.99 域内）
+        near, far = NEAR_PX, FAR_PX
+        a = (far + near) / (near - far)
+        b = 2.0 * far * near / (near - far)
+        assert math.isclose(float(proj[2, 2]), a, rel_tol=1e-5)
+        assert math.isclose(float(proj[2, 3]), b, rel_tol=1e-5)
 
     def test_world_to_screen_centered(self) -> None:
         """目标点投影 = 屏幕中心（lookAt 语义自洽钉）。"""
@@ -163,6 +176,17 @@ class TestTerrainMesh:
         assert pos_road.shape == (4 * len(road), 3)
         world_xs = sorted({tx * TERRAIN_TILE_PX for tx, _ty in road} | {(tx + 1) * TERRAIN_TILE_PX for tx, _ty in road})
         assert sorted(set(pos_road[:, 0].tolist())) == world_xs
+
+    def test_from_world_heights_continuous(self) -> None:
+        """连续 f32 高程入口钉（源码机制：quad 顶点 z = elevation f32 直读）。
+
+        pak 实测值域 0..374 wu（mc2_m02a）→ ×0.25px = 0..93.5px，无量化/平滑。"""
+        vertices = np.zeros((41, 41), dtype=np.float32)
+        vertices[20, 20] = 374.0
+        mesh = TerrainMesh.from_world_heights(vertices)
+        assert mesh.tiles == 40
+        assert math.isclose(mesh.vertex_height(20, 20), 374.0 * 0.25)
+        assert mesh.vertex_height(0, 0) == 0.0  # 直通无平滑（远端零高不受山丘影响）
 
     def test_height_at_bilinear(self) -> None:
         """双线性采样：角点精确命中 + 内点单调。"""

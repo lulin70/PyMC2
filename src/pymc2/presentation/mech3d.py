@@ -10,12 +10,15 @@
   walk 相位组复用 W5 ``bake_walk_mesh_phases``（8 相位 delta 变换）——每相位
   合并顶点成独立网格，绘制时按相位选 VAO（顶点零重传）。
 
-坐标/单位约定（与 2D mesh_render 同口径，2D/3D 观感对齐）：
-- MAX z 轴向上、ASE y+ 为机首（mesh_render.py §勘测）；3D 世界 x 东 y 北 z 上
-  → 顶点直通 (x, y, z)×ASE_TO_PX；
-- ASE 单位 = MC2 世界单位（Madcat 高 53 单位 ≈ 10.6m @ worldUnitsPerMeter=5.01，
-  Terrain.cpp:63）；像素世界换算 tile 128 世界单位 = 32px → 因子 0.25 基准，
-  ASE_TO_PX=0.8 观感口径（Madcat 宽 40 单位 → 32px = 1 tile 足迹，E2E 目检锚）；
+坐标/单位约定（源码 tgl.cpp:788-795 实证，2026-12-10 review 修正）：
+- ASE 顶点**直读无缩放**：1 ASE 单位 = 1 MC2 世界单位（Madcat 高 52.8 单位 =
+  10.5m @ worldUnitsPerMeter=5.01，Terrain.cpp:63）；像素世界换算 tile 128wu =
+  32px → **ASE_TO_PX = 0.25**（历史 bug 留痕：首版 0.8 观感拍脑袋值，机甲比
+  原版大 3.2 倍）；
+- 轴映射：MUNGA 基坐标 UP_AXIS=Y_Axis（Stuff/Vector3D.hpp:50）+ MadCat.ase 实测
+  z-up（脚部顶点第三列贴地 1.09、高度 span 52.8 在 z 列）+ tgl.cpp 映射组合 →
+  等价**直通 (x, y, z) 且 x 取负**（MC2.x = −ASE.x，tgl.cpp:788 左右镜像）；
+  机首 = ASE y+（北）与 2D mesh_render 约定一致；
 - 杂项节点排除同 2D（EXCLUDED_NODE_PREFIXES：灯光体积/命中标记非机体部件）。
 """
 
@@ -28,7 +31,9 @@ import numpy as np
 from pymc2.infrastructure.ase_parser import AseMeshNode
 from pymc2.infrastructure.mesh_render import EXCLUDED_NODE_PREFIXES
 
-ASE_TO_PX = 0.8  # ASE 世界单位 → 像素世界换算（观感口径：Madcat 足迹 = 1 tile）
+# tile 128 世界单位 = 32px → 1 wu = 0.25px（源码直读口径，tgl.cpp 无缩放实证）
+WU_TO_PX = 0.25
+ASE_TO_PX = WU_TO_PX  # ASE 单位 = 世界单位 → 同一换算
 
 WALK_PHASE_COUNT = 8  # bake_walk_mesh_phases 缺省相位数（W5 口径）
 WALK_PHASE_FPS = 30.0  # 源码 mechFrameRate 缺省 30fps（mech3d.cpp:1298；实际随 gesture）
@@ -81,11 +86,15 @@ class MechMesh3D:
         for node in nodes:
             if not _is_body_part(node):
                 continue
+            # 世界顶点先镜像换算（MC2.x = −ASE.x，tgl.cpp:788）→ 法线用世界顶点
+            # 计算（镜像翻转绕向，法线随之正确朝外）。
+            world = np.array([(-x * scale, y * scale, z * scale) for x, y, z in node.vertices], dtype=np.float32)
             for face_index, face in enumerate(node.faces):
-                tri = node.vertices
-                va = np.subtract(tri[face.a], tri[face.c])
-                vb = np.subtract(tri[face.b], tri[face.c])
-                normal = np.cross(va, vb)
+                va = world[face.a] - world[face.c]
+                vb = world[face.b] - world[face.c]
+                # x 镜像翻转面绕向（MAX 逆时针 → 世界顺时针）→ 叉积交换顺序补偿，
+                # 法线保持朝外（flat Lambert 朝向正确）。
+                normal = np.cross(vb, va)
                 length = float(np.linalg.norm(normal))
                 if length <= 1e-8:  # 退化面（共线顶点）→ 竖直向上占位（视觉零贡献）
                     normal = np.array([0.0, 0.0, 1.0])
@@ -94,8 +103,7 @@ class MechMesh3D:
                 tri_uv = node.face_uvs[face_index] if face_index < len(node.face_uvs) else (0, 0, 0)
                 base = len(positions)
                 for vertex_index, uv_index in zip((face.a, face.b, face.c), tri_uv, strict=False):
-                    vx, vy, vz = tri[vertex_index]
-                    positions.append((vx * scale, vy * scale, vz * scale))
+                    positions.append(tuple(world[vertex_index]))
                     normals.append(n)
                     uv = node.uvs[uv_index] if uv_index < len(node.uvs) else (0.0, 0.0)
                     uvs.append((uv[0], uv[1]))
