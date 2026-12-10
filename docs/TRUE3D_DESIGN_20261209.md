@@ -69,7 +69,7 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
 | **T3-2** | 机甲 ASE 网格直绘（stem+rgb 贴图）、16 朝向实时旋转、walk 相位（CONTROL 轨迹采样）、Fall 姿态           | 与预烘焙帧并排对照目检；朝向 16 桶断言                                             | 3-4 天 |
 | **T3-3** | 效果层：crater Scorch decal、弹丸/粒子 billboard、waterElevation 水面平面、光标/标记 decal（已完成 2026-12-10：水面 pass + 贴花 + billboard；光标 marker 移交 T3-4——源码实证无 3D 光标 decal）    | T-C3/T-C4 观感 3D 版目检；水域平面与地形相交断言（uat_t33 双帧截图 + 像素钉）                                   | 2-3 天 |
 | **T3-4** | HUD 纹理叠加 + 输入（SHIFT+←/→ 旋转、tilt、zoom、minimap 视锥）（已完成 2026-12-10：键位表/HUD 叠加/官方光标；**minimap 取消——源码实证无此组件**） | 全键位 E2E；HUD 面板像素钉（uat_t34 同框截图 + 键位取景对比）                                                 | 1-2 天 |
-| **T3-5** | 验收波：3D 全特性同框（对照 acceptance E2E 同构战局）+ 2D/3D 并排 + 用户人工终审                    | 终审清单逐项通过                                                          | 1 天   |
+| **T3-5** | 验收波：3D 全特性同框（对照 acceptance E2E 同构战局）+ 2D/3D 并排 + 用户人工终审（已完成 2026-12-10：键位补全滚轮/拖拽/预设 + uat_t35 全特性同框 + 2D/3D 并排；main.py true3d 集成推迟留痕——见 §8） | 终审清单逐项通过（uat_t35 三图 + 人工终审清单）                                                          | 1 天   |
 
 合计 ≈ 2.5-3 周（串行；T3-1 与 T3-2 可部分并行）。
 
@@ -225,3 +225,28 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   * E2E：uat_t34 mc2_m04 真实包 3D 视图 + HUD 底板 + 官方 walk 光标同框截图 +
     键位驱动取景对比（SHIFT+← 6 帧累进 → yaw 33.75° 三步进 + scroll 平移，岸线
     位置/角度显著变化）。基线 1223（1158 经典 + 65 T3 系），四门禁全绿。
+* 2026-12-10 T3-5 收口（验收波：键位补全 + 全特性同框 + 2D/3D 并排，源码考证先行）：
+  * **滚轮 zoomChoiceIn/Out**（missiongui.cpp:3412-3419 直源）：ZoomIn/Out ×5 档距
+    （zoomInc×frameFactor×5×scaleFactor）——`CameraKeys.zoom_choice_in/out`；
+  * **右键拖拽 rotate/tilt**（missiongui.cpp:3373-3403 cameraClicked 分支直源）：
+    actualRot/Tilt = rotationInc×0.1×|delta|——dx>0 → rotateRight（yaw −，与
+    camera3d.rotate 语义合并为 `rotate(−inc×0.1×dx)`）、dy>0 鼠标下拉 → tiltDown
+    俯视增强；零位移不消费（返回 False）；`CameraKeys.handle_camera_drag`；
+  * **视图预设 camera_view_preset**（Camera.cpp:2419-2426 setCameraView =
+    zoomValue+tiltValue 直设 altitude/pitch + clamp；MechCmd2.cpp:1359-1389 缺省槽
+    1200wu→300px/35°）：F2-F5 取槽、CTRL+F2-F5 赋槽（saved=(alt_px, pitch_deg)
+    参数化；**prefs 持久化留后续波**——T3 验收以 E2E 证据链为准）；
+  * **main.py 集成推迟裁决**：设计 §4 renderer3d 注入属后续波——main.py 多处
+    `game.renderer.render(...)` 调用点 + Renderer 大协议 = 全协议适配器大工程，
+    本波不做（main 零改动回归安全；true3d 入口随后续波接入）；
+  * **实测坑（E2E 取证）**：(a) 固定屏偏窗失准——地形高程移动透视投影心
+    （±30 world 摆位实测 y 偏 ~80px）→ 改 `camera.world_to_screen` 动态期望位；
+    (b) lookAt 锚 z=0 平面而地表 z≈50——billboard dz>12 投影出屏顶（dz=6 收口）；
+    (c) 岸线取景条件：摆位 4 对角陆 tile + 前方 3×5 窗 ≥8 水 tile（侧后方水域
+    不入画、单邻水仅屏缘一角——两版留痕）；
+  * E2E：uat_t35 三图——全特性同框（岸线水陆同框 + Madcat walk 相位 0/4 ×2 +
+    Scorch 贴花 + tracer billboard + HUD 底板 + 官方 walk 光标，机甲差分 + 各
+    特性像素钉）+ 新交互链（滚轮 ×5 拉近 + 拖拽旋转 + 预设直设，三截图取景
+    对比）+ 2D/3D 同布局并排（t31 手法：2D isometric 侧 + 3D 侧同纹理源）。
+    单测 +12（滚轮 ×5 步距/钳制、拖拽方向量合并、预设钳制）。基线 1238
+    （1158 经典 + 80 T3 系），四门禁全绿。

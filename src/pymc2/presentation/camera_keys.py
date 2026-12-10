@@ -14,8 +14,12 @@
 - +/=/-/_（KEY_ADD/KEY_EQUALS/KEY_MINUS/KEY_SUBTRACT）→ zoomIn/zoomOut：
   eye->ZoomIn(zoomInc × frameFactor × scaleFactor)（missiongui.cpp:2554-2565，
   ZoomIn: alt -= amount×1500wu，Camera.cpp:2464）；
-- 滚轮 zoomChoiceIn/Out（×5）与右键拖拽 rotate/tilt（rotationInc×0.1×|delta|）
-  首版不做（键盘口径先行，T3-5 视情况补）。
+- 滚轮 zoomChoiceIn/Out（missiongui.cpp:3412-3419：ZoomIn/Out ×5 档距）→
+  ``zoom_choice_in``/``zoom_choice_out``（T3-5 补全）；
+- 右键拖拽 rotate/tilt（missiongui.cpp:3373-3403：rotationInc×0.1×|delta|，dx>0 →
+  rotateRight、dy>0 下拉 → tiltDown 俯视增强）→ ``handle_camera_drag``（T3-5）；
+- 视图预设 F2-F5（Camera.cpp:2419-2426 setCameraView + MechCmd2.cpp:1359-1389 缺省
+  槽 1200wu→300px/35°）→ ``camera_view_preset``（T3-5；prefs 持久化留后续波）。
 
 **量纲校准留痕**：源码 frameLength 传秒（0.0167s/帧 @60fps）而 BaseFrameLength=15.0
 （missionscrn.fit:14）——frameFactor = frameLength_s/15 ≈ 0.0011 才能给出原版合理
@@ -119,3 +123,40 @@ class CameraKeys:
     def zoom_out(self, camera: Camera3D, elapsed_ms: float = 16.7) -> None:
         """zoomOut（missiongui.cpp:2554-2558）：eye->ZoomOut(zoomInc×frameFactor×scaleFactor)。"""
         camera.zoom_out(ZOOM_INCREMENT * self._frame_factor(elapsed_ms) * camera.scale_factor())
+
+    # ---------------------------------------------------------------- 滚轮/拖拽/视图预设（T3-5 补全）
+
+    def zoom_choice_in(self, camera: Camera3D, elapsed_ms: float = 16.7) -> None:
+        """滚轮拉近（missiongui.cpp:3412-3419 zoomChoiceIn：ZoomIn ×5 档距）。"""
+        camera.zoom_in(ZOOM_INCREMENT * self._frame_factor(elapsed_ms) * 5.0 * camera.scale_factor())
+
+    def zoom_choice_out(self, camera: Camera3D, elapsed_ms: float = 16.7) -> None:
+        """滚轮拉远（missiongui.cpp:2566-2572 zoomChoiceOut：ZoomOut ×5 档距）。"""
+        camera.zoom_out(ZOOM_INCREMENT * self._frame_factor(elapsed_ms) * 5.0 * camera.scale_factor())
+
+    def handle_camera_drag(self, camera: Camera3D, mouse_dx: int, mouse_dy: int) -> bool:
+        """右键拖拽 → 旋转 + 倾斜（missiongui.cpp:3373-3403 cameraClicked 分支直源）。
+
+        actualRot = rotationInc×0.1×|dx|（dx>0 → rotateRight、dx<0 → rotateLeft）；
+        actualTilt = rotationInc×0.1×|dy|（dy>0 鼠标下拉 → tiltDown 俯视增强、
+        dy<0 → tiltUp）。返回 True = 消费（有位移时）。"""
+        if mouse_dx == 0 and mouse_dy == 0:
+            return False
+        # rotateRight(amount) → yaw −=、rotateLeft(amount) → yaw +=（camera3d.rotate
+        # 语义）；dx>0 → rotateRight（yaw 负）、dx<0 → rotateLeft（yaw 正）——
+        # 两分支合并 = rotate(−inc×0.1×dx)。
+        camera.rotate(-ROTATION_INCREMENT_DEG * 0.1 * mouse_dx)
+        if mouse_dy > 0:
+            camera.tilt(ROTATION_INCREMENT_DEG * 0.1 * mouse_dy)  # 鼠标下拉 = 俯视增强
+        elif mouse_dy < 0:
+            camera.tilt(ROTATION_INCREMENT_DEG * 0.1 * mouse_dy)
+        return True
+
+    def camera_view_preset(self, camera: Camera3D, view_num: int, saved: tuple[float, float] = (300.0, 35.0)) -> None:
+        """视图预设（Camera::setCameraView：zoomValue+tiltValue，Camera.cpp:2419-2426）。
+
+        槽位默认 1200wu→300px / 35°（MechCmd2.cpp:1359-1389 View*Zoom/Tilt 缺省直源，
+        prefs 持久化口径）。saved = (altitude_px, pitch_deg)——F2-F5 取槽位、
+        CTRL+F2-F5 赋槽位（调用方存取 game 级状态）。"""
+        camera.altitude = camera._clamp_altitude(saved[0])
+        camera.pitch_deg = max(10.0, min(88.0, saved[1]))
