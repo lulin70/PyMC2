@@ -327,3 +327,24 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     zoom + walk/idle 两态截图；单测 +18（true3d 分派/逆变换往返/键位路由/相机
     平移让位 2D 队形/water_alphas 三档数值钉/fit 四键/负缓存）。基线 1262
     （1239 经典基线 + 23 T4 系），四门禁全绿。
+* 2026-12-11 T4 原版画面对比（用户质询「有没有 websearch 找 MC2 画面对比」——
+  T4 波缺失此项，补做）：Sarna.net 官方 BattleTech wiki 截图存档 5 张
+  （busy_scene/beach/water_battle/land_bridge/furball，PRE-ALPHA 水印）下载至
+  ``~/.pymc2/mc2-reference/``（**版权资产零入库**——同官方资产裁决）；并排对比图
+  ``compare/t41_vs_original.png``（beach/busy_scene × uat_t41 两图，仅本地）。
+  逐项差异清单（按观感权重排序）：
+  1. **地形纹理连续性（最大差距）**：原版 = 大区块连续纹理，无 tile 边界感；
+     我方 = 每 tile UV 0..1 平铺 grass 裁块 → 明显网格拼缝。源码口径：quad 顶点
+     UV 来自 TerrTxm 编译图集坐标取样（textureData 索引 → .txm 大图内偏移），
+     非 per-tile 平铺——T4-2 资产缺失 + UV 链改造（依赖 terrain 纹理资产补齐）；
+  2. **机甲投影阴影**：原版机甲/物体在地形上有清晰投影（quad.cpp shadow 字节 +
+     物影投射链——T4-3 留痕项的可见形态）；我方无；
+  3. **场景对象**：原版画面树/建筑/帐篷/载具密集（pak packet 1 静态对象表已解析）
+     ——3D 侧 decorations/billboard 未实装（存储即接口）；
+  4. **色调**：原版暖褐/沙色饱和；我方 grass 裁块偏灰绿（部分 = 取景 biome 差异，
+     部分 = 贴图源差异，随 1 收敛）；
+  5. **水面**：原版浅水白泡沫 → 深水蓝渐变（与 T4-5 三档 alpha 实装同语义，
+     uat_t41 取景未含水域——岸线截图沿用 uat_t35）；
+  尺度注：原版宣传图 zoom 档与机甲屏占比均与我方 alt=300 缺省不同（同 zoom
+  对比待滚轮拉远后目检；MC2_VIEW 预设/持久化后续波）。行动：差异 1-3 立项
+  T5 波候选（依赖链：terrain 纹理资产 → UV 图集链 → 阴影 → 对象 billboard）。
