@@ -78,13 +78,16 @@ _WATER_VERTEX_SHADER = """#version 330
 in vec3 in_position;
 in vec3 in_normal;
 in vec2 in_uv;
+in float in_alpha;
 uniform mat4 u_mvp;
 uniform float u_wave_z;
 out vec2 v_uv;
 out vec3 v_normal;
+out float v_alpha;
 void main() {
     v_uv = in_uv;
     v_normal = in_normal;
+    v_alpha = in_alpha;
     gl_Position = u_mvp * vec4(in_position + vec3(0.0, 0.0, u_wave_z), 1.0);
 }
 """
@@ -93,6 +96,7 @@ _WATER_FRAGMENT_SHADER = """
 #version 330
 in vec2 v_uv;
 in vec3 v_normal;
+in float v_alpha;
 uniform sampler2D u_texture;
 uniform vec3 u_light_dir;
 uniform float u_ambient;
@@ -103,7 +107,7 @@ void main() {
     vec3 normal = normalize(v_normal);
     float lambert = max(dot(normal, normalize(u_light_dir)), 0.0);
     vec3 tex = texture(u_texture, v_uv).rgb;
-    frag_color = vec4(tex * (u_ambient + u_diffuse * lambert), u_alpha);
+    frag_color = vec4(tex * (u_ambient + u_diffuse * lambert), u_alpha * v_alpha);
 }
 """
 
@@ -253,13 +257,18 @@ class GLScene:
         *,
         water_surfaces: tuple[object, ...] = (),
         water_alpha: float = 0.7,
+        water_plane_z: float = 0.0,
+        water_alpha_depth_px: float = 0.0,
+        water_alpha_levels: tuple[float, float, float] = (63.0 / 255.0, 175.0 / 255.0, 1.0),
     ) -> None:
         """地形纹理 + 网格 VAO 上传（T3-1：草地/道路双纹理分批 draw——图集拼接的
         REPEAT/CLAMP 冲突规避；每 tile UV 0..1 单纹理平铺）。
 
         T3-3 水面：mesh.water_tiles 非空且 water_surfaces 提供水纹帧池 → 水面
         VAO（半透明 pass；quad.cpp:453-457 水面独立于地形纹理的 pass 口径）。
-        水面平面高由 render_water(wave_z) 传入的 water_wave_z 计算值锚定。"""
+        水面平面高由 render_water(wave_z) 传入的 water_wave_z 计算值锚定。
+        T4-5：water_plane_z/water_alpha_depth_px 供逐顶点三档渐变烘焙
+        （alphaDepth≤0 退化全 1.0 = 旧全局口径恒等）。"""
         grass = self.create_texture_from_surface(grass_surface)
         road = self.create_texture_from_surface(road_surface)
         program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_TERRAIN_FRAGMENT_SHADER)
@@ -276,15 +285,29 @@ class GLScene:
             road_tile_count=mesh.tile_count(road=True),
         )
         self._terrain_mesh = mesh
-        self._water = self._build_water_batch(mesh, water_surfaces, water_alpha)
+        self._water = self._build_water_batch(
+            mesh,
+            water_surfaces,
+            water_alpha,
+            water_plane_z=water_plane_z,
+            water_alpha_depth_px=water_alpha_depth_px,
+            water_alpha_levels=water_alpha_levels,
+        )
 
     def _build_water_batch(
         self,
         mesh: TerrainMesh,
         water_surfaces: tuple[object, ...],
         water_alpha: float,
+        *,
+        water_plane_z: float = 0.0,
+        water_alpha_depth_px: float = 0.0,
+        water_alpha_levels: tuple[float, float, float] = (63.0 / 255.0, 175.0 / 255.0, 1.0),
     ) -> _WaterBatch | None:
-        """水面批构造（0 tile / 0 帧池 → None，调用方回退无水面渲染）。"""
+        """水面批构造（0 tile / 0 帧池 → None，调用方回退无水面渲染）。
+
+        逐顶点 alpha（T4-5 三档渐变）随批烘焙：plane/depth 为静态水面参数
+        （quad.cpp 用 Terrain::waterElevation 静态值判档，非逐帧波面）。"""
         if mesh.water_tile_count() == 0 or not water_surfaces:
             return None
         import moderngl
@@ -293,12 +316,14 @@ class GLScene:
         count = mesh.water_tile_count()
         positions = mesh.water_positions(plane_z=0.0)  # 平面高经 u_wave_z 统一注入
         normals = np.tile(np.array([[0.0, 0.0, 1.0]], dtype=np.float32), (count * 4, 1))
+        alphas = mesh.water_alphas(water_plane_z, water_alpha_depth_px, *water_alpha_levels)
         vao = self.ctx.vertex_array(
             program,
             [
                 (self.ctx.buffer(positions), "3f", "in_position"),
                 (self.ctx.buffer(normals), "3f", "in_normal"),
                 (self.ctx.buffer(mesh.water_uvs()), "2f", "in_uv"),
+                (self.ctx.buffer(alphas), "1f", "in_alpha"),
             ],
             index_buffer=self.ctx.buffer(mesh.water_indices()),
         )
@@ -915,6 +940,42 @@ class TerrainMesh:
         t = np.arange(count, dtype=np.uint32)
         tri = np.stack([t, t + count, t + 3 * count, t, t + 3 * count, t + 2 * count], axis=-1)
         return tri.reshape(-1)
+
+    def water_alphas(
+        self,
+        plane_z: float,
+        alpha_depth_px: float,
+        a_edge: float = 63.0 / 255.0,
+        a_mid: float = 175.0 / 255.0,
+        a_deep: float = 1.0,
+    ) -> np.ndarray:
+        """水面逐顶点 alpha（T4-5：quad.cpp:2069-2105 三档渐变直源）。
+
+        水床角点高程 vs 静态水面：≥ plane−alphaDepth → alphaEdge（浅水透 0x3f）、
+        ≤ plane−3×alphaDepth → alphaDeep（深水实 0xff）、余 alphaMiddle（0xaf）；
+        深判定后执行（重叠域深覆盖浅，源码顺序一致）。alphaDepth≤0 → 全 1.0
+        （退化为全局 u_alpha 口径——无 fit AlphaDepth 任务兼容）。"""
+        count = self.water_tile_count()
+        if count == 0 or alpha_depth_px <= 0.0:
+            return np.ones(count * 4, dtype=np.float32)
+        rows, cols = np.nonzero(self._water_mask())
+        heights = self.heights
+        edge = plane_z - alpha_depth_px
+        deep = plane_z - 3.0 * alpha_depth_px
+
+        def level(e: np.ndarray) -> np.ndarray:
+            a = np.full(e.shape, a_mid, dtype=np.float32)
+            a[e >= edge] = a_edge
+            a[e <= deep] = a_deep
+            return a
+
+        parts = [
+            level(heights[rows, cols]),
+            level(heights[rows, cols + 1]),
+            level(heights[rows + 1, cols]),
+            level(heights[rows + 1, cols + 1]),
+        ]
+        return np.concatenate(parts).astype(np.float32)
 
 
 class _TerrainBatch:

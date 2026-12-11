@@ -612,6 +612,22 @@ class MC2AssetPack:
         self._resolve_cache[cache_key] = sprite
         return sprite
 
+    def mech_ase_stem(self, chassis_kind: str) -> str | None:
+        """chassis id → .ase stem（renderer3d bake 链消费）：候选链逐个查 ASE
+        文件（TGL/ 目录）；id 带实例后缀（raven-01）→ 剥后缀裸 stem 回退
+        （ASE 目录只有精确文件名）；全未命中 → None。"""
+        key = chassis_kind.strip().lower()
+        if not key:
+            return None
+        candidates = _sprite_name_candidates(key)
+        stem = _ID_SUFFIX_RE.sub("", key)
+        if stem and stem != key:
+            candidates = candidates + (stem,)
+        for name in candidates:
+            if self._find_ase(name) is not None:
+                return name
+        return None
+
     def scaled_mech_sprite(self, chassis_kind: str, size_px: int, *, damaged: bool = False) -> pygame.Surface | None:
         """解析并缩放到目标尺寸（逐 (kind, damaged, size) 缓存，避免逐帧 smoothscale）。"""
         cache_key = (chassis_kind.strip().lower(), damaged, size_px)

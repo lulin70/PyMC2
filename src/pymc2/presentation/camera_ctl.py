@@ -26,6 +26,8 @@ from pymc2.presentation.projection import (
     ALTITUDE_SCREEN_PX,
     ALTITUDE_ZOOMIN_PX,
 )
+from pymc2.presentation.renderer import Renderer  # noqa: TC001 - isinstance 运行时窄化（T4-1 联合类型）
+from pymc2.presentation.renderer3d import Renderer3D  # noqa: TC001 - isinstance 运行时窄化（T4-1）
 
 if TYPE_CHECKING:
     from pymc2.main import Game
@@ -86,24 +88,35 @@ class CameraController:
     def _zoom(self, game: Game, step: int) -> None:
         """逐档缩放：滚轮上=ZoomIn 方向（index−1）；越档 no-op（到档停，FR-1.4）；
         top 模式整路 no-op（FR-4.1 回归钉，D2）。alt 变化经 renderer.set_altitude
-        触发条带缓存失效重烘焙（D3）。"""
-        if not game.renderer.is_isometric:
+        触发条带缓存失效重烘焙（D3）。true3d（Renderer3D）滚轮在 handle_event
+        已消费并 return，本路不达——isinstance 窄化保 mypy/运行时双正确。"""
+        renderer = game.renderer
+        if not isinstance(renderer, Renderer) or not renderer.is_isometric:
             return
         index = game.camera.zoom_index + step
         if not 0 <= index < len(ZOOM_ALTITUDES_PX):
             return
         game.camera.zoom_index = index
-        game.renderer.set_altitude(ZOOM_ALTITUDES_PX[index])
+        renderer.set_altitude(ZOOM_ALTITUDES_PX[index])
 
 
 def clamp_camera(game: Game) -> None:
     """相机钳制（FR-1.6，沿用 main 存量口径逐值等价）：
 
-    top = 地图跨度；isometric 纵向 = terrain_screen_height − 屏高（W3 口径）。
+    top = 地图跨度；isometric 纵向 = terrain_screen_height − 屏高（W3 口径）；
+    true3d = 钳视口中心（target = cam + 屏半宽）在逻辑窗内（3D 视场 ≪ 2D 视口
+    ——透视窄视场，MC2 默认 zoom 观感同源；cam 左上语义可为负）。
     """
+    renderer = game.renderer
+    if isinstance(renderer, Renderer3D):
+        half_w = game.screen.get_width() / 2.0
+        half_h = game.screen.get_height() / 2.0
+        game.camera.x = max(-half_w, min(game.camera.x, MAP_SIZE_PX - half_w))
+        game.camera.y = max(-half_h, min(game.camera.y, MAP_SIZE_PX - half_h))
+        return
     max_x = max(0.0, MAP_SIZE_PX - game.screen.get_width())
-    if game.renderer.is_isometric:
-        max_y = max(0.0, game.renderer.terrain_screen_height() - game.screen.get_height())
+    if isinstance(renderer, Renderer) and renderer.is_isometric:
+        max_y = max(0.0, renderer.terrain_screen_height() - game.screen.get_height())
     else:
         max_y = max(0.0, MAP_SIZE_PX - game.screen.get_height())
     game.camera.x = max(0.0, min(game.camera.x, max_x))

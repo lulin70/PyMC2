@@ -49,7 +49,7 @@ from pymc2.domain.scripting.mission_script import (
 )
 from pymc2.domain.terrain_rules import default_road_tiles
 from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
-from pymc2.infrastructure.mission_pak import MissionTerrain
+from pymc2.infrastructure.mission_pak import MissionTerrain, WaterParams, load_mission_pak, load_mission_water
 from pymc2.presentation.audio import AudioBus
 from pymc2.presentation.briefing import BriefingData, build_briefing_data, draw_briefing, is_confirm_key
 from pymc2.presentation.camera_ctl import CameraController
@@ -57,6 +57,7 @@ from pymc2.presentation.mech_lab import MechLabState, draw_mech_lab, handle_mech
 from pymc2.presentation.particles import FXDirector
 from pymc2.presentation.pilot_panel import PilotPanelState, draw_pilot_panel, handle_pilot_event
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, Renderer, plan_decorations
+from pymc2.presentation.renderer3d import Renderer3D
 from pymc2.presentation.tactical_hud import bake_minimap
 from pymc2.services.ai_commander import AiCommander
 from pymc2.services.battle_service import BattleService, create_m2_battle
@@ -142,10 +143,11 @@ def parse_args(argv: Sequence[str] = ()) -> argparse.Namespace:
     )
     parser.add_argument(
         "--projection",
-        choices=("top", "isometric"),
+        choices=("top", "isometric", "true3d"),
         default="top",
-        help="投影模式（W3）：top=顶视正交（默认，逐字节存量）；isometric=固定 30° "
-        "倾角仿射斜投影（仅渲染层，逻辑层世界坐标不变）",
+        help="投影模式（W3/T4-1）：top=顶视正交（默认，逐字节存量）；isometric=固定 30° "
+        "倾角仿射斜投影（仅渲染层，逻辑层世界坐标不变）；true3d=真 3D（GLScene + "
+        "Camera3D——SHIFT+方向键旋转/俯仰、滚轮缩放、右键拖拽，仅渲染层）",
     )
     parser.add_argument(
         "--mission-pak",
@@ -179,7 +181,8 @@ class Game:
 
     screen: pygame.Surface
     service: BattleService
-    renderer: Renderer
+    # T4-1：真 3D 适配器与经典渲染器同协议（projection="true3d" → Renderer3D）。
+    renderer: Renderer | Renderer3D
     dispatcher: OrderDispatcher = field(default_factory=OrderDispatcher)
     commander: AiCommander | None = None  # M4：注入则启用 AI 指挥官决策循环
     player_commander: AiCommander | None = None  # Q 键托管：玩家侧 AI 指挥官（None=真人手操）
@@ -240,28 +243,43 @@ def create_game(
     requisition_points: int | None = None,
     projection: str = "top",
     mission_terrain: MissionTerrain | None = None,  # 验收波：pak 纹理/水域注入透传（None 恒等）
+    water_params: WaterParams | None = None,  # T4-1：fit [Water] 参数（true3d 水面；None 恒等）
+    mission_crop: tuple[int, int] = (0, 0),  # T4-1：pak 裁剪窗原点（true3d 网格切片对齐逻辑层）
 ) -> Game:
     """组装一局战斗（service/commander/asset_pack 可注入以便测试固定随机源与 AI/资产开关）。
 
     自动交战接线：service.dispatcher 指向本局 dispatcher——BattleService.tick 产出的
     SELF 源自动交战指令与玩家/指挥官指令同源同路径（无需接线的直构战局保持关闭）。
     mission_id/requisition_points：V3 面板槽位内容（默认 None → 槽位不画）。
-    projection：W3 投影模式（"top"|"isometric"，透传 Renderer；测试可注入）。
+    projection：W3 投影模式（"top"|"isometric"|"true3d"）——true3d 走 Renderer3D。
     mission_terrain：pak 纹理映射数据源（Renderer 同名参数透传；水域 tile 派生 +
     pak 纹理铺贴；默认 None → 渲染输出与存量逐字节一致）。
     """
     battle = service if service is not None else create_m2_battle()
-    game = Game(
-        screen=screen,
-        service=battle,
-        # P1-A：Renderer 高程单一数据源（service.elevation；flat/未注入 → 渲染零改动）。
-        renderer=Renderer(
+    if projection == "true3d":
+        # T4-1：真 3D 渲染器（Renderer 同协议适配器——GL 世界 + NDC HUD 叠加）。
+        renderer: Renderer | Renderer3D = Renderer3D(
             screen,
             asset_pack=asset_pack,
             elevation=battle.elevation,
             projection=projection,
             mission_terrain=mission_terrain,
-        ),
+            water_params=water_params,
+            mission_crop=mission_crop,
+        )
+    else:
+        renderer = Renderer(
+            screen,
+            asset_pack=asset_pack,
+            elevation=battle.elevation,
+            projection=projection,
+            mission_terrain=mission_terrain,
+        )
+    game = Game(
+        screen=screen,
+        service=battle,
+        # P1-A：Renderer 高程单一数据源（service.elevation；flat/未注入 → 渲染零改动）。
+        renderer=renderer,
         commander=commander,
         demo_mode=demo_mode,
         mission_id=mission_id,
@@ -577,6 +595,10 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         return
     # W7 镜头事件（D1/D4 契约）：滚轮三档缩放（button 4/5）+ 中键拖拽锚点（button 2）；
     # 仅消费 2/4/5，与左键框选（1）/右键指令（3）零冲突，随后存量路径照常。
+    if isinstance(game.renderer, Renderer3D) and event.type == pygame.MOUSEBUTTONDOWN and event.button in (4, 5):
+        # T4-1：true3d 相机事件路由——滚轮 = zoomChoiceIn/Out（×5 档距）。
+        game.renderer.handle_wheel(event.button == 4)
+        return
     game.camera_ctl.handle_event(game, event)
     if event.type == pygame.MOUSEBUTTONDOWN:
         if event.button == 1:
@@ -589,6 +611,16 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         _finish_selection_drag(game, _world_pos(game, event.pos))
         return
     if event.type == pygame.KEYDOWN:
+        # T4-1：SHIFT+方向键 = rotate/tilt、+/− = zoomIn/Out（先于 2D 语义消费；
+        # 无 SHIFT 方向键保持 2D 队形移动——键位共存口径）。
+        shift = bool(getattr(event, "mod", 0) & pygame.KMOD_SHIFT)
+        zoom_keys = (pygame.K_KP_PLUS, pygame.K_EQUALS, pygame.K_KP_MINUS, pygame.K_MINUS)
+        if (
+            isinstance(game.renderer, Renderer3D)
+            and ((shift and event.key in MOVE_KEY_DIRECTIONS) or event.key in zoom_keys)
+            and game.renderer.handle_key(event.key, shift)
+        ):
+            return
         if event.key == pygame.K_l:
             _toggle_mech_lab(game)  # W2 装配编辑器（FR-4.1）
         elif event.key == ROSTER_KEY:
@@ -791,6 +823,9 @@ def _run_mission_pak_session(
         return 1
     try:
         result = build_battle_from_mission_pak(args.mission_pak, fit_path, object_types_path)
+        # T4-1：true3d 需 pak 地形/水域原数据（3D 网格切片 + 水面参数——2D V11 管线
+        # 走量化网格 + JPG 池，不需要）。
+        mission = load_mission_pak(args.mission_pak) if args.projection == "true3d" else None
     except (MissionPakBuildError, ValueError) as exc:
         print(f"[PyMC2] 任务 .pak 解析失败：{exc}")
         return 1
@@ -813,7 +848,17 @@ def _run_mission_pak_session(
     enemy_ai = AiCommander(Faction.ENEMY)
     mode_label = "AI Demo" if args.demo else "Interactive"
     pygame.display.set_caption(f"PyMC2 - Mission Pak ({args.mission_pak.stem}) [{mode_label}]")
-    game = create_game(screen, service=battle, asset_pack=asset_pack, demo_mode=args.demo, projection=args.projection)
+    game = create_game(
+        screen,
+        service=battle,
+        asset_pack=asset_pack,
+        demo_mode=args.demo,
+        projection=args.projection,
+        mission_terrain=mission,
+        # T4-1：pak 战局 fit [Water] 参数 + 裁剪窗原点注入（true3d 水面/网格对齐）。
+        water_params=load_mission_water(fit_path) if args.projection == "true3d" else None,
+        mission_crop=result.crop_origin,
+    )
     game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 2.28 雷达三态（HUD 呈现）
     game.renderer.fall_enabled = True  # 2.20 Fall 倒地动画（注入式激活，回归钉默认关口径）
     # T-B D5：pak 会话开局简报（e4_5 三区块先例；数据源 = pak 布置敌情 + 敌全灭回退
@@ -883,7 +928,8 @@ def _open_briefing_state(game: Game, mission_id: str, title: str, objectives: ob
         for unit in game.service.mechs.values()
         if unit.faction is Faction.ENEMY and unit.alive
     )
-    minimap = game.renderer.minimap_base
+    # T4-1：true3d 渲染器无 minimap 底图（v1 简报缩略省略——留痕）。
+    minimap = game.renderer.minimap_base if isinstance(game.renderer, Renderer) else None
     thumb = None if minimap is None else bake_minimap(minimap)
     game.briefing = build_briefing_data(mission_id, title, thumb, enemies, objectives, c_bills)
     game.screen_state = "briefing"

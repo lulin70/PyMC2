@@ -70,6 +70,11 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
 | **T3-3** | 效果层：crater Scorch decal、弹丸/粒子 billboard、waterElevation 水面平面、光标/标记 decal（已完成 2026-12-10：水面 pass + 贴花 + billboard；光标 marker 移交 T3-4——源码实证无 3D 光标 decal）    | T-C3/T-C4 观感 3D 版目检；水域平面与地形相交断言（uat_t33 双帧截图 + 像素钉）                                   | 2-3 天 |
 | **T3-4** | HUD 纹理叠加 + 输入（SHIFT+←/→ 旋转、tilt、zoom、minimap 视锥）（已完成 2026-12-10：键位表/HUD 叠加/官方光标；**minimap 取消——源码实证无此组件**） | 全键位 E2E；HUD 面板像素钉（uat_t34 同框截图 + 键位取景对比）                                                 | 1-2 天 |
 | **T3-5** | 验收波：3D 全特性同框（对照 acceptance E2E 同构战局）+ 2D/3D 并排 + 用户人工终审（已完成 2026-12-10：键位补全滚轮/拖拽/预设 + uat_t35 全特性同框 + 2D/3D 并排；main.py true3d 集成推迟留痕——见 §8） | 终审清单逐项通过（uat_t35 三图 + 人工终审清单）                                                          | 1 天   |
+| **T4-1** | main.py true3d 集成：renderer3d 适配器（Renderer 同协议——3D 世界经 GLScene + 2D 叠加经 NDC HUD pass 合成）+ create_game projection 分派 + 相机键位接线 | create_game true3d E2E（run_frame 截图 + 点击→世界往返 + walk/idle 两态目检）                                | 2-3 天 |
+| **T4-2** | pak 原生地形纹理：**资产缺失裁决留痕**——sparse checkout `Data/terrain` 无纹理库（仅 4 张缩略图）、`Data/Textures` 仅 11 张基础 TGA + `.txm` 编译产物；TerrTxm.cpp 链已考证（lst/FIT/tga/mask 四级 mip + Overlays） | 待资产补齐后接 TerrTxm 同链（结构已知）                                                                  | —     |
+| **T4-3** | 光照对齐：源码 = vertexNormal·lightDirection Lambert（quad.cpp:786 同构）+ shadow 字节（物体地形影，强度钳 0.2——需物影投射链）+ 天气光（rain/lightening） | shadow 投射链留后续波（现行校准 Lambert 保持）                                                              | —     |
+| **T4-4** | 动画集补全：walk/idle 两态（官方 stems GetupBack/Front、HitBack/Front/Left/Right、Idle、Jump 均在库）；getup/hit 接线需 domain 事件状态 → 留痕 | uat_t41 截图目检                                                                                      | 随 T4-1 |
+| **T4-5** | 水面细节：alphaDepth 三档渐变（quad.cpp:2069-2105：elevation ≥ waterElev−alphaDepth → alphaEdge 0x3f、≤ −3×alphaDepth → alphaDeep 0xff、其余 alphaMiddle 0xaf；fit AlphaShallow/Middle/Deep 可读）+ wAlpha = ±frameCosAlpha 波向位（quad.cpp:479-486） | uat_t42 岸线截图（浅水透/深水实）+ 像素钉                                                                 | 1 天   |
 
 合计 ≈ 2.5-3 周（串行；T3-1 与 T3-2 可部分并行）。
 
@@ -286,3 +291,39 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     +0.5 防脚底 z-fight；
   * 基线 1239（+U9 轨迹归属钉），四门禁全绿；uat_t31..t35 全量重生成
     （提亮/深度语义变更连带）。
+* 2026-12-11 T4 收口（用户指令「明确未复刻的 5 个差距，参照源码赶上，要有 3D」——
+  T4-1 main true3d 集成 + T4-5 水面三档 alpha + T4-4 walk/idle 两态实装；T4-2/T4-3
+  资产缺失/shadow 链留痕见 §5 表）：
+  * **Renderer3D 适配器**（presentation/renderer3d.py，Renderer 同协议）：GL 世界
+    （GLScene 地形/水面/机甲/粒子/billboard）+ 2D 叠加 NDC HUD pass（HUD 底板/
+    选中环/拖框/提示/结算遮罩 draw_settlement_overlay——GL 窗口面不接纳 blit）；
+    程序化回退保底（GLScene.create None → 清屏 + 方块，永不抛错）；
+  * **main.py 组合根分派**：create_game projection="true3d" → Renderer3D（Game.renderer
+    联合类型注解）；交互链 true3d 分派——滚轮（button 4/5 → handle_wheel）、
+    SHIFT+方向键 rotate/tilt 与 +/− zoom（先于 2D 语义消费；无 SHIFT 方向键保持
+    2D 队形移动——键位共存）；camera_ctl._zoom/clamp_camera isinstance 窄化
+    （true3d 滚轮已在 handle_event 消费并 return，_zoom 不达）；
+  * **相机口径映射（实测坑 ×2）**：(a) 2D cam = 视口左上世界像素 → 3D target =
+    cam + 屏半宽（视口中心）；(b) clamp_camera true3d 分支 = 钳 target 在逻辑窗内
+    （cam 可为负）——旧口径 cam.x 钳死 0 → 3D 视场 ~±96 世界 px（透视窄视场，
+    MC2 默认 zoom 观感同源）无法平移到 x>736 的部署群，机甲永不入画；
+  * **pak 裁剪窗对齐（实测坑 3）**：逻辑层 = 裁剪窗 40×40 tile，pak 网格全图
+    （m04 119 tiles）→ Renderer3D.mission_crop 切片（crop_origin 起 41×41 顶点 +
+    水域 tile 平移进窗坐标系）；不切则机甲 z=-37 沉底、地形/单位跨坐标系错位；
+  * **bake 候选链**：mc2_assets.mech_ase_stem（chassis id → ASE stem；id 实例
+    后缀剥除回退——raven-01 → raven 命中 Raven.ase）；Renderer3D.\_mech_meshes
+    负缓存 + walk stem 组 bake（T4-4 两态：moving=move_target 非空 → 相位时钟；
+    静止 → 静态网格）；draw_settlement_overlay 联合类型窄化配套实装；
+  * **T4-5 水面三档 alpha**（quad.cpp:2069-2105 直源）：_WATER shader in_alpha
+    逐顶点（u_alpha×v_alpha）；TerrainMesh.water_alphas（edge=plane−depth → 0x3f、
+    deep=plane−3×depth → 0xff 后写覆盖、余 0xaf；depth≤0 退化全 1.0=旧口径恒等）；
+    WaterParams 四键 AlphaDepth/Shallow/Middle/Deep（fit 浮点文本 "48.0" →
+    _as_int float 回退坑）；renderer3d \_water_plane_z/\_upload_terrain 透传；
+  * **联动修复**：handle_event shift 读取 getattr(event,"mod",0)（存量 e2e Event
+    无 mod 属性——11 例回归）；camera_ctl/main 联合类型 mypy 窄化全落；
+  * E2E：uat_t41 三图——mc2_m04 真实包 create_game(projection="true3d") 全链
+    run_frame（Raven/Catapult/LaoHu 真实 ASE 模型 + 官方贴图入画目检）+ 点击选中
+    （world_to_screen → MOUSEBUTTONDOWN → selected_ids 命中）+ SHIFT 旋转/滚轮
+    zoom + walk/idle 两态截图；单测 +18（true3d 分派/逆变换往返/键位路由/相机
+    平移让位 2D 队形/water_alphas 三档数值钉/fit 四键/负缓存）。基线 1262
+    （1239 经典基线 + 23 T4 系），四门禁全绿。

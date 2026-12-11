@@ -1,0 +1,498 @@
+"""真 3D 渲染器适配器（T4-1，设计 §4）：Renderer 同协议——main 组合根按
+``projection="true3d"`` 分派，战斗逻辑层对渲染实现无感知。
+
+- **3D 世界**：GLScene（地形/水面/机甲/粒子/billboard）+ Camera3D（MC2 Camera
+  语义）+ CameraKeys（SHIFT+方向键旋转/俯仰、滚轮 ×5、右键拖拽——T3-4/T3-5 键位
+  复刻直达玩家）；
+- **2D 叠加**：HUD 底板/提示条/拖拽选框/选中环/文本提示逐帧合成 SRCALPHA 面
+  → NDC HUD pass（upload_hud）——GL 窗口面不接纳 pygame blit，全部叠加走 GL
+  纹理（逐帧上传 ~5MB/frame，v1 可承受；动态纹理更新优化留痕）；
+- **交互逆变换**：screen_to_world = 相机射线 z 平面求交（两迭代贴地精化——
+  高程 tile 命中近似；world_to_screen = Camera3D 投影（对齐 2D y 下向口径）；
+- **机甲管线**：chassis stem（CHASSIS_SPRITE_NAMES 链）→ 静态网格（MadCat.ase）
+  + walk 相位组（bake 层级骨架，T3-5 终审轮修复后真实迈步）；moving =
+  move_target 非空 → 相位时钟驱动，静止 → 静态网格；
+- **水面**：mission_terrain 水域 tile + fit [Water] 参数 + T4-5 三档 alpha
+  渐变（alphaDepth 逐顶点——quad.cpp:2069-2105 直源）。
+
+经典 Renderer（2.5D）零改动并存：无资产/GL 栈 → GLScene.create None →
+本适配器回退清屏 + 程序化方块（可玩性保底，DOD：永不抛错）。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import numpy as np
+import pygame
+
+from pymc2.domain.terrain_rules import water_tiles_from_grid
+from pymc2.presentation.camera3d import Camera3D
+from pymc2.presentation.camera_keys import CameraKeys
+from pymc2.presentation.mech3d import WALK_PHASE_COUNT, MechMesh3D
+from pymc2.presentation.scene3d import TERRAIN_TILE_PX, GLScene, TerrainMesh, water_wave_z
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+    from pymc2.domain.elevation import ElevationGrid
+    from pymc2.infrastructure.mc2_assets import MC2AssetPack
+    from pymc2.infrastructure.mission_pak import MissionTerrain, WaterParams
+    from pymc2.presentation.particles import FXDirector, ParticlePool
+    from pymc2.services.battle_service import BattleService
+
+# ---- 程序化回退纹理（无资产包：纯色地块，与经典回退方块同族配色）----
+_FALLBACK_GRASS = (60, 140, 60)
+_FALLBACK_ROAD = (120, 120, 120)
+# HUD 叠加配色（uat_t34 同口径：底部面板 + 顶部提示条）
+_HUD_BAR = (30, 32, 38, 230)
+_HUD_TOP = (24, 26, 30, 200)
+_HUD_BAR_H = 110
+_HUD_TOP_H = 34
+_WALK_PHASE_MS = 160.0  # walk 相位时长（mech3d.WalkPhaseClock fps 口径换算）
+
+
+@dataclass
+class Renderer3D:
+    """真 3D 渲染器（Renderer 同协议）：GL 世界 + NDC 2D 叠加合成。"""
+
+    screen: pygame.Surface
+    asset_pack: MC2AssetPack | None = None
+    elevation: ElevationGrid | None = None
+    projection: str = "true3d"
+    mission_terrain: MissionTerrain | None = None
+    water_params: WaterParams | None = None  # fit [Water]（None → mission 无水面）
+    # pak 裁剪窗原点（MC2 tile (row, col)）：3D 网格切片对齐逻辑层 40×40 世界
+    # （2D 纹理按逻辑 tile 索引全图数组同口径；不切则机甲/地形跨坐标系错位）。
+    mission_crop: tuple[int, int] = (0, 0)
+
+    size: tuple[int, int] = field(init=False)
+    sensor_radius_tiles: int = 6  # 2.28 雷达三态（HUD 呈现口径；main 直赋）
+    fall_enabled: bool = False  # 2.20 Fall 倒地（v1 存储即接口——domain falling 态接线留痕）
+
+    def __post_init__(self) -> None:
+        import pygame as _pygame
+
+        self.size = self.screen.get_size()
+        self._gl = GLScene.create(self.size, surface=self.screen)
+        self._camera = Camera3D(self.size)
+        self._keys = CameraKeys()
+        self._walk_clock_ms = 0.0
+        self._water_frame_clock_ms = 0.0
+        self._mesh: TerrainMesh | None = None
+        self._mesh_built = False
+        self._fx: FXDirector | None = None
+        self._forest_tiles: frozenset[tuple[int, int]] = frozenset()
+        self._decorations: tuple = ()
+        # bake 缓存：stem → (静态网格, walk 相位组 | None)；None = 资产缺失负缓存
+        self._mech_cache: dict[str, tuple[MechMesh3D, list[MechMesh3D] | None, object] | None] = {}
+        self._water_tiles: frozenset[tuple[int, int]] = (
+            water_tiles_from_grid(self.mission_terrain.terrain) if self.mission_terrain is not None else frozenset()
+        )
+        if _pygame.get_init() and _pygame.display.get_surface() is not None:
+            _pygame.font.init()
+
+    # ---------------------------------------------------------------- 协议面
+
+    def set_particle_layer(self, fx: FXDirector) -> None:
+        """W7 粒子层注入（拖尾/烟雾/火焰——billboard 呈现）。"""
+        self._fx = fx
+
+    def set_forest_tiles(self, tiles: frozenset[tuple[int, int]]) -> None:
+        """2.22 森林 tile 集注入（v1：3D 树 billboard 留痕未做——存储即接口）。"""
+        self._forest_tiles = tiles
+
+    def set_decorations(self, decorations: tuple) -> None:
+        """Wave V1 环境点缀注入（v1 存储即接口——3D 树/石 billboard 后续波）。"""
+        self._decorations = decorations
+
+    def preload_mech_frames(self, kinds: Iterable[str]) -> None:
+        """T-C2 战前预热：逐 chassis id bake 网格（缓存命中近零开销）。"""
+        for kind in kinds:
+            self._mech_meshes(str(kind))
+
+    def advance_animation(self, dt_ms: float) -> None:
+        """M1 渲染层唯一时钟：walk 相位 + 水面波动帧。"""
+        self._walk_clock_ms += dt_ms
+        self._water_frame_clock_ms += dt_ms
+
+    def rebuild_terrain(self, elevation: ElevationGrid) -> None:
+        """2.18 地形破坏回调：重烘焙网格（mission_terrain pak 网格优先不变）。"""
+        self.elevation = elevation
+        self._mesh_built = False
+
+    def handle_key(self, key: int, shift: bool, elapsed_ms: float = 16.7) -> bool:
+        """T3-4/T3-5 相机键位（SHIFT+方向键旋转/俯仰、+/− zoom）→ True 消费。"""
+        return self._keys.handle_key(self._camera, key, shift, elapsed_ms)
+
+    def handle_camera_drag(self, mouse_dx: int, mouse_dy: int) -> bool:
+        """T3-5 右键拖拽 rotate/tilt → True 消费。"""
+        return self._keys.handle_camera_drag(self._camera, mouse_dx, mouse_dy)
+
+    def handle_wheel(self, toward: bool, elapsed_ms: float = 16.7) -> None:
+        """滚轮 zoomChoiceIn/Out（×5 档距）。"""
+        if toward:
+            self._keys.zoom_choice_in(self._camera, elapsed_ms)
+        else:
+            self._keys.zoom_choice_out(self._camera, elapsed_ms)
+
+    # ---------------------------------------------------------------- 逆变换
+
+    def world_to_screen(self, x: float, y: float, cam_x: float, cam_y: float, z: float = 0.0) -> tuple[int, int]:
+        """世界 → 屏幕（对齐 2D y 下向口径；选中环/血条投影消费）。"""
+        self._camera.target = (cam_x + self.size[0] / 2.0, cam_y + self.size[1] / 2.0)
+        sx, sy = self._camera.world_to_screen((x, y, z))
+        return (int(sx), int(sy))
+
+    def screen_to_world(self, sx: float, sy: float, cam_x: float, cam_y: float) -> tuple[float, float]:
+        """屏幕 → 世界：相机射线 z 平面求交（两迭代贴地精化——高程 tile 近似）。"""
+        self._camera.target = (cam_x + self.size[0] / 2.0, cam_y + self.size[1] / 2.0)
+        wx, wy = self._ray_ground(sx, sy, 0.0)
+        if self._mesh is not None:
+            for _ in range(2):
+                height = self._mesh.height_at(wx, wy)
+                wx, wy = self._ray_ground(sx, sy, height)
+        return (wx, wy)
+
+    def _ray_ground(self, sx: float, sy: float, ground_z: float) -> tuple[float, float]:
+        """像素射线与 z=ground_z 平面求交（视图/投影逆矩阵数值口径）。"""
+        width, height = self.size
+        ndc_x = sx / width * 2.0 - 1.0
+        ndc_y = 1.0 - sy / height * 2.0
+        vp = (self._camera.proj_matrix() @ self._camera.view_matrix()).astype(np.float64)
+        inv = np.linalg.inv(vp)
+        near = inv @ np.array([ndc_x, ndc_y, -1.0, 1.0])
+        far = inv @ np.array([ndc_x, ndc_y, 1.0, 1.0])
+        near = near / near[3]
+        far = far / far[3]
+        direction = far[:3] - near[:3]
+        if abs(direction[2]) < 1e-9:
+            return (float(near[0]), float(near[1]))
+        t = (ground_z - near[2]) / direction[2]
+        return (float(near[0] + direction[0] * t), float(near[1] + direction[1] * t))
+
+    # ---------------------------------------------------------------- bake
+
+    def _mech_meshes(self, mech_id: str) -> tuple[MechMesh3D, list[MechMesh3D] | None, object] | None:
+        """chassis id → (静态网格, walk 相位组 | None, 贴图)；负缓存防重复扫描。
+
+        stem 链 = mc2_assets CHASSIS_SPRITE_NAMES 同源（px-01→madcat 等）；walk
+        stem = 静态 stem + "walk"（bake 层级骨架——T3-5 终审轮修复口径）。"""
+        cached = self._mech_cache.get(mech_id)
+        if cached is not None or mech_id in self._mech_cache:
+            return cached
+        pack = self.asset_pack
+        if pack is None:
+            self._mech_cache[mech_id] = None
+            return None
+        stem = pack.mech_ase_stem(mech_id)
+        if stem is None:
+            self._mech_cache[mech_id] = None
+            return None
+        static_path = pack._find_ase(stem)
+        if static_path is None:
+            self._mech_cache[mech_id] = None
+            return None
+        from pymc2.infrastructure.ase_parser import parse_ase
+
+        static_mesh = MechMesh3D.from_nodes(parse_ase(static_path).nodes)
+        walk_meshes: list[MechMesh3D] | None = None
+        from pymc2.infrastructure.mesh_render import bake_walk_mesh_phases
+
+        walk_path = pack._find_ase(stem + "walk")
+        if walk_path is not None:
+            groups = bake_walk_mesh_phases(parse_ase(walk_path))
+            if groups is not None:
+                walk_meshes = [MechMesh3D.from_nodes(group) for group in groups]
+        texture = pack._sprites.get(stem + "rgb")
+        if texture is None:
+            texture = pack._sprites.get(stem + "walkrgb")
+        entry = (static_mesh, walk_meshes, texture)
+        self._mech_cache[mech_id] = entry
+        return entry
+
+    # ---------------------------------------------------------------- 渲染
+
+    def render(
+        self,
+        service: BattleService,
+        cam_x: float,
+        cam_y: float,
+        *,
+        drag_rect: tuple[float, float, float, float] | None = None,
+        auto_command: bool = False,
+        show_hints: bool = True,
+        mission_id: str | None = None,
+        requisition_points: int | None = None,
+        paused: bool = False,
+    ) -> None:
+        """单帧渲染：3D 世界 → NDC HUD 叠加（窗口路径直绘 screen / CI 路径 FBO）。"""
+        # 2D 相机口径映射：cam_x/cam_y = 视口左上角世界像素 → 3D target = 视口中心。
+        self._camera.target = (cam_x + self.size[0] / 2.0, cam_y + self.size[1] / 2.0)
+        self._ensure_mesh(service)
+        gl = self._gl
+        selected = set(service.selected_ids)
+        if gl is not None and self._mesh is not None:
+            gl.render_frame()
+            gl.render_terrain(self._camera)
+            self._render_water(gl)
+            self._render_mechs(gl, service, selected)
+            self._render_particles(gl)
+        else:
+            self._render_fallback(service)
+        self._render_overlays(
+            service, cam_x, cam_y, drag_rect, selected, show_hints, mission_id, requisition_points, paused
+        )
+
+    def _ensure_mesh(self, service: BattleService | None = None) -> None:
+        """地形网格惰性构建（mission_terrain pak f32 网格优先，否则逻辑网格）。"""
+        if self._mesh_built:
+            return
+        if self.mission_terrain is not None:
+            grid = self.mission_terrain.terrain
+            crop_row, crop_col = self.mission_crop
+            side = min(40, grid.tiles_per_side)  # 逻辑层 MAP_TILES 窗（40 tile = 41 顶点）
+            rows_total = len(grid.tiles)
+            cols_total = len(grid.tiles[0]) if rows_total else 0
+            vertices = np.zeros((side + 1, side + 1), dtype=np.float32)
+            for row in range(side + 1):
+                for col in range(side + 1):
+                    tr = min(crop_row + row, rows_total - 1)
+                    tc = min(crop_col + col, cols_total - 1)
+                    vertices[row, col] = grid.tiles[tr][tc].elevation
+            # 水域 tile 平移进裁剪窗坐标系（窗外丢弃——逻辑层不可达）。
+            window_water = frozenset(
+                (r - crop_row, c - crop_col)
+                for r, c in self._water_tiles
+                if 0 <= r - crop_row < side and 0 <= c - crop_col < side
+            )
+            self._mesh = TerrainMesh.from_world_heights(vertices, water_tiles=window_water)
+        elif self.elevation is not None:
+            self._mesh = TerrainMesh.from_elevation(self.elevation, water_tiles=self._water_tiles)
+        elif service is not None and getattr(service, "elevation", None) is not None:
+            # 常规战局兜底（无 pak / 无显式 elevation 注入）：逻辑高程网格直源。
+            self._mesh = TerrainMesh.from_elevation(service.elevation, water_tiles=self._water_tiles)
+        self._mesh_built = True
+        self._upload_terrain()
+
+    def _upload_terrain(self) -> None:
+        """纹理 + 网格上传（mission_terrain 水域 + fit 参数 + T4-5 渐变）。"""
+        gl = self._gl
+        mesh = self._mesh
+        if gl is None or mesh is None:
+            return
+        grass, road, water_frames = self._terrain_textures()
+        plane = self._water_plane_z()
+        depth_px = self._water_alpha_depth_px()
+        levels = self._water_alpha_levels()
+        gl.upload_terrain(
+            mesh,
+            grass,
+            road,
+            water_surfaces=water_frames,
+            water_plane_z=plane,
+            water_alpha_depth_px=depth_px,
+            water_alpha_levels=levels,
+        )
+
+    def _terrain_textures(self) -> tuple[object, object, tuple[object, ...]]:
+        """地块纹理源：官方 biome/64 族（资产包）→ 程序化纯色回退。"""
+        pack = self.asset_pack
+        if pack is None:
+            return (
+                self._solid_surface(_FALLBACK_GRASS),
+                self._solid_surface(_FALLBACK_ROAD),
+                (self._solid_surface((50, 90, 150)),) * 4,
+            )
+        sheet = pack.biome_sheet("grass")
+        grass = sheet.subsurface((0, 0, 64, 64)).copy() if sheet is not None else self._solid_surface(_FALLBACK_GRASS)
+        road = pack._ground_tiles.get("cement_1") or self._solid_surface(_FALLBACK_ROAD)
+        water = tuple(pack.ground_pool("water")[:4])
+        if not water:
+            water = (self._solid_surface((50, 90, 150)),) * 4
+        return grass, road, water
+
+    @staticmethod
+    def _solid_surface(color: tuple[int, int, int]) -> pygame.Surface:
+        surface = pygame.Surface((TERRAIN_TILE_PX, TERRAIN_TILE_PX))
+        surface.fill(color)
+        return surface
+
+    def _water_plane_z(self) -> float:
+        """水面平面高（px）：fit elevation_wu ×0.25；无 fit → 水域 tile 最高角 +
+        2px（近似水面略高于水床——留痕：无 fit 任务观感口径）。"""
+        params = self.water_params
+        if params is not None:
+            return params.elevation_wu * 0.25
+        if self._mesh is not None and self._water_tiles:
+            rows = [r for r, _c in self._water_tiles]
+            cols = [c for _r, c in self._water_tiles]
+            top = float(
+                max(
+                    self._mesh.heights[r, c]
+                    for r, c in zip(rows, cols, strict=True)
+                    if 0 <= r < self._mesh.heights.shape[0] - 1 and 0 <= c < self._mesh.heights.shape[1] - 1
+                )
+            )
+            return top + 2.0
+        return 0.0
+
+    def _water_alpha_depth_px(self) -> float:
+        params = self.water_params
+        return params.alpha_depth_wu * 0.25 if params is not None else 0.0
+
+    def _water_alpha_levels(self) -> tuple[float, float, float]:
+        params = self.water_params
+        if params is None:
+            return (63.0 / 255.0, 175.0 / 255.0, 1.0)
+        return (params.alpha_shallow_u8 / 255.0, params.alpha_middle_u8 / 255.0, params.alpha_deep_u8 / 255.0)
+
+    def _render_water(self, gl: GLScene) -> None:
+        """水面 pass（无水域 tile 零操作——_water batch None）。"""
+        if gl._water is None or self._mesh is None:
+            return
+        params = self.water_params
+        freq = params.frequency if params is not None else 4.0
+        amp = params.amplitude_wu if params is not None else 10.0
+        plane = self._water_plane_z()
+        plane_z, wave = water_wave_z(
+            elevation_wu=plane * 4.0,  # px → wu（water_wave_z 内部 ×0.25 还原）
+            frequency=freq,
+            amplitude_wu=amp,
+            elapsed_s=self._water_frame_clock_ms / 1000.0,
+        )
+        frame = int(self._water_frame_clock_ms / _WALK_PHASE_MS)
+        gl.render_water(self._camera, plane_z=plane_z, wave_z=wave, frame=frame)
+
+    def _render_mechs(self, gl: GLScene, service: BattleService, selected: set[str]) -> None:
+        """机甲直绘：moving → walk 相位组，静止 → 静态网格（T4-4 两态）。"""
+        for unit in sorted(service.mechs.values(), key=lambda m: m.y):
+            entry = self._mech_meshes(unit.id)
+            if entry is None:
+                continue
+            static_mesh, walk_meshes, texture = entry
+            if texture is None:
+                continue
+            moving = getattr(unit, "move_target", None) is not None
+            if moving and walk_meshes:
+                phase = int(self._walk_clock_ms / _WALK_PHASE_MS) % WALK_PHASE_COUNT
+                mesh = walk_meshes[phase]
+            else:
+                mesh = static_mesh
+            gl.upload_mech(mesh, texture)
+            z = 0.5
+            if self._mesh is not None:
+                z = self._mesh.height_at(unit.x, unit.y) + 0.5
+            heading_deg = int(getattr(unit, "heading", 0)) * (360.0 / 16.0)
+            gl.render_mech(self._camera, (unit.x, unit.y), heading_deg=heading_deg, z=z)
+
+    def _render_particles(self, gl: GLScene) -> None:
+        """粒子 → billboard（贴地 +6px 抬升；fade_marker 贴地 +2）。"""
+        fx = self._fx
+        if fx is None:
+            return
+        pool: ParticlePool | None = getattr(fx, "pool", None)
+        if pool is None:
+            return
+        from pymc2.presentation.particles import PARTICLE_COLORS
+
+        if self._mesh is None:
+            return
+        for index in range(pool.count):
+            color = PARTICLE_COLORS.get(pool.kind[index])
+            if color is None:
+                continue
+            x, y = pool.x[index], pool.y[index]
+            lift = 2.0 if pool.kind[index] == "fade_marker" else 6.0
+            z = self._mesh.height_at(x, y) + lift
+            fade = max(0.2, pool.life[index] / max(pool.max_life[index], 1e-6))
+            rgb = tuple(channel / 255.0 for channel in color)
+            billboard = (rgb[0], rgb[1], rgb[2], fade)
+            gl.render_billboard(self._camera, (x, y, z), size_px=max(pool.size[index], 3.0), color=billboard)
+
+    def _render_fallback(self, service: BattleService) -> None:
+        """GL 不可用回退：程序化方块（可玩性保底——永不抛错口径）。"""
+        self.screen.fill((16, 25, 14))
+        scale = self.size[0] / 1280.0
+        for unit in service.mechs.values():
+            x = int(unit.x * scale)
+            y = int(unit.y * scale)
+            color = (60, 200, 90) if unit.faction.value == 0 else (200, 60, 60)
+            pygame.draw.rect(self.screen, color, (x - 12, y - 12, 24, 24))
+
+    def _render_overlays(
+        self,
+        service: BattleService,
+        cam_x: float,
+        cam_y: float,
+        drag_rect: tuple[float, float, float, float] | None,
+        selected: set[str],
+        show_hints: bool,
+        mission_id: str | None,
+        requisition_points: int | None,
+        paused: bool,
+    ) -> None:
+        """2D 叠加合成（HUD 底板/选中环/拖框/提示）→ NDC pass（GL 纹理上传）。"""
+        if self._gl is None:
+            return
+        overlay = pygame.Surface(self.size, pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 0))
+        pygame.draw.rect(overlay, _HUD_BAR, pygame.Rect(0, self.size[1] - _HUD_BAR_H, self.size[0], _HUD_BAR_H))
+        pygame.draw.rect(overlay, _HUD_TOP, pygame.Rect(0, 0, self.size[0], _HUD_TOP_H))
+        hint = f"[PyMC2 3D] {'PAUSED ' if paused else ''}{mission_id or ''} SEL:{len(selected)}"
+        self._draw_text(overlay, hint, (8, 8))
+        if requisition_points is not None:
+            self._draw_text(overlay, f"RP: {requisition_points}", (self.size[0] - 120, 8))
+        if show_hints:
+            self._draw_text(
+                overlay, "SHIFT+ARROWS rotate/tilt  WHEEL zoom  RIGHT-DRAG rotate", (8, self.size[1] - _HUD_BAR_H + 8)
+            )
+        # 选中环：单位世界位投影 → 屏幕圆（z=地面高 +0.5）
+        if self._mesh is not None:
+            for unit in service.mechs.values():
+                if unit.id not in selected:
+                    continue
+                sx, sy = self.world_to_screen(
+                    unit.x, unit.y, cam_x, cam_y, z=self._mesh.height_at(unit.x, unit.y) + 0.5
+                )
+                pygame.draw.circle(overlay, (120, 220, 120, 255), (sx, sy), 26, 2)
+        if drag_rect is not None:
+            x0, y0, x1, y1 = drag_rect
+            pygame.draw.rect(
+                overlay, (120, 220, 120, 200), pygame.Rect(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)), 2
+            )
+        self._gl.upload_hud(overlay)
+        self._gl.render_hud()
+
+    def draw_settlement_overlay(self, title: str, lines: Sequence[str]) -> None:
+        """任务结算遮罩（Renderer.draw_settlement_overlay 同语义）：半透明黑底 +
+        居中标题/摘要行 → HUD NDC pass（GL 窗口面不接纳 blit——T4-1 口径）。"""
+        gl = self._gl
+        if gl is None:
+            # 程序化回退路径：直接画 screen（无 GL 上下文，pygame 常规面）。
+            self.screen.fill((0, 0, 0))
+            return
+        overlay = pygame.Surface(self.size, pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 180))
+        self._draw_text(overlay, title, (self.size[0] // 2 - 60, self.size[1] // 2 - 40))
+        for index, line in enumerate(lines):
+            self._draw_text(overlay, line, (self.size[0] // 2 - 120, self.size[1] // 2 - 10 + index * 22))
+        gl.upload_hud(overlay)
+        gl.render_hud()
+
+    @staticmethod
+    def _draw_text(surface: pygame.Surface, text: str, pos: tuple[int, int]) -> None:
+        """HUD 文本（pygame 内建字体——CI 无系统字体环境可用）。"""
+        if not pygame.font.get_init():
+            pygame.font.init()
+        font = pygame.font.Font(None, 18)
+        surface.blit(font.render(text, True, (200, 210, 190)), pos)
+
+    def water_frame(self) -> int:
+        """水面纹理帧索引（2D water_frame 同语义测试锚）。"""
+        return int(self._water_frame_clock_ms / _WALK_PHASE_MS)
+
+    def walk_phase(self) -> int:
+        """walk 相位索引（WalkPhaseClock 换算；测试锚）。"""
+        return int(self._walk_clock_ms / _WALK_PHASE_MS) % WALK_PHASE_COUNT

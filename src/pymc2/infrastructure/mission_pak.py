@@ -127,12 +127,18 @@ class WaterParams:
 
     elevation_wu = 水面海拔（quad.cpp:459 z=Terrain::waterElevation 直源）；
     frequency/amplitude_wu = 波动画参数（mapdata.cpp:703-708：frameAngle += freq×dt、
-    frameCos = cos(angle)×amplitude）。
+    frameCos = cos(angle)×amplitude）；
+    alpha_depth_wu = 岸线 alpha 渐变深度（mapdata alphaDepth，quad.cpp:2073 三档判据）；
+    alpha_*_u8 = 三档 alpha 字节（Terrain.cpp:111-113 缺省 0x3f/0xaf/0xff，fit 可覆盖）。
     """
 
     elevation_wu: float = 0.0
     frequency: float = 4.0
     amplitude_wu: float = 10.0
+    alpha_depth_wu: float = 0.0
+    alpha_shallow_u8: int = 63
+    alpha_middle_u8: int = 175
+    alpha_deep_u8: int = 255
 
 
 @dataclass(frozen=True)
@@ -278,7 +284,8 @@ def load_mission_water(path: Path) -> WaterParams:
     """任务 .fit [Water] → WaterParams（Terrain.cpp:1343-1365 readIdFloat 口径）。
 
     键名 ``Ampliture`` 为原版拼写（Terrain.cpp:1354）；缺 [Water] 块/缺键 →
-    Terrain.cpp:107-115 静态默认（elevation=0/frequency=4.0/amplitude=10.0）。
+    Terrain.cpp:107-115 静态默认（elevation=0/frequency=4.0/amplitude=10.0；
+    alpha 三档 = Terrain.cpp:111-113 缺省 0x3f/0xaf/0xff、alphaDepth 缺省 0）。
     """
     sections = _parse_fit_sections(path.read_text(encoding="utf-8", errors="replace"))
     values = sections.get("Water", {})
@@ -286,6 +293,10 @@ def load_mission_water(path: Path) -> WaterParams:
         elevation_wu=_as_float(values.get("elevation"), 0.0),
         frequency=_as_float(values.get("frequency"), 4.0),
         amplitude_wu=_as_float(values.get("ampliture"), 10.0),
+        alpha_depth_wu=_as_float(values.get("alphadepth"), 0.0),
+        alpha_shallow_u8=_as_int(values.get("alphashallow"), 63),
+        alpha_middle_u8=_as_int(values.get("alphamiddle"), 175),
+        alpha_deep_u8=_as_int(values.get("alphadeep"), 255),
     )
 
 
@@ -340,7 +351,10 @@ def _as_int(value: str | None, default: int) -> int:
     try:
         return int(value, 0)
     except ValueError:
-        return default
+        try:
+            return int(float(value))  # fit 数值键常带浮点文本（AlphaShallow=48.0）
+        except ValueError:
+            return default
 
 
 def _as_float(value: str | None, default: float) -> float:
