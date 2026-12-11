@@ -69,8 +69,9 @@ out vec4 frag_color;
 void main() {
     vec3 normal = normalize(v_normal);
     float lambert = max(dot(normal, normalize(u_light_dir)), 0.0);
-    vec3 tex = texture(u_texture, v_uv).rgb;
-    frag_color = vec4(tex * (u_ambient + u_diffuse * lambert), 1.0);
+    vec4 tex = texture(u_texture, v_uv);
+    // alpha 透传（T5-1c-2：txm 叠加 pass 消费；SOLID pass blend 关闭时无影响）
+    frag_color = vec4(tex.rgb * (u_ambient + u_diffuse * lambert), tex.a);
 }
 """
 
@@ -261,21 +262,33 @@ class GLScene:
         water_alpha_depth_px: float = 0.0,
         water_alpha_levels: tuple[float, float, float] = (63.0 / 255.0, 175.0 / 255.0, 1.0),
         grass_continuous: bool = False,
+        atlas_surface: object | None = None,
+        uv_rects: tuple[np.ndarray | None, np.ndarray | None] | None = None,
+        road_alpha: bool = False,
     ) -> None:
-        """地形纹理 + 网格 VAO 上传（T3-1：草地/道路双纹理分批 draw——图集拼接的
-        REPEAT/CLAMP 冲突规避；每 tile UV 0..1 单纹理平铺）。
+        """地形纹理 + 网格 VAO 上传（T3-1：草地/道路双纹理分批 draw）。
 
         T3-3 水面：mesh.water_tiles 非空且 water_surfaces 提供水纹帧池 → 水面
         VAO（半透明 pass；quad.cpp:453-457 水面独立于地形纹理的 pass 口径）。
         水面平面高由 render_water(wave_z) 传入的 water_wave_z 计算值锚定。
         T4-5：water_plane_z/water_alpha_depth_px 供逐顶点三档渐变烘焙
-        （alphaDepth≤0 退化全 1.0 = 旧全局口径恒等）。"""
+        （alphaDepth≤0 退化全 1.0 = 旧全局口径恒等）。
+
+        T5-1c-2 真链：atlas_surface 提供时**道路/overlay 子集**换用 txm 图集
+        纹理（road_alpha=True → 渲染走 alpha 叠加 pass，透明区透出草地底图；
+        quad.cpp:290 直源），uv_rects = (grass_rects, road_rects) per-tile UV
+        （None = 该子集走默认/连续 UV）。"""
         grass = self.create_texture_from_surface(grass_surface)
-        road = self.create_texture_from_surface(road_surface)
+        road = self.create_texture_from_surface(atlas_surface if atlas_surface is not None else road_surface)
         program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_TERRAIN_FRAGMENT_SHADER)
-        grass_vao = self._build_tile_vao(program, mesh, road=False, grass_continuous=grass_continuous)
+        grass_rects, road_rects = uv_rects if uv_rects is not None else (None, None)
+        grass_vao = self._build_tile_vao(
+            program, mesh, road=False, grass_continuous=grass_continuous, uv_rects=grass_rects
+        )
         # 0-tile 子集跳过建 VAO（GL Buffer 不允许空——实测留痕）。
-        road_vao = self._build_tile_vao(program, mesh, road=True) if mesh.tile_count(road=True) else None
+        road_vao = (
+            self._build_tile_vao(program, mesh, road=True, uv_rects=road_rects) if mesh.tile_count(road=True) else None
+        )
         self._terrain = _TerrainBatch(
             program=program,
             grass_vao=grass_vao,
@@ -284,6 +297,7 @@ class GLScene:
             road_texture=road,
             grass_tile_count=mesh.tile_count(road=False),
             road_tile_count=mesh.tile_count(road=True),
+            road_alpha=road_alpha,
         )
         self._terrain_mesh = mesh
         self._water = self._build_water_batch(
@@ -366,15 +380,22 @@ class GLScene:
         self.ctx.disable(moderngl.BLEND)
 
     def _build_tile_vao(
-        self, program: _moderngl.Program, mesh: TerrainMesh, *, road: bool, grass_continuous: bool = False
+        self,
+        program: _moderngl.Program,
+        mesh: TerrainMesh,
+        *,
+        road: bool,
+        grass_continuous: bool = False,
+        uv_rects: np.ndarray | None = None,
     ) -> _moderngl.VertexArray:
         """单纹理 tile 集 VAO（road=True 取道路 tile 子集；顶点数据网格级共享）。
 
         grass_continuous（T5-1b）：草地走整图连续 UV（uv_per_tile=0.125——每 8
-        tile 重复一次大图）；道路保持每 tile 平铺（cement 单块纹理）。"""
+        tile 重复一次大图）；道路保持每 tile 平铺（cement 单块纹理）；
+        uv_rects（T5-1c-2 图集链）优先级最高。"""
         positions = mesh.quad_positions(road=road)
         normals = mesh.quad_normals(road=road)
-        uvs = mesh.quad_uvs(road=road, continuous=grass_continuous and not road)
+        uvs = mesh.quad_uvs(road=road, continuous=grass_continuous and not road, uv_rects=uv_rects)
         # 本版 moderngl 的 _vertex_array 不自动包装 numpy 数组（实测 AttributeError.mglo）
         # → 顶点/索引统一显式建 Buffer。
         vao = self.ctx.vertex_array(
@@ -720,8 +741,35 @@ class GLScene:
         batch.grass_texture.use(0)
         batch.grass_vao.render(self.ctx.TRIANGLES, vertices=batch.grass_tile_count * 6)
         if batch.road_vao is not None:  # 0-tile 道路子集（无道路任务图）跳过
+            if batch.road_alpha:
+                # 真链 txm 叠加 pass（T5-1c-2）：alpha0 区透出草地底图；不写深度
+                # （半透明 overlay 不占 z——与水面 pass 同口径，quad.cpp:290）。
+                # 同深度草地已写 z → LEQUAL 允许共面叠加（默认 LESS 会整块剔除）。
+                # 光照 = 原色直出（u_ambient=1/diffuse=0）：官方 terrain 明暗来自
+                # pak prelight 顶点色（后波接）；沿用草地 1.8× 系数会把官方浅灰
+                # 水泥砖 clamp 成白块（实测留痕）。
+                self.ctx.depth_func = "<="  # type: ignore[assignment]  # moderngl str 口径
+                self.ctx.depth_mask = False  # type: ignore[attr-defined]  # moderngl stub 缺声明
+                self.ctx.enable(moderngl.BLEND)
+                self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
+                u_ambient = batch.program["u_ambient"]
+                assert isinstance(u_ambient, moderngl.Uniform)
+                u_ambient.value = 1.0
+                u_diffuse = batch.program["u_diffuse"]
+                assert isinstance(u_diffuse, moderngl.Uniform)
+                u_diffuse.value = 0.0
             batch.road_texture.use(0)
             batch.road_vao.render(self.ctx.TRIANGLES, vertices=batch.road_tile_count * 6)
+            if batch.road_alpha:
+                self.ctx.disable(moderngl.BLEND)
+                self.ctx.depth_mask = True  # type: ignore[attr-defined]  # moderngl stub 缺声明
+                self.ctx.depth_func = "<"  # type: ignore[assignment]  # moderngl str 口径
+                u_ambient = batch.program["u_ambient"]
+                assert isinstance(u_ambient, moderngl.Uniform)
+                u_ambient.value = TERRAIN_AMBIENT
+                u_diffuse = batch.program["u_diffuse"]
+                assert isinstance(u_diffuse, moderngl.Uniform)
+                u_diffuse.value = TERRAIN_DIFFUSE
 
     def render_frame(self) -> None:
         """T3-0 清屏帧（T3-1 起挂载相机/地形管线；耗时钉 <16ms/帧 @60fps 预算）。
@@ -758,11 +806,15 @@ class TerrainMesh:
         road_tiles: frozenset[tuple[int, int]] | None,
         tiles: int,
         water_tiles: frozenset[tuple[int, int]] | None = None,
+        base_covers_all: bool = False,
     ) -> None:
         self.heights = heights  # (tiles+1, tiles+1) 角点顶点世界高（px）
         self.road_tiles = road_tiles if road_tiles is not None else frozenset()
         self.water_tiles = water_tiles if water_tiles is not None else frozenset()
         self.tiles = tiles
+        # T5-1c-2：真链 overlay pass 时底图铺满全部 tile（road 子集不再从
+        # grass pass 排除——txm alpha0 透明区透出草地而非清屏色）。
+        self.base_covers_all = base_covers_all
 
     @classmethod
     def from_elevation(
@@ -803,6 +855,7 @@ class TerrainMesh:
         vertices_wu: np.ndarray,
         road_tiles: frozenset[tuple[int, int]] | None = None,
         water_tiles: frozenset[tuple[int, int]] | None = None,
+        base_covers_all: bool = False,
     ) -> TerrainMesh:
         """连续 f32 世界高网格 → 渲染网格（**源码机制**：quad 顶点 z = elevation
         f32 直读，无量化/平滑——tgl/Terrain 顶点高程口径）。
@@ -812,7 +865,7 @@ class TerrainMesh:
         是 2D 逻辑层决策，3D 渲染层不经过（观感 = 原版连续起伏）。"""
         heights = np.asarray(vertices_wu, dtype=np.float32) * WU_TO_PX
         tiles = int(heights.shape[0] - 1)
-        return cls(heights, road_tiles, tiles, water_tiles)
+        return cls(heights, road_tiles, tiles, water_tiles, base_covers_all)
 
     def vertex_height(self, corner_x: int, corner_y: int) -> float:
         """角点顶点世界高（px）。"""
@@ -831,7 +884,12 @@ class TerrainMesh:
         return h00 * (1 - fx) * (1 - fy) + h10 * fx * (1 - fy) + h01 * (1 - fx) * fy + h11 * fx * fy
 
     def _tile_mask(self, road: bool) -> np.ndarray:
-        """道路/草地 tile 布尔掩码（quad 子集划分；road_tiles 注入集）。"""
+        """道路/草地 tile 布尔掩码（quad 子集划分；road_tiles 注入集）。
+
+        base_covers_all（T5-1c-2）：grass 子集 = 全部 tile（overlay 透明区透
+        草地底图；road 子集划分保持——overlay pass 只画 cement/overlay tile）。"""
+        if not road and self.base_covers_all:
+            return np.ones((self.tiles, self.tiles), dtype=bool)
         mask = np.zeros((self.tiles, self.tiles), dtype=bool)
         for row in range(self.tiles):
             for col in range(self.tiles):
@@ -876,14 +934,28 @@ class TerrainMesh:
         n11 = normals[rows + 1, cols + 1]
         return np.concatenate([n00, n10, n01, n11], axis=0).astype(np.float32)
 
-    def quad_uvs(self, *, road: bool, continuous: bool = False, uv_per_tile: float = 0.125) -> np.ndarray:
+    def quad_uvs(
+        self,
+        *,
+        road: bool,
+        continuous: bool = False,
+        uv_per_tile: float = 0.125,
+        uv_rects: np.ndarray | None = None,
+    ) -> np.ndarray:
         """tile UV：默认每 tile 0..1 平铺（旧口径恒等）；continuous=True → 全局
         连续 UV（T5-1b：相邻 tile 共享边界 UV + REPEAT 平铺——拼缝从 tiles² 量级
         降到大图重复次数量级，观感对齐原版大区块连续纹理；uv_per_tile = 每 tile
-        占纹理的 UV 步长，0.125 = 每 8 tile 重复一次）。"""
+        占纹理的 UV 步长，0.125 = 每 8 tile 重复一次）；uv_rects = (count, 4)
+        per-tile (u0,v0,u1,v1) 矩形（T5-1c-2 图集链，行序对齐 _quad_corners
+        nonzero 序）。"""
         _rows, _cols, _corners = self._quad_corners(road)
         rows, cols = np.nonzero(self._tile_mask(road))
-        if continuous:
+        if uv_rects is not None:
+            rects = np.asarray(uv_rects, dtype=np.float32)
+            if len(rects) != len(rows):
+                raise ValueError(f"uv_rects {len(rects)} != tile count {len(rows)}")
+            u0, v0, u1, v1 = (rects[:, i] for i in range(4))
+        elif continuous:
             u0 = cols.astype(np.float32) * uv_per_tile
             v0 = rows.astype(np.float32) * uv_per_tile
             step = np.float32(uv_per_tile)
@@ -1008,6 +1080,7 @@ class _TerrainBatch:
         road_texture: _moderngl.Texture,
         grass_tile_count: int,
         road_tile_count: int,
+        road_alpha: bool = False,
     ) -> None:
         self.program = program
         self.grass_vao = grass_vao
@@ -1016,6 +1089,9 @@ class _TerrainBatch:
         self.road_texture = road_texture
         self.grass_tile_count = grass_tile_count
         self.road_tile_count = road_tile_count
+        # T5-1c-2：真链 txm 叠加 pass（alpha0 = 野外区透出底图——quad.cpp:290
+        # MC2_DRAWALPHA 口径）；False = 旧道路单纹理 SOLID 平铺。
+        self.road_alpha = road_alpha
 
 
 class _MechBatch:

@@ -123,6 +123,19 @@ def parse_txm(path: Path) -> bytes:
     return pixels
 
 
+def txm_filename(type_info: int, overlay: int) -> str:
+    """官方 txm 文件名（TerrTxm.cpp:1116/1318 直源）：``%08d.%08d.txm``。
+
+    typeInfo = quad 四角 terrainType 打包 u32（mapdata.cpp:228-231 calcTransitions：
+    v1 + v2<<8 + v3<<16 + v4<<24）；overlay = textureData 高 16 位（65535 = 无）。"""
+    return f"{type_info:08d}.{overlay:08d}.txm"
+
+
+def decode_txm_file(path: Path) -> bytes:
+    """按 (typeInfo, overlay) 命中的 .txm 文件 → 64×64 RGBA 像素。"""
+    return parse_txm(path)
+
+
 def load_texture_list(lst_path: Path) -> tuple[str, ...]:
     """任务 .lst（null 分隔文件名序列，TerrTxm.cpp:77 readString 口径）→ 文件名元组。"""
     return tuple(
@@ -141,11 +154,22 @@ def decode_tile(lst_path: Path, textures_dir: Path, index: int) -> bytes:
 
 
 def pixels_to_surface(pixels: bytes):
-    """RGBA 像素 → pygame Surface（GL 纹理上传消费；延迟导入防测试环境依赖）。"""
+    """RGBA 像素 → pygame Surface（GL 纹理上传消费；延迟导入防测试环境依赖）。
+
+    字节序钉：txm 像素 dword = GOS 原生 BGRA（textureFromMemoryAlpha 口径，
+    x86 LE 内存序 B,G,R,A）→ frombytes 按 BGRA 解释再转 straight RGBA。"""
     import pygame
 
-    surface = pygame.image.frombytes(pixels, (TXM_TILE_PX, TXM_TILE_PX), "RGBA")
+    surface = pygame.image.frombytes(pixels, (TXM_TILE_PX, TXM_TILE_PX), "BGRA")
     return surface.convert_alpha()
+
+
+def pixels_to_surface_from_bytes(data: bytes):
+    """.txm 原始字节流 → 解压 → Surface（尺寸不符抛 TxmParseError）。"""
+    pixels = lz_decomp(data)
+    if len(pixels) != TXM_PIXEL_BYTES:
+        raise TxmParseError(f"decompressed {len(pixels)} B, expected {TXM_PIXEL_BYTES}")
+    return pixels_to_surface(pixels)
 
 
 def overlay_index(texture_data: int) -> int:

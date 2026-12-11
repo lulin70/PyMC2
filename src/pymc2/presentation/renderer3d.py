@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
     from pymc2.domain.elevation import ElevationGrid
-    from pymc2.infrastructure.mc2_assets import MC2AssetPack
+    from pymc2.infrastructure.mc2_assets import MC2AssetPack, TerrainAtlas
     from pymc2.infrastructure.mission_pak import MissionTerrain, WaterParams
     from pymc2.presentation.particles import FXDirector, ParticlePool
     from pymc2.services.battle_service import BattleService
@@ -70,6 +70,7 @@ class Renderer3D:
     size: tuple[int, int] = field(init=False)
     sensor_radius_tiles: int = 6  # 2.28 雷达三态（HUD 呈现口径；main 直赋）
     fall_enabled: bool = False  # 2.20 Fall 倒地（v1 存储即接口——domain falling 态接线留痕）
+    terrain_atlas_active: bool = False  # T5-1c-2：per-quad 真链图集是否接管地形纹理
 
     def __post_init__(self) -> None:
         import pygame as _pygame
@@ -87,6 +88,8 @@ class Renderer3D:
         self._decorations: tuple = ()
         # bake 缓存：stem → (静态网格, walk 相位组 | None)；None = 资产缺失负缓存
         self._mech_cache: dict[str, tuple[MechMesh3D, list[MechMesh3D] | None, object] | None] = {}
+        # T5-1c-2 真链图集（_ensure_mesh 建档；_upload_terrain 消费）
+        self._terrain_atlas: TerrainAtlas | None = None
         self._water_tiles: frozenset[tuple[int, int]] = (
             water_tiles_from_grid(self.mission_terrain.terrain) if self.mission_terrain is not None else frozenset()
         )
@@ -246,9 +249,16 @@ class Renderer3D:
         )
 
     def _ensure_mesh(self, service: BattleService | None = None) -> None:
-        """地形网格惰性构建（mission_terrain pak f32 网格优先，否则逻辑网格）。"""
+        """地形网格惰性构建（mission_terrain pak f32 网格优先，否则逻辑网格）。
+
+        T5-1c-2：pak 网格路径先建真链图集（cement/overlay 键）→ overlay tile
+        集平移进裁剪窗作 road 子集（alpha 叠加 pass；quad.cpp:275-291 直源）。"""
         if self._mesh_built:
             return
+        atlas = None
+        if self.asset_pack is not None and self.mission_terrain is not None:
+            atlas = self.asset_pack.mission_terrain_atlas(self.mission_terrain)
+        self._terrain_atlas = atlas
         if self.mission_terrain is not None:
             grid = self.mission_terrain.terrain
             crop_row, crop_col = self.mission_crop
@@ -261,13 +271,26 @@ class Renderer3D:
                     tr = min(crop_row + row, rows_total - 1)
                     tc = min(crop_col + col, cols_total - 1)
                     vertices[row, col] = grid.tiles[tr][tc].elevation
-            # 水域 tile 平移进裁剪窗坐标系（窗外丢弃——逻辑层不可达）。
+            # 水域/overlay tile 平移进裁剪窗坐标系（窗外丢弃——逻辑层不可达）。
+            # mesh 子集约定 = (col, row)（_tile_mask/_water_mask 直源）。
             window_water = frozenset(
-                (r - crop_row, c - crop_col)
+                (c - crop_col, r - crop_row)
                 for r, c in self._water_tiles
                 if 0 <= r - crop_row < side and 0 <= c - crop_col < side
             )
-            self._mesh = TerrainMesh.from_world_heights(vertices, water_tiles=window_water)
+            window_overlay: frozenset[tuple[int, int]] = frozenset()
+            if atlas is not None:
+                window_overlay = (
+                    frozenset(
+                        (c - crop_col, r - crop_row)
+                        for r, c in atlas.overlay_tiles
+                        if 0 <= r - crop_row < side and 0 <= c - crop_col < side
+                    )
+                    - window_water
+                )
+            self._mesh = TerrainMesh.from_world_heights(
+                vertices, road_tiles=window_overlay, water_tiles=window_water, base_covers_all=atlas is not None
+            )
         elif self.elevation is not None:
             self._mesh = TerrainMesh.from_elevation(self.elevation, water_tiles=self._water_tiles)
         elif service is not None and getattr(service, "elevation", None) is not None:
@@ -277,7 +300,11 @@ class Renderer3D:
         self._upload_terrain()
 
     def _upload_terrain(self) -> None:
-        """纹理 + 网格上传（mission_terrain 水域 + fit 参数 + T4-5 渐变）。"""
+        """纹理 + 网格上传（mission_terrain 水域 + fit 参数 + T4-5 渐变）。
+
+        T5-1c-2 真链：底 pass = biome 整图连续 UV（官方 terrainTextures2
+        colormap 路线的现役近似）；overlay pass = cement/overlay txm 图集
+        alpha 叠加（_ensure_mesh 已缓存 self._terrain_atlas）。"""
         gl = self._gl
         mesh = self._mesh
         if gl is None or mesh is None:
@@ -286,16 +313,61 @@ class Renderer3D:
         plane = self._water_plane_z()
         depth_px = self._water_alpha_depth_px()
         levels = self._water_alpha_levels()
-        gl.upload_terrain(
-            mesh,
-            grass,
-            road,
-            water_surfaces=water_frames,
-            water_plane_z=plane,
-            water_alpha_depth_px=depth_px,
-            water_alpha_levels=levels,
-            grass_continuous=True,
-        )
+        atlas = self._terrain_atlas
+        if atlas is not None and mesh.tile_count(road=True):
+            self.terrain_atlas_active = True
+            gl.upload_terrain(
+                mesh,
+                grass,
+                road,
+                water_surfaces=water_frames,
+                water_plane_z=plane,
+                water_alpha_depth_px=depth_px,
+                water_alpha_levels=levels,
+                grass_continuous=True,
+                atlas_surface=atlas.surface,
+                uv_rects=(None, self._atlas_uv_rects(atlas)),
+                road_alpha=True,
+            )
+        else:
+            gl.upload_terrain(
+                mesh,
+                grass,
+                road,
+                water_surfaces=water_frames,
+                water_plane_z=plane,
+                water_alpha_depth_px=depth_px,
+                water_alpha_levels=levels,
+                grass_continuous=True,
+            )
+
+    def _atlas_uv_rects(self, atlas: TerrainAtlas) -> np.ndarray:
+        """mesh overlay tile 序（road=True 子集）→ per-tile 图集 UV 矩形。
+
+        pak 顶点（crop 平移钳制同 _ensure_mesh）→ 四角 terrainType 打包
+        typeInfo + v1 overlay → atlas.uv_by_key 直查（构建器保证全键命中）。"""
+        assert self.mission_terrain is not None and self._mesh is not None
+        grid = self.mission_terrain.terrain
+        crop_row, crop_col = self.mission_crop
+        rows_total, cols_total = len(grid.tiles), len(grid.tiles[0])
+        rows, cols = np.nonzero(self._mesh._tile_mask(road=True))  # noqa: SLF001 — 同模块渲染层内聚
+        rects = np.empty((len(rows), 4), dtype=np.float32)
+        for index, (row, col) in enumerate(zip(rows.tolist(), cols.tolist(), strict=True)):
+            tr = min(crop_row + row, rows_total - 1)
+            tc = min(crop_col + col, cols_total - 1)
+            br = min(crop_row + row + 1, rows_total - 1)
+            bc = min(crop_col + col + 1, cols_total - 1)
+            v1, v2 = grid.tiles[tr][tc], grid.tiles[tr][bc]
+            v3, v4 = grid.tiles[br][bc], grid.tiles[br][tc]
+            type_info = (
+                (v1.terrain_type or 0)
+                + ((v2.terrain_type or 0) << 8)
+                + ((v3.terrain_type or 0) << 16)
+                + ((v4.terrain_type or 0) << 24)
+            )
+            overlay = (v1.texture_id >> 16) & 0xFFFF if v1.texture_id is not None else 0xFFFF
+            rects[index] = atlas.uv_by_key[(type_info, overlay)]
+        return rects
 
     def _terrain_textures(self) -> tuple[object, object, tuple[object, ...]]:
         """地块纹理源：官方 biome/64 族（资产包）→ 程序化纯色回退。"""

@@ -376,3 +376,73 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     = 源码 end−3 语义（末 3 字节内允许 dword 越界读，Python ljust 补 0）。
     基线 1270（1262 + 8），四门禁全绿；T5-2 阴影 / T5-3 对象 billboard 留
     下一步。
+* 2026-12-11 T5-1c 资产突破（用户质询「不是已经下载了吗？」→ 复检 ~/Downloads）：
+  * **RIP zip 残片 = FastFile 归档**（magic 0xCADDECAF；格式实证破译：8 B 头
+    magic+numFiles + N×266 B entry{offset, csize, usize, crc, name[250]}，
+    entry 内 zlib 流；5 个下载残片全缺 central directory，逐 local header
+    扫描提取）：art.fst / misc.fst / mission.fst 完整 + textures.fst 恢复
+    58,282,888 B / 90,228,307 B——**5351 项全部提取成功、零失败**；
+  * **纹理资产全景落地**（~/.pymc2/mc2-assets/Data/Textures，零入库）：
+    **txm 4055 个**（全部 16384 B 完整）+ lst 35 个 + Textures 根 tga 575 +
+    64/ 11 tga + 64mask/ 126 + 64overlays/ 475 + Defaults/ 27 + Random_Maps/
+    5 jpg；mission.fst 提取 mc2_m04.fit（93,755 B）+ mc2_m04.pak（420,057 B）
+    → Data/Missions/；
+  * **lst 全景勘误（纠正 T5-1 考证）**：35 lst = mc2_01..24.lst **共享库分卷**
+    （100..617 项）+ **mc2_m01..m10.lst 任务库** + tut_03/05.lst；此前把共享
+    mc2_04.lst（283 项）误当 m04 任务清单——真任务清单 = **mc2_m04.lst（54 项）**；
+  * **解码器真资产验证**：35 lst 全量 5,937 tile 解码 **0 失败**；mc2_m04.lst
+    54 tile 蒙太奇目检 = 城镇水泥砖 + 道路覆盖（弯道/直道/十字，alpha 形状
+    蒙版完好）——观感正确；
+  * **pak 实测索引**（mc2_m04.pak terrain textureData）：高频 base = 18
+    （0xFFFF0012，13,080 tile）、34、233+overlay 270、237+overlay 271、
+    2755（低频）；textures.fit（textures.fst 内）= 纹理集定义（MaxTerrain-
+    Textures=3000 / Types=255 / Overlays=17 / Details=2 / Transitions=2000；
+    TerrainType0 = water_ocean、Type10 = cement_1）；官方加载链：Terrain.cpp:405
+    init("textures", pakFileStem) → textures.fit TerrainType 序 initTexture
+    （Data/Textures/64/<TerrainName>.tga × 4 mip 各占 1 槽，TerrainId 同
+    Type0 的走 16×16 空槽）→ Overlay/Detail 续编 → transitions 运行时
+    combineTxm（2755 落 transitions 区，583 进）；
+  * **待解**（T5-1c 接线前最后一次考证）：base 18/34/233/237 按官方序模拟落
+    Undefined 类型（无 TGA）——texconv.cpp txmToTileLookup 表提示 txm 命名
+    第一段可能为 hash/槽位复合值，索引→txm 文件映射未闭合；下段会话用
+    mc2_m04.lst 54 项文件名第一段数值与 pak base 索引做数值取证收口；
+  * 官方链考证新证据留痕：TerrTxm.cpp:77 lst 仅作 quickLoad 存在性检查
+    （magic list）；mcTextureManager::loadTexture（txmmgr.cpp:1189）按
+    TGA 全路径直载 + 节点缓存；数据区块文件表结构写进本节备移植 fst.py。
+* 2026-12-11 T5-1c-2 per-quad 真链纹理接线（用户指令「继续推进源码资源使用，
+  再次用截图验证」）：
+  * **索引语义最终收口（决定性源码）**：txm 文件名 = ``%08d.%08d.txm`` %
+    **(typeInfo, overlayInfo)**（TerrTxm.cpp:1116/1318 createTransition 直源）；
+    typeInfo = quad 四角 terrainType 打包 u32（mapdata.cpp:228-231 calcTransitions：
+    v1 + v2<<8 + v3<<16 + v4<<24）；overlay = textureData 高 16 位。pak 里
+    textureData 低 16 位（18/34/233…）= 官方 calcTransitions 运行后的 textures[]
+    槽位号，**不可反推源纹理；正确键 = (typeInfo, overlay)**。m04 数值取证：
+    quad typeInfo 34/35 直接命中 mc2_m04.lst 文件名第一段（唯一 miss =
+    0x02020202 纯 Undefined 纯色 → 官方走 64/undefined.tga 路径不生成 txm）；
+  * **官方渲染分路（quad.cpp:248+ terrainTextures2 新路径直源）**：野外 quad =
+    colormap 大图单 pass（≈T5-1b biome 连续 UV，本波继续当底图）；纯 cement
+    同型 quad = ``<typeInfo>.00065535.txm`` / ``64/<TerrainName>.tga`` SOLID
+    单纹理；cement+overlay quad = 底图 + txm **alpha 叠加双 pass**
+    （quad.cpp:275-291）。txm = 官方预编译完整合成（createTransition：
+    combineTxm 地形 mask 混合 + combineOverlayTxm overlay 烘进，
+    textureFromMemoryAlpha → alpha0 区 = 野外）；
+  * **实现**（mc2_assets.mission_terrain_atlas + renderer3d 双 pass）：
+    TerrainAtlas（surface + uv_by_key + overlay_tiles，64px 网格拼图 + 半纹素
+    内缩 UV）；atlas 键 = cement∪overlay quad（纯野外键排除——底图职责）；
+    renderer3d._ensure_mesh 先建 atlas → overlay tile 集平移进裁剪窗（**mesh
+    子集约定 = (col, row)**——转置 bug 实测留痕：水域/道路集错位）；
+    scene3d.upload_terrain 加 atlas_surface/uv_rects/road_alpha；render_terrain
+    overlay pass = blend + depth_mask off + **LEQUAL**（同深度草地共面叠加，
+    默认 LESS 整块剔除——实测留痕）+ 原色直出（u_ambient=1/diffuse=0——沿用
+    草地 1.8× 系数会把浅灰水泥砖 clamp 成白块，实测留痕）；
+    TerrainMesh.base_covers_all（底图铺满全部 tile——否则 txm 透明区透清屏色）；
+  * **坑三连（全实测）**：① Shared Source undefined.tga = 洋红占位图
+    （_is_magenta_placeholder → biome 草地帧兜底）；② txm 像素 dword = GOS
+    原生 **BGRA**（x86 LE）——按 RGBA 解读会 R/B 互换 + alpha 错位
+    （frombytes "BGRA" 直源）；③ 地形 shader alpha 恒 1 → 透传纹理 alpha。
+    RIP 版 64/undefined.tga 在 textures.fst 截断区未获取（真 undefined 内容
+    待完整 ISO）；
+  * 单测 +9（test_terrain_atlas：txm 文件名钉/洋红检测/合成 pack 全链——
+    LZW 位流回写 txm + 键筛选 + 严格回退 + 真资产 56 键全命中钉）；
+    e2e +2（test_t51_true3d_txm_e2e：atlas 旗标 + 城镇非草地像素断言 +
+    水面共存；截图 uat_t51 人工终审 = 草地 + 官方水泥平台/道路纹理）。

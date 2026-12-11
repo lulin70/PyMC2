@@ -52,11 +52,13 @@ Data/TGL、Data/Art、Data/Textures 五个子目录，仓库根的 .git 等元�
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pygame
 from PIL import Image
@@ -69,6 +71,9 @@ from pymc2.infrastructure.mesh_render import (
     nearest_heading_frame,
     render_heading_frames,
 )
+
+if TYPE_CHECKING:
+    from pymc2.infrastructure.mission_pak import MissionTerrain
 
 # 扫描目录（相对 Data/）：256 精灵优先于 128（同 stem 保留先命中者），Art 立绘兜底；
 # Textures/64 地面基础纹理 + Textures/Defaults 缺省水面族 + Textures/Random_Maps
@@ -208,6 +213,19 @@ class ButtonLayout:
     dropteam_origin: tuple[int, int] | None
     dropteam_stride: int
     compalette_top_pos: tuple[int, int] | None
+
+
+@dataclass(frozen=True)
+class TerrainAtlas:
+    """cement/overlay 真链图集（T5-1c-2）：64px txm 网格拼合 + 键→UV 半纹素内缩矩形。
+
+    键 = (typeInfo, overlay)（官方 calcTransitions 直源）；uv 矩形 4 元组 =
+    (u0, v0, u1, v1)；overlay_tiles = 入集 tile 坐标集（渲染层 alpha 叠加
+    pass 子集，quad.cpp isCement/isAlpha 直源）。"""
+
+    surface: pygame.Surface
+    uv_by_key: dict[tuple[int, int], tuple[float, float, float, float]]
+    overlay_tiles: frozenset[tuple[int, int]]
 
 
 def parse_fit_sections(text: str) -> dict[str, dict[str, int | str]]:
@@ -358,6 +376,16 @@ def ground_family(stem: str) -> str | None:
     if key.startswith(LEGACY_GROUND_PREFIX):
         return LEGACY_GROUND_PREFIX
     return None
+
+
+def _is_magenta_placeholder(surface: pygame.Surface) -> bool:
+    """官方洋红色键占位检测（Shared Source undefined.tga 现状 = 全幅 255,0,255）。
+
+    中心 2×2 取样（64px 基础纹理尺寸固定，取样点避开边缘噪声）。"""
+    width, height = surface.get_size()
+    cx, cy = width // 2, height // 2
+    samples = [surface.get_at((cx + dx, cy + dy))[:3] for dx in (-1, 0) for dy in (-1, 0)]
+    return all(r == 255 and g == 0 and b == 255 for r, g, b in samples)
 
 
 def _derive_biome_frames(path: Path) -> tuple[pygame.Surface, ...]:
@@ -613,11 +641,10 @@ class MC2AssetPack:
         return sprite
 
     def load_terrain_txm(self, lst_path: Path) -> dict[int, pygame.Surface]:
-        """任务 .lst → {Base TXM 索引: 64×64 Surface}（T5-1c 真链；txm 缺失项跳过）。
+        """.lst 清单 → {索引: 64×64 Surface}（txm 缺失项跳过；T5-1 落地接口）。
 
-        现状裁决：Shared Source release base tile 纹理全网缺失（m04 引 283、公开
-        渠道仅 3 且零使用）——返回空表时调用方回退 biome 连续 UV（T5-1b）；
-        完整 ISO 到位后本表非空即启用真链（textureData 低 16 位直源索引）。"""
+        T5-1c-2 起官方链主消费方为 :meth:`mission_terrain_atlas`（per-quad 键直查
+        txm 文件，lst 仅存档清单索引用途）。"""
         from pymc2.infrastructure.txm import TxmParseError, decode_tile, load_texture_list, pixels_to_surface
 
         tiles: dict[int, pygame.Surface] = {}
@@ -627,6 +654,107 @@ class MC2AssetPack:
             except (TxmParseError, FileNotFoundError, OSError):
                 continue  # 缺失 txm 跳过（覆盖判定由调用方按 len(tiles)/len(lst) 做）
         return tiles
+
+    def load_texture_types(self) -> dict[int, tuple[str, int]]:
+        """textures.fit → {TerrainType 块索引: (TerrainName, TerrainPriority)}。
+
+        setTexture/createTransition 以 types[角型字节] 查名与优先级（TerrTxm.cpp
+        :1356-1226 直源）；textures.fit 缺失 → 空表（调用方回退）。"""
+        fit_path = self.root / "Data" / "Textures" / "textures.fit"
+        if not fit_path.is_file():
+            return {}
+        sections = parse_fit_sections(fit_path.read_text(errors="replace"))
+        types: dict[int, tuple[str, int]] = {}
+        for name, section in sections.items():
+            match = re.fullmatch(r"TerrainType(\d+)", name)
+            if match is None:
+                continue
+            block = int(match.group(1))
+            terrain_name = section.get("TerrainName")
+            priority = section.get("TerrainPriority")
+            if isinstance(terrain_name, str):
+                types[block] = (terrain_name, priority if isinstance(priority, int) else 0)
+        return types
+
+    def mission_terrain_atlas(self, terrain: MissionTerrain) -> TerrainAtlas | None:
+        """pak 纹理链 → cement/overlay 真链图集（T5-1c-2；官方 quad.cpp:248+ 直源）。
+
+        官方 terrainTextures2 渲染分三路（quad.cpp:257-301）：野外 quad = colormap
+        大图单 pass（≈biome 连续 UV 路线，T5-1b 已复现）；纯 cement quad =
+        ``<typeInfo>.00065535.txm`` 单 pass；cement+overlay quad = 底图 + txm
+        alpha 叠加双 pass。txm = 官方预编译完整合成（createTransition：combineTxm
+        地形混合 + combineOverlayTxm 道路图形，alpha0 = 野外区）。
+
+        本图集只收 **cement/overlay 键**（quad.cpp isCement/isAlpha 路径）：
+        键 = (typeInfo, overlay)，typeInfo = 四角 terrainType 打包 u32
+        （mapdata.cpp:228-231）；quad 入集条件 = 四角含 cement 型（textures.fit
+        TerrainName 前缀 cement）或 overlay != 0xFFFF（水域 tile 剔除——水面
+        pass 已有独立渲染）。返回 overlay_tiles 供渲染层划分叠加 pass 子集。
+
+        任一入选键 txm 缺失 → None（调用方整体回退 biome 路线，观感不劣化）。"""
+        grid = terrain.terrain
+        rows_total, cols_total = len(grid.tiles), len(grid.tiles[0]) if grid.tiles else 0
+        if rows_total < 2 or cols_total < 2:
+            return None
+        types = self.load_texture_types()
+        if not types:
+            return None
+        cement_types = {block for block, (name, _prio) in types.items() if name.lower().startswith("cement")}
+
+        from pymc2.infrastructure.txm import TXM_TILE_PX, TxmParseError, pixels_to_surface_from_bytes, txm_filename
+
+        tex_dir = self.root / "Data" / "Textures"
+        keys: set[tuple[int, int]] = set()
+        overlay_tiles: set[tuple[int, int]] = set()
+        for row in range(rows_total - 1):
+            line_a, line_b = grid.tiles[row], grid.tiles[row + 1]
+            for col in range(cols_total - 1):
+                v1, v2 = line_a[col], line_a[col + 1]
+                v3, v4 = line_b[col + 1], line_b[col]
+                corner_types = (v1.terrain_type or 0, v2.terrain_type or 0, v3.terrain_type or 0, v4.terrain_type or 0)
+                type_info = corner_types[0] + (corner_types[1] << 8) + (corner_types[2] << 16) + (corner_types[3] << 24)
+                overlay = (v1.texture_id >> 16) & 0xFFFF if v1.texture_id is not None else 0xFFFF
+                if v1.water:
+                    continue  # 水域 tile → 水面 pass（quad.cpp waterHandle 独立口径）
+                if overlay == 0xFFFF and not cement_types.intersection(corner_types):
+                    continue  # 纯野外 quad → base pass（biome 连续 UV，非本图集职责）
+                keys.add((type_info, overlay))
+                overlay_tiles.add((row, col))
+        if not keys:
+            return None
+        surfaces: dict[tuple[int, int], pygame.Surface] = {}
+        for key in sorted(keys):
+            type_info, overlay = key
+            corners = (type_info & 0xFF, (type_info >> 8) & 0xFF, (type_info >> 16) & 0xFF, (type_info >> 24) & 0xFF)
+            if overlay == 0xFFFF and corners[0] == corners[1] == corners[2] == corners[3]:
+                # 纯 cement 同型 quad（quad.cpp:293-300 SOLID 路径）：官方直接用
+                # 64/<TerrainName>.tga 基础纹理（setTexture:1366-1384 baseTXMIndex 直源）。
+                surface = self._ground_tiles.get(types[corners[0]][0].lower())
+            else:
+                try:
+                    surface = pixels_to_surface_from_bytes((tex_dir / txm_filename(type_info, overlay)).read_bytes())
+                except (TxmParseError, FileNotFoundError, OSError):
+                    surface = None
+            if surface is None:
+                return None  # 任一入选键缺块 → 整体回退（半渲染比全程序化更差——实测留痕）
+            surfaces[key] = surface
+
+        columns = max(1, math.ceil(math.sqrt(len(keys))))
+        grid_rows = math.ceil(len(keys) / columns)
+        atlas = pygame.Surface((columns * TXM_TILE_PX, grid_rows * TXM_TILE_PX), pygame.SRCALPHA)
+        uv_by_key: dict[tuple[int, int], tuple[float, float, float, float]] = {}
+        for index, key in enumerate(sorted(keys)):
+            gx, gy = (index % columns) * TXM_TILE_PX, (index // columns) * TXM_TILE_PX
+            atlas.blit(surfaces[key], (gx, gy))
+            # 半纹素内缩防图集渗色（NEAREST/线性滤波共用口径）
+            width, height = atlas.get_size()
+            uv_by_key[key] = (
+                (gx + 0.5) / width,
+                (gy + 0.5) / height,
+                (gx + TXM_TILE_PX - 0.5) / width,
+                (gy + TXM_TILE_PX - 0.5) / height,
+            )
+        return TerrainAtlas(surface=atlas, uv_by_key=uv_by_key, overlay_tiles=frozenset(overlay_tiles))
 
     def mech_ase_stem(self, chassis_kind: str) -> str | None:
         """chassis id → .ase stem（renderer3d bake 链消费）：候选链逐个查 ASE
