@@ -612,6 +612,22 @@ class MC2AssetPack:
         self._resolve_cache[cache_key] = sprite
         return sprite
 
+    def load_terrain_txm(self, lst_path: Path) -> dict[int, pygame.Surface]:
+        """任务 .lst → {Base TXM 索引: 64×64 Surface}（T5-1c 真链；txm 缺失项跳过）。
+
+        现状裁决：Shared Source release base tile 纹理全网缺失（m04 引 283、公开
+        渠道仅 3 且零使用）——返回空表时调用方回退 biome 连续 UV（T5-1b）；
+        完整 ISO 到位后本表非空即启用真链（textureData 低 16 位直源索引）。"""
+        from pymc2.infrastructure.txm import TxmParseError, decode_tile, load_texture_list, pixels_to_surface
+
+        tiles: dict[int, pygame.Surface] = {}
+        for index in range(len(load_texture_list(lst_path))):
+            try:
+                tiles[index] = pixels_to_surface(decode_tile(lst_path, self.root / "Data" / "Textures", index))
+            except (TxmParseError, FileNotFoundError, OSError):
+                continue  # 缺失 txm 跳过（覆盖判定由调用方按 len(tiles)/len(lst) 做）
+        return tiles
+
     def mech_ase_stem(self, chassis_kind: str) -> str | None:
         """chassis id → .ase stem（renderer3d bake 链消费）：候选链逐个查 ASE
         文件（TGL/ 目录）；id 带实例后缀（raven-01）→ 剥后缀裸 stem 回退

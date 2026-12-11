@@ -348,3 +348,31 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   尺度注：原版宣传图 zoom 档与机甲屏占比均与我方 alt=300 缺省不同（同 zoom
   对比待滚轮拉远后目检；MC2_VIEW 预设/持久化后续波）。行动：差异 1-3 立项
   T5 波候选（依赖链：terrain 纹理资产 → UV 图集链 → 阴影 → 对象 billboard）。
+* 2026-12-11 T5-1 收口（用户指令「按方案开始 T5 波，先补齐 terrain 资产」）：
+  * **txm 链全面考证（W1 判定勘误）**：textureData u32 **不是** RGBA 颜色——
+    低 16 位 = Base TXM 索引（quad.cpp:110-114 getTextureHandle 直源）、高 16 位
+    = Overlay TXM 索引（Vertex.h:43-46；0xFFFF = 无 overlay）；Base 索引 →
+    任务纹理清单 ``Data/Textures/<mission>.lst``（null 分隔序列，m04 = 283 项）
+    第 N 项；``.txm`` = ``%08d.%08d.txm``（baseHandle.overlayIdx）= **LZW 变体
+    压缩的 64×64 RGBA8888 无头像素图**（16384 B；lzdecomp.cpp x86 asm 直源移植：
+    9 位码起步、freeIndex 达 maxIndex 且宽 <12 时宽 +1、CLEAR=256 重置后下一
+    code 为字面量、EOF=257、KwKwK 串 = oldChain 串 + oldSuffix）——
+    infrastructure/txm.py（lz_decomp/parse_txm/load_texture_list/decode_tile/
+    base_index/overlay_index + pixels_to_surface）；
+  * **资产现状全网裁决（用户裁决：双轨并行）**：m04 引用 283 txm，Shared Source
+    release 仅 100（m04 命中 3 个且零使用）、alariq/mc2srcdata 复刻 repo 同源
+    （757 文件中 txm 100）、myabandonware/archive.org/moddb 需人工下载——
+    **base tile 纹理公开渠道不可自动补齐**；MC2AssetPack.load_terrain_txm 真链
+    钩子已落（覆盖判定 len(tiles)/len(lst)，完整 ISO 到位即启用）；
+  * **T5-1b biome 整图连续 UV（立即生效）**：TerrainMesh.quad_uvs continuous
+    口径（全局 UV = tile 坐标 × 0.125——每 8 tile 重复一次 sheet；相邻 tile
+    共享边界 UV + REPEAT 平铺）+ renderer3d grass 源 = biome sheet 整图
+    （1024px 连续源）——**tile 拼缝从 tiles² 量级（1600 处）降到 5 处**，uat_t41
+    重生成目检 = 大区块连续纹理、观感对齐原版（对比报告差异 1 收敛）；
+    道路保持 per-tile 平铺（cement 单块纹理）；
+  * 单测 +8（txm）：合成 LZW 位流钉（CLEAR+字面量/宽度增长/截断）+ 真资产钉
+    （16384 B/lst 283/索引取 tile/位分解）——fixture pack_codes 宽度状态机同步
+    解码器（首版固定 9 位打包 → 10 位切换后错位，实测坑留痕）；get_code 边界
+    = 源码 end−3 语义（末 3 字节内允许 dword 越界读，Python ljust 补 0）。
+    基线 1270（1262 + 8），四门禁全绿；T5-2 阴影 / T5-3 对象 billboard 留
+    下一步。

@@ -260,6 +260,7 @@ class GLScene:
         water_plane_z: float = 0.0,
         water_alpha_depth_px: float = 0.0,
         water_alpha_levels: tuple[float, float, float] = (63.0 / 255.0, 175.0 / 255.0, 1.0),
+        grass_continuous: bool = False,
     ) -> None:
         """地形纹理 + 网格 VAO 上传（T3-1：草地/道路双纹理分批 draw——图集拼接的
         REPEAT/CLAMP 冲突规避；每 tile UV 0..1 单纹理平铺）。
@@ -272,7 +273,7 @@ class GLScene:
         grass = self.create_texture_from_surface(grass_surface)
         road = self.create_texture_from_surface(road_surface)
         program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_TERRAIN_FRAGMENT_SHADER)
-        grass_vao = self._build_tile_vao(program, mesh, road=False)
+        grass_vao = self._build_tile_vao(program, mesh, road=False, grass_continuous=grass_continuous)
         # 0-tile 子集跳过建 VAO（GL Buffer 不允许空——实测留痕）。
         road_vao = self._build_tile_vao(program, mesh, road=True) if mesh.tile_count(road=True) else None
         self._terrain = _TerrainBatch(
@@ -364,11 +365,16 @@ class GLScene:
         batch.vao.render(self.ctx.TRIANGLES, vertices=batch.tile_count * 6)
         self.ctx.disable(moderngl.BLEND)
 
-    def _build_tile_vao(self, program: _moderngl.Program, mesh: TerrainMesh, *, road: bool) -> _moderngl.VertexArray:
-        """单纹理 tile 集 VAO（road=True 取道路 tile 子集；顶点数据网格级共享）。"""
+    def _build_tile_vao(
+        self, program: _moderngl.Program, mesh: TerrainMesh, *, road: bool, grass_continuous: bool = False
+    ) -> _moderngl.VertexArray:
+        """单纹理 tile 集 VAO（road=True 取道路 tile 子集；顶点数据网格级共享）。
+
+        grass_continuous（T5-1b）：草地走整图连续 UV（uv_per_tile=0.125——每 8
+        tile 重复一次大图）；道路保持每 tile 平铺（cement 单块纹理）。"""
         positions = mesh.quad_positions(road=road)
         normals = mesh.quad_normals(road=road)
-        uvs = mesh.quad_uvs(road=road)
+        uvs = mesh.quad_uvs(road=road, continuous=grass_continuous and not road)
         # 本版 moderngl 的 _vertex_array 不自动包装 numpy 数组（实测 AttributeError.mglo）
         # → 顶点/索引统一显式建 Buffer。
         vao = self.ctx.vertex_array(
@@ -870,16 +876,27 @@ class TerrainMesh:
         n11 = normals[rows + 1, cols + 1]
         return np.concatenate([n00, n10, n01, n11], axis=0).astype(np.float32)
 
-    def quad_uvs(self, *, road: bool) -> np.ndarray:
-        """每 tile UV 0..1（单纹理平铺口径；道路/草地子集各自独立）。"""
+    def quad_uvs(self, *, road: bool, continuous: bool = False, uv_per_tile: float = 0.125) -> np.ndarray:
+        """tile UV：默认每 tile 0..1 平铺（旧口径恒等）；continuous=True → 全局
+        连续 UV（T5-1b：相邻 tile 共享边界 UV + REPEAT 平铺——拼缝从 tiles² 量级
+        降到大图重复次数量级，观感对齐原版大区块连续纹理；uv_per_tile = 每 tile
+        占纹理的 UV 步长，0.125 = 每 8 tile 重复一次）。"""
         _rows, _cols, _corners = self._quad_corners(road)
         rows, cols = np.nonzero(self._tile_mask(road))
-        zero = np.zeros_like(rows, dtype=np.float32)
-        one = np.ones_like(rows, dtype=np.float32)
-        uv00 = np.stack([zero, zero], axis=-1)
-        uv10 = np.stack([one, zero], axis=-1)
-        uv01 = np.stack([zero, one], axis=-1)
-        uv11 = np.stack([one, one], axis=-1)
+        if continuous:
+            u0 = cols.astype(np.float32) * uv_per_tile
+            v0 = rows.astype(np.float32) * uv_per_tile
+            step = np.float32(uv_per_tile)
+            u1 = u0 + step
+            v1 = v0 + step
+        else:
+            zero = np.zeros_like(rows, dtype=np.float32)
+            one = np.ones_like(rows, dtype=np.float32)
+            u0, v0, u1, v1 = zero, zero, one, one
+        uv00 = np.stack([u0, v0], axis=-1)
+        uv10 = np.stack([u1, v0], axis=-1)
+        uv01 = np.stack([u0, v1], axis=-1)
+        uv11 = np.stack([u1, v1], axis=-1)
         return np.concatenate([uv00, uv10, uv01, uv11], axis=0).astype(np.float32)
 
     def quad_indices(self, *, road: bool) -> np.ndarray:

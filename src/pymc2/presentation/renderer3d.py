@@ -294,6 +294,7 @@ class Renderer3D:
             water_plane_z=plane,
             water_alpha_depth_px=depth_px,
             water_alpha_levels=levels,
+            grass_continuous=True,
         )
 
     def _terrain_textures(self) -> tuple[object, object, tuple[object, ...]]:
@@ -306,7 +307,9 @@ class Renderer3D:
                 (self._solid_surface((50, 90, 150)),) * 4,
             )
         sheet = pack.biome_sheet("grass")
-        grass = sheet.subsurface((0, 0, 64, 64)).copy() if sheet is not None else self._solid_surface(_FALLBACK_GRASS)
+        # T5-1b：草地 = biome sheet 整图（1024px 连续源）+ 整图连续 UV——每 tile
+        # 平铺单裁块的网格拼缝消除（原版大区块连续纹理观感；真链 txm 资产到位后切换）。
+        grass = sheet if sheet is not None else self._solid_surface(_FALLBACK_GRASS)
         road = pack._ground_tiles.get("cement_1") or self._solid_surface(_FALLBACK_ROAD)
         water = tuple(pack.ground_pool("water")[:4])
         if not water:
