@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pygame
 import pytest
 
@@ -179,6 +180,33 @@ class TestAtlasSynthetic:
         pack = self._make_pack(tmp_path, txm_keys=())
         # cement 键 txm 缺失 → 整体回退 None（半渲染比全程序化更差——实测留痕）
         assert pack.mission_terrain_atlas(self._terrain()) is None
+
+
+class TestQuadShadows:
+    """TerrainMesh.quad_shadows 数组序钉（T5-2；quad.cpp:788 光照钳制消费）。"""
+
+    def _mesh(
+        self,
+        road_tiles: frozenset[tuple[int, int]] | None,
+        shadow_tiles: frozenset[tuple[int, int]],
+    ):
+        from pymc2.presentation.scene3d import TerrainMesh
+
+        heights = np.zeros((3, 3), dtype=np.float32)  # 2×2 tile = 4 quad
+        return TerrainMesh(heights, road_tiles, 2, None, False, shadow_tiles)
+
+    def test_shadow_flags_repeat_per_corner(self) -> None:
+        mesh = self._mesh(None, frozenset({(1, 0)}))  # (col,row) 约定：col=1,row=0
+        flags = mesh.quad_shadows(road=False)
+        assert flags.shape == (16,)  # 4 tile × 4 corner（grass 全子集）
+        # nonzero 行主序 tile 块：(0,0)/(1,0)/(0,1)/(1,1) → shadow (col1,row0) 命中第 2 块
+        assert flags[:4].tolist() == [0.0] * 4
+        assert flags[4:8].tolist() == [1.0] * 4  # tile (1,0) 主顶点阴影 → 4 corner 同旗标
+        assert flags[8:].tolist() == [0.0] * 8
+
+    def test_road_subset_consistent(self) -> None:
+        mesh = self._mesh(frozenset({(0, 1)}), frozenset({(0, 1)}))  # road=阴影同 tile
+        assert mesh.quad_shadows(road=True).tolist() == [1.0] * 4  # road 子集序同 corner 布局
 
 
 @_require_asset

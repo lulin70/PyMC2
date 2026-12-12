@@ -47,12 +47,15 @@ _TERRAIN_VERTEX_SHADER = """
 in vec3 in_position;
 in vec3 in_normal;
 in vec2 in_uv;
+in float in_shadow;
 uniform mat4 u_mvp;
 out vec2 v_uv;
 out vec3 v_normal;
+out float v_shadow;
 void main() {
     v_uv = in_uv;
     v_normal = in_normal;
+    v_shadow = in_shadow;
     gl_Position = u_mvp * vec4(in_position, 1.0);
 }
 """
@@ -61,6 +64,7 @@ _TERRAIN_FRAGMENT_SHADER = """
 #version 330
 in vec2 v_uv;
 in vec3 v_normal;
+in float v_shadow;
 uniform sampler2D u_texture;
 uniform vec3 u_light_dir;
 uniform float u_ambient;
@@ -69,6 +73,8 @@ out vec4 frag_color;
 void main() {
     vec3 normal = normalize(v_normal);
     float lambert = max(dot(normal, normalize(u_light_dir)), 0.0);
+    // T5-2 官方阴影钳制（quad.cpp:788-792 直源）：shadow && intensity>0.2 → 0.2
+    lambert = mix(lambert, min(lambert, 0.2), clamp(v_shadow, 0.0, 1.0));
     vec4 tex = texture(u_texture, v_uv);
     // alpha 透传（T5-1c-2：txm 叠加 pass 消费；SOLID pass blend 关闭时无影响）
     frag_color = vec4(tex.rgb * (u_ambient + u_diffuse * lambert), tex.a);
@@ -404,6 +410,7 @@ class GLScene:
                 (self.ctx.buffer(positions), "3f", "in_position"),
                 (self.ctx.buffer(normals), "3f", "in_normal"),
                 (self.ctx.buffer(uvs), "2f", "in_uv"),
+                (self.ctx.buffer(mesh.quad_shadows(road=road)), "1f", "in_shadow"),
             ],
             index_buffer=self.ctx.buffer(mesh.quad_indices(road=road)),
         )
@@ -417,12 +424,15 @@ class GLScene:
 
         texture = self.create_texture_from_surface(texture_surface)
         program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_TERRAIN_FRAGMENT_SHADER)
+        # 机甲无地形阴影旗标 → in_shadow 零 buffer（shader attribute 完整性）
+        zeros = np.zeros(len(mesh.uvs), dtype=np.float32)
         vao = self.ctx.vertex_array(
             program,
             [
                 (self.ctx.buffer(mesh.positions), "3f", "in_position"),
                 (self.ctx.buffer(mesh.normals), "3f", "in_normal"),
                 (self.ctx.buffer(mesh.uvs), "2f", "in_uv"),
+                (self.ctx.buffer(zeros), "1f", "in_shadow"),
             ],
             index_buffer=self.ctx.buffer(mesh.indices),
         )
@@ -497,6 +507,7 @@ class GLScene:
                 (self.ctx.buffer(np.ascontiguousarray(data[:, 0:3])), "3f", "in_position"),
                 (self.ctx.buffer(np.tile(np.array([[0.0, 0.0, 1.0]], dtype=np.float32), (6, 1))), "3f", "in_normal"),
                 (self.ctx.buffer(np.ascontiguousarray(data[:, 3:5])), "2f", "in_uv"),
+                (self.ctx.buffer(np.zeros(6, dtype=np.float32)), "1f", "in_shadow"),  # 贴花无地形阴影旗标
             ],
         )
         texture = self.create_texture_from_surface(texture_surface)
@@ -807,6 +818,7 @@ class TerrainMesh:
         tiles: int,
         water_tiles: frozenset[tuple[int, int]] | None = None,
         base_covers_all: bool = False,
+        shadow_tiles: frozenset[tuple[int, int]] | None = None,
     ) -> None:
         self.heights = heights  # (tiles+1, tiles+1) 角点顶点世界高（px）
         self.road_tiles = road_tiles if road_tiles is not None else frozenset()
@@ -815,6 +827,9 @@ class TerrainMesh:
         # T5-1c-2：真链 overlay pass 时底图铺满全部 tile（road 子集不再从
         # grass pass 排除——txm alpha0 透明区透出草地而非清屏色）。
         self.base_covers_all = base_covers_all
+        # T5-2：官方阴影 tile 集（(col, row) 约定同 road_tiles）——顶点光照
+        # 钳制消费（quad.cpp:788 shadow && intensity>0.2 → 0.2）。
+        self.shadow_tiles = shadow_tiles if shadow_tiles is not None else frozenset()
 
     @classmethod
     def from_elevation(
@@ -856,6 +871,7 @@ class TerrainMesh:
         road_tiles: frozenset[tuple[int, int]] | None = None,
         water_tiles: frozenset[tuple[int, int]] | None = None,
         base_covers_all: bool = False,
+        shadow_tiles: frozenset[tuple[int, int]] | None = None,
     ) -> TerrainMesh:
         """连续 f32 世界高网格 → 渲染网格（**源码机制**：quad 顶点 z = elevation
         f32 直读，无量化/平滑——tgl/Terrain 顶点高程口径）。
@@ -865,7 +881,7 @@ class TerrainMesh:
         是 2D 逻辑层决策，3D 渲染层不经过（观感 = 原版连续起伏）。"""
         heights = np.asarray(vertices_wu, dtype=np.float32) * WU_TO_PX
         tiles = int(heights.shape[0] - 1)
-        return cls(heights, road_tiles, tiles, water_tiles, base_covers_all)
+        return cls(heights, road_tiles, tiles, water_tiles, base_covers_all, shadow_tiles)
 
     def vertex_height(self, corner_x: int, corner_y: int) -> float:
         """角点顶点世界高（px）。"""
@@ -970,6 +986,18 @@ class TerrainMesh:
         uv01 = np.stack([u0, v1], axis=-1)
         uv11 = np.stack([u1, v1], axis=-1)
         return np.concatenate([uv00, uv10, uv01, uv11], axis=0).astype(np.float32)
+
+    def quad_shadows(self, *, road: bool) -> np.ndarray:
+        """tile 阴影旗标 per-vertex（T5-2；quad.cpp:788 shadow 顶点光照钳制消费）。
+
+        quad 主顶点（左上）shadow 旗标（mission_pak 直源）→ 子集序 4× 重复
+        （对齐 quad_positions corner 主序布局）。"""
+        rows, cols = np.nonzero(self._tile_mask(road))
+        flags = np.array(
+            [(int(col), int(row)) in self.shadow_tiles for row, col in zip(rows.tolist(), cols.tolist(), strict=True)],
+            dtype=np.float32,
+        )
+        return np.repeat(flags, 4)  # 每 tile 4 corner 同旗标（v00/v10/v01/v11）
 
     def quad_indices(self, *, road: bool) -> np.ndarray:
         """tile quad 三角索引（00-10-11 / 00-11-01，逆时针朝 +z）。

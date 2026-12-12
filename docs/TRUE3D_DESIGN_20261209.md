@@ -338,7 +338,9 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
      UV 来自 TerrTxm 编译图集坐标取样（textureData 索引 → .txm 大图内偏移），
      非 per-tile 平铺——T4-2 资产缺失 + UV 链改造（依赖 terrain 纹理资产补齐）；
   2. **机甲投影阴影**：原版机甲/物体在地形上有清晰投影（quad.cpp shadow 字节 +
-     物影投射链——T4-3 留痕项的可见形态）；我方无；
+     物影投射链——T4-3 留痕项的可见形态）；我方无——**T5-2 已收敛**（2026-12-12
+     shadow@30 顶点光照钳制链落地，uat_t52 A/B 目检；物影投射链 = 哪些 tile 烘
+     shadow 的编辑器逻辑，静态 pak 已含烘焙结果，无需实时投射）；
   3. **场景对象**：原版画面树/建筑/帐篷/载具密集（pak packet 1 静态对象表已解析）
      ——3D 侧 decorations/billboard 未实装（存储即接口）；
   4. **色调**：原版暖褐/沙色饱和；我方 grass 裁块偏灰绿（部分 = 取景 biome 差异，
@@ -446,3 +448,35 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     LZW 位流回写 txm + 键筛选 + 严格回退 + 真资产 56 键全命中钉）；
     e2e +2（test_t51_true3d_txm_e2e：atlas 旗标 + 城镇非草地像素断言 +
     水面共存；截图 uat_t51 人工终审 = 草地 + 官方水泥平台/道路纹理）。
+* 2026-12-12 T5-2 收口（官方机甲投影阴影链，DevSquad 五步）：
+  * **源码考证（quad.cpp:786-796 直源）**：PostcompVertex.shadow = BYTE@30
+    （Vertex.h:52 布局直源：vertexNormal 3f@0 / elevation f@12 / textureData@16 /
+    localRGBLight@20（官方预烘焙顶点光，prelight 未接留痕）/ terrainType@24 /
+    selected@28 / water@29 / shadow@30 / highlighted@31）；渲染公式
+    `lightIntensity = vertexNormal·lightDirection; if (shadow && intensity > 0.2f)
+    intensity = 0.2f` → 顶点 RGB 变暗；**单顶点语义**：quad.cpp 只查 vertices[0]
+    （quad 主顶点 = 左上）——无 4 角归并（编辑器烘焙的树/建筑投影，非实时 shadow map）；
+  * **数据链**（mission_pak）：_SHADOW_FLAG_OFFSET=30 解析 → TerrainTile.shadow；
+    tile 归并 water 分支保留 shadow、shadow 分支独立成 tile（单顶点语义，无扩散）；
+    pak 实测 shadow 旗标顶点：m05=4297（最密）→ 510 主顶点 tile（m04=512/m01=1069/
+    m03=1349/m06=916/m10=674）；m05 裁剪窗 (0,0) 全含 351 tile（目检用例选型依据）；
+  * **渲染链**（scene3d/renderer3d）：TerrainMesh.shadow_tiles（(col,row) 约定同
+    road_tiles）→ quad_shadows()（子集 tile 序 4× 重复 per-vertex）→ shader
+    `in_shadow`/`v_shadow` 钳制 `lambert = mix(lambert, min(lambert, 0.2), v_shadow)`
+    （quad.cpp:788-792 直源）；机甲/贴花 VAO 补零 buffer 对齐 attribute 数（单
+    program 双用途，不分裂 shader）；renderer3d._ensure_mesh pak 分支平移裁剪窗
+    shadow 集进 mesh；**理论亮度比**：shadow lambert 0.2 vs 正常 0.78 →
+    (1.1+0.9×0.2)/(1.1+0.9×0.78) ≈ 0.71；实测全窗 A/B = 0.807（水面 + HUD 稀释）；
+  * **测试坑留痕**：① quad_shadows grass 全子集 = tiles²×4（非 tile 数×4——
+    2×2 网格 = 16 corner，首版断言 (8,) 误算）；② road 子集测试须显式传
+    road_tiles（None → 空 mask → 空 flags）；③ 测试改 mesh.shadow_tiles 后
+    `r._upload_terrain()` 只重传 VAO 即生效（_ensure_mesh 会从 pak 数据重建
+    覆盖手动改动——A/B 对照正确姿势）；④ overlay pass（road_alpha：u_diffuse=0）
+    下 shadow 钳制自然无效化（lambert×0），overlay 原色直出为 T5-1c-2 既定裁决，
+    阴影暗化由 grass 底图 pass 承载——双 pass 架构与官方单 pass 顶点光照的
+    结构差异留痕；
+  * 单测 +4（test_mission_pak：shadow@30 解析 + 单顶点无扩散 + water 保留；
+    test_terrain_atlas：quad_shadows 序钉 + road 子集一致）；e2e +2
+    （test_t52_true3d_shadow_e2e：m05 A/B 亮度 on<off + pak 直源 tile 数钉 +
+    截图 uat_t52 人工终审 = A/B 并排目检 on 有 tile 对齐方形暗簇、off 无）。
+    基线 1286（1280 + 6），四门禁全绿。

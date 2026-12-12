@@ -288,8 +288,19 @@ class Renderer3D:
                     )
                     - window_water
                 )
+            # T5-2 官方阴影 tile 集（quad 主顶点 shadow 旗标直源，(col,row) mesh 约定）
+            window_shadow: frozenset[tuple[int, int]] = frozenset(
+                (tc - crop_col, tr - crop_row)
+                for tr in range(crop_row, min(crop_row + side, rows_total))
+                for tc in range(crop_col, min(crop_col + side, cols_total))
+                if grid.tiles[tr][tc].shadow
+            )
             self._mesh = TerrainMesh.from_world_heights(
-                vertices, road_tiles=window_overlay, water_tiles=window_water, base_covers_all=atlas is not None
+                vertices,
+                road_tiles=window_overlay,
+                water_tiles=window_water,
+                base_covers_all=atlas is not None,
+                shadow_tiles=window_shadow,
             )
         elif self.elevation is not None:
             self._mesh = TerrainMesh.from_elevation(self.elevation, water_tiles=self._water_tiles)

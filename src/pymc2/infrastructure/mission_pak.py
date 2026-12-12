@@ -37,6 +37,7 @@ _TERRAIN_TYPE_OFFSET = 24  # terrainType u32（Vertex.h 布局勘误：20-23 为
 # 24-27 才是 terrainType——P3_DESIGN §1.2 + pak_fixture `<3f f III 4B>` 字节布局实证；
 # W1 误读 20，因实测字段恒零未暴露）
 _WATER_FLAG_OFFSET = 29  # selected/water/shadow/highlighted 4×u8 的 water 位（2.12 水域判定）
+_SHADOW_FLAG_OFFSET = 30  # T5-2：shadow u8（Vertex.h:52；quad.cpp:788 shadow && intensity>0.2 → 钳 0.2）
 _TERRAIN_PACKET = 0
 _OBJECTS_PACKET = 1
 _OBJECT_RECORD_SIZE = 40  # 10×i32（含 2 个 padding long，objmgr.cpp:811-824）
@@ -72,7 +73,8 @@ class TerrainTile:
     elevation: float  # 米级高程（原 f32@12）
     texture_id: int | None  # textureData u32@16（None=全零 fallback）
     terrain_type: int | None  # terrainType u32@24（None=未定义）
-    water: bool = False  # water u8@29（官方水域旗标；W9 2.12）
+    water: bool = False  # water u8@29 官方水域旗标（W9 2.12）
+    shadow: bool = False  # shadow u8@30 官方阴影旗标（T5-2；quad 主顶点直源）
 
 
 @dataclass(frozen=True)
@@ -184,6 +186,8 @@ def _parse_terrain(blob: bytes) -> TerrainGrid:
     波向 marker 位，非零判定会把干地误判水域（m02a pak 实测字节分布
     {0,64,128,192} 全 dry，旧口径误报 75% 水域）。
     tile 水域 = 4 角顶点 bit0 任一（quad.cpp:454-457 任一角触发水面 pass 口径）。
+    T5-2：shadow u8@30 旗标（Vertex.h:52 PostcompVertex.shadow）→ quad 主顶点
+    （左上）旗标直源——官方渲染 quad.cpp:788 只查 vertices[0] 的 shadow。
     """
     if len(blob) % _POSTCOMP_VERTEX_SIZE != 0:
         raise MissionPakError(f"terrain packet size {len(blob)} not a multiple of {_POSTCOMP_VERTEX_SIZE}")
@@ -194,6 +198,7 @@ def _parse_terrain(blob: bytes) -> TerrainGrid:
 
     # 逐顶点解析属性；water 只留 bit0（0x40/0x80 为随机波向 marker 位，非水域）
     water_bits = bytearray(vertex_count)
+    shadow_bits = bytearray(vertex_count)
     tiles_data: list[TerrainTile] = []
     for index in range(vertex_count):
         offset = index * _POSTCOMP_VERTEX_SIZE
@@ -201,13 +206,20 @@ def _parse_terrain(blob: bytes) -> TerrainGrid:
         (texture_data,) = struct.unpack_from("<I", blob, offset + _TEXTURE_DATA_OFFSET)  # u32
         (terrain_type_raw,) = struct.unpack_from("<I", blob, offset + _TERRAIN_TYPE_OFFSET)  # u32
         water_bits[index] = blob[offset + _WATER_FLAG_OFFSET] & 0x01  # bit0 = 水域位
+        shadow_bits[index] = 1 if blob[offset + _SHADOW_FLAG_OFFSET] else 0  # T5-2：官方阴影旗标
 
         # 全零字段 → None（triple fallback 由 mc2_assets.py + renderer.py 处理）
         texture_id = texture_data if texture_data != 0 else None
         terrain_type = terrain_type_raw if terrain_type_raw != 0 else None
 
         tiles_data.append(
-            TerrainTile(elevation=elevation, texture_id=texture_id, terrain_type=terrain_type, water=False)
+            TerrainTile(
+                elevation=elevation,
+                texture_id=texture_id,
+                terrain_type=terrain_type,
+                water=False,
+                shadow=bool(shadow_bits[index]),
+            )
         )
 
     # tile = 左上顶点：tiles/边 = side − 1（dterrain.h TILESPERSIDE）
@@ -218,10 +230,23 @@ def _parse_terrain(blob: bytes) -> TerrainGrid:
     for row in range(side - 1):
         for col in range(side - 1):
             top_left = row * side + col
+            base = tiles_data[top_left]
             if any(water_bits[top_left + d] for d in (0, 1, side, side + 1)):
-                base = tiles_data[top_left]
                 rows[row][col] = TerrainTile(
-                    elevation=base.elevation, texture_id=base.texture_id, terrain_type=base.terrain_type, water=True
+                    elevation=base.elevation,
+                    texture_id=base.texture_id,
+                    terrain_type=base.terrain_type,
+                    water=True,
+                    shadow=base.shadow,
+                )
+            elif base.shadow:
+                # 阴影 = quad 主顶点旗标（quad.cpp:788 只查 vertices[0]->pVertex->shadow）
+                rows[row][col] = TerrainTile(
+                    elevation=base.elevation,
+                    texture_id=base.texture_id,
+                    terrain_type=base.terrain_type,
+                    water=False,
+                    shadow=True,
                 )
     return TerrainGrid(vertices_per_side=side, tiles=tuple(tuple(row) for row in rows))
 

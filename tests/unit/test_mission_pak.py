@@ -121,6 +121,40 @@ def test_water_any_corner_triggers_tile(tmp_path: Path) -> None:
     assert all(tile.water for row_tiles in tiles for tile in row_tiles)  # 2×2 tile 四角均含 (1,1)
 
 
+# ---------------------------------------------------------------- 阴影旗标（T5-2）
+
+
+def test_shadow_flag_quad_top_left_vertex(tmp_path: Path) -> None:
+    """tile 阴影 = 左上顶点 shadow u8@30 直源（quad.cpp:788 只查 vertices[0]）。"""
+    side = 4
+    shadows = [[0 for _ in range(side)] for _ in range(side)]
+    shadows[1][1] = 1  # tile (1,1) 主顶点（左上）
+    pak = _write(
+        tmp_path / "t.pak",
+        make_pak([(Z, make_terrain_blob(_side_elevations(side), None, shadows)), (Z, make_objects_blob([]))]),
+    )
+    tiles = load_mission_pak(pak).terrain.tiles
+    assert tiles[1][1].shadow is True
+    assert tiles[0][0].shadow is False and tiles[1][0].shadow is False  # 仅主顶点 tile 命中
+    assert tiles[2][2].shadow is False  # 邻区不扩散（无 4 角归并——官方单顶点语义）
+
+
+def test_shadow_flag_survives_water_tile(tmp_path: Path) -> None:
+    """水 tile 重建时 shadow 旗标保留（water 分支不改 shadow 源顶点）。"""
+    side = 3
+    water = [[0 for _ in range(side)] for _ in range(side)]
+    water[1][1] = 1  # 全部 4 tile 成水（任一角口径）
+    shadows = [[0 for _ in range(side)] for _ in range(side)]
+    shadows[0][0] = 1  # tile (0,0) 主顶点
+    pak = _write(
+        tmp_path / "t.pak",
+        make_pak([(Z, make_terrain_blob(_side_elevations(side), water, shadows)), (Z, make_objects_blob([]))]),
+    )
+    tiles = load_mission_pak(pak).terrain.tiles
+    assert tiles[0][0].water is True
+    assert tiles[0][0].shadow is True
+
+
 # ---------------------------------------------------------------- fit [Water] 参数（T3-3）
 
 

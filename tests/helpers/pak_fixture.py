@@ -39,11 +39,12 @@ def make_pak(packet_specs: Sequence[tuple[PacketStorageType, bytes]], *, version
 def make_terrain_blob(
     elevations: Sequence[Sequence[float]],
     water: Sequence[Sequence[int]] | None = None,
+    shadows: Sequence[Sequence[int]] | None = None,
 ) -> bytes:
     """顶点高程二维数组（side×side）→ PostcompVertex 数组（32B/顶点，normal 等字段置零）。
 
     water 可选同形数组（逐顶点 water u8 原值——marker 位 0x40/0x80 可注入，
-    T3-3 water&1 位判定测试用）。"""
+    T3-3 water&1 位判定测试用）；shadows 同形（T5-2 shadow u8@30）。"""
     side = len(elevations)
     out = bytearray()
     for row_index, row in enumerate(elevations):
@@ -61,7 +62,7 @@ def make_terrain_blob(
                 0,  # terrainType
                 0,  # selected
                 water[row_index][col_index] if water is not None else 0,  # water
-                0,  # shadow
+                shadows[row_index][col_index] if shadows is not None else 0,  # shadow @30
                 0,  # highlighted
             )
     return bytes(out)
