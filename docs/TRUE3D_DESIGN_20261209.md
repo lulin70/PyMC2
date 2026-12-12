@@ -342,7 +342,8 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
      shadow@30 顶点光照钳制链落地，uat_t52 A/B 目检；物影投射链 = 哪些 tile 烘
      shadow 的编辑器逻辑，静态 pak 已含烘焙结果，无需实时投射）；
   3. **场景对象**：原版画面树/建筑/帐篷/载具密集（pak packet 1 静态对象表已解析）
-     ——3D 侧 decorations/billboard 未实装（存储即接口）；
+     ——3D 侧 decorations/billboard 未实装（存储即接口）——**树链 T5-3 已收敛**
+     （2026-12-12 官方 ASE 交叉 quad + TGL alpha 纹理，uat_t53 目检；建筑 T5-3b）；
   4. **色调**：原版暖褐/沙色饱和；我方 grass 裁块偏灰绿（部分 = 取景 biome 差异，
      部分 = 贴图源差异，随 1 收敛）；
   5. **水面**：原版浅水白泡沫 → 深水蓝渐变（与 T4-5 三档 alpha 实装同语义，
@@ -480,3 +481,36 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     （test_t52_true3d_shadow_e2e：m05 A/B 亮度 on<off + pak 直源 tile 数钉 +
     截图 uat_t52 人工终审 = A/B 并排目检 on 有 tile 对齐方形暗簇、off 无）。
     基线 1286（1280 + 6），四门禁全绿。
+* 2026-12-12 T5-3 收口（场景静态对象 3D 渲染——pak packet 1 消费，DevSquad 五步）：
+  * **源码考证（S1 直源实证）**：官方树外观链 = TGL ini（Data/TGL/TC1_1.ini：
+    [TGLData] FileName0=tc1_1 Distance0=0 / FileName1=tc1_1L1 Distance1=1000（LOD
+    远景）/ ShadowName=tc1_1X；[Bounds] ±20）+ **ASE 交叉 quad mesh**（TC1_1.ase
+    实测 25 顶点 15 面、z 高 0..119.5——固定几何非相机朝向 billboard，经典
+    cross-billboard 双 quad）+ alpha 纹理（\*BITMAP =
+    \\aas1\mc2\Art\MC2_Trees\TreeClump1\A_TreeClump1.tga → Data/TGL/128/ 真实
+    存在 128×128 alpha 通道）；外观实现类（TreeAppearance/BldgAppearance）仅头
+    文件在 Shared Source（warrior.h 前向声明）——渲染语义从资产结构反推直源；
+  * **类型链**：pak packet 1 ObjPlacement.obj_type_num → object2.pak
+    ObjectTypeDef（object_class==0 树——m05 实测 4161 棵：tc1_1..4 × ~1000/类
+    + 16 栋建筑 class=1）→ appearance_name → Data/TGL/<name>.ase（大小写不敏感
+    匹配——TGL 文件名大小写混乱实测 TC1_1.ase/tc1_2.ini 混排）；
+  * **实现**（decor3d.py 新模块 + scene3d/renderer3d 接线）：
+    build_decoration_batches（裁剪窗过滤：wu×0.25→全图 px→减 crop 原点；贴地
+    z = mesh.height_at——mech3d.cpp:2012 getTerrainElevation 同式；per 纹理静态
+    合批——窗内实例平移合并 + 索引 per_instance 偏移，437 棵 4 批 ~6.5k 面 =
+    4 draw）；_DECOR_FRAGMENT_SHADER = alpha<0.5 discard（alpha test 口径——
+    无混合排序问题、深度写入正确遮挡）+ 原色直出（u_ambient=1，官方 sprite
+    预烘焙光照）；渲染序 = 水面后机甲前（深度缓冲自然遮挡；留痕：树入水下半
+    段不被水面染色——水面不写深度，量小后审）；rebuild_terrain 随地形重烘重建
+    （贴地 z 依赖 mesh）；
+  * **实测坑**：① ASE \*BITMAP = Windows 构建机绝对路径——POSIX Path.name 不切
+    '\\'（replace→rsplit 切 basename）；② _bake_type None 静默剔除（ase/纹理
+    缺一降级——m05 88 树类型中 84 无 ase 资产，全靠窗内 4 类型命中）；
+  * **留痕不修**：建筑（m05 16 栋 class=1 全 mesh 多纹理链）→ T5-3b；TGL LOD
+    （Distance1=1000 远景 <stem>L1）→ v1 近景 LOD0；[TGLDamage] 毁坏换桩纹理
+    → 接 damage 态时做；placement z（wu 旁路值）不消费——height_at 直源；
+  * 单测 +6（test_decor3d：BITMAP basename 两态钉、合批裁剪窗/贴地/索引偏移/
+    非树类剔除——monkeypatch 烘焙 CI 可跑；真资产钉 TC1_1 烘焙 15 面 + m05
+    437 棵 4 批）；e2e +2（test_t53_true3d_decor_e2e：批构建 + GL 上传 4 批 +
+    对焦树簇截图 uat_t53 人工终审 = 树冠树干成片、alpha 镂空干净、贴地无悬浮）。
+    基线 1296（1286 + 10），四门禁全绿。

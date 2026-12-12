@@ -28,6 +28,7 @@ import numpy as np
 import pygame
 
 from pymc2.domain.terrain_rules import water_tiles_from_grid
+from pymc2.infrastructure.mission_pak import load_object_types
 from pymc2.presentation.camera3d import Camera3D
 from pymc2.presentation.camera_keys import CameraKeys
 from pymc2.presentation.mech3d import WALK_PHASE_COUNT, MechMesh3D
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
     from pymc2.domain.elevation import ElevationGrid
     from pymc2.infrastructure.mc2_assets import MC2AssetPack, TerrainAtlas
     from pymc2.infrastructure.mission_pak import MissionTerrain, WaterParams
+    from pymc2.presentation.decor3d import DecorationBuild
     from pymc2.presentation.particles import FXDirector, ParticlePool
     from pymc2.services.battle_service import BattleService
 
@@ -83,6 +85,8 @@ class Renderer3D:
         self._water_frame_clock_ms = 0.0
         self._mesh: TerrainMesh | None = None
         self._mesh_built = False
+        self._decor_built = False  # T5-3 静态对象批（_ensure_decorations 惰性建一次）
+        self._decor_build: DecorationBuild | None = None  # 窗内实例世界 px——e2e 对焦/断言消费
         self._fx: FXDirector | None = None
         self._forest_tiles: frozenset[tuple[int, int]] = frozenset()
         self._decorations: tuple = ()
@@ -124,6 +128,7 @@ class Renderer3D:
         """2.18 地形破坏回调：重烘焙网格（mission_terrain pak 网格优先不变）。"""
         self.elevation = elevation
         self._mesh_built = False
+        self._decor_built = False  # 贴地 z 依赖 mesh——随地形重烘重建
 
     def handle_key(self, key: int, shift: bool, elapsed_ms: float = 16.7) -> bool:
         """T3-4/T3-5 相机键位（SHIFT+方向键旋转/俯仰、+/− zoom）→ True 消费。"""
@@ -240,6 +245,7 @@ class Renderer3D:
             gl.render_frame()
             gl.render_terrain(self._camera)
             self._render_water(gl)
+            gl.render_decorations(self._camera)
             self._render_mechs(gl, service, selected)
             self._render_particles(gl)
         else:
@@ -309,6 +315,30 @@ class Renderer3D:
             self._mesh = TerrainMesh.from_elevation(service.elevation, water_tiles=self._water_tiles)
         self._mesh_built = True
         self._upload_terrain()
+        self._ensure_decorations()
+
+    def _ensure_decorations(self) -> None:
+        """静态对象批惰性构建（T5-3：pak 静态对象 → 官方 ASE + TGL 纹理合批）。
+
+        依赖 mesh（height_at 贴地）+ asset pack（TGL/ object2.pak）；无 pak 或
+        无 GL 降级跳过（装饰缺失可玩——机甲回退先例）。"""
+        if self._decor_built:
+            return
+        self._decor_built = True
+        pack = self.asset_pack
+        mesh = self._mesh
+        if pack is None or self.mission_terrain is None or mesh is None or self._gl is None:
+            return
+        from pymc2.presentation.decor3d import build_decoration_batches
+
+        type_table = load_object_types(pack.root / "Data" / "Objects" / "object2.pak")
+        side = min(40, self.mission_terrain.terrain.tiles_per_side)
+        build = build_decoration_batches(
+            pack.root, self.mission_terrain, type_table, self.mission_crop, side, mesh.height_at
+        )
+        self._decor_build = build
+        if build.batches:
+            self._gl.upload_decorations(build.batches)
 
     def _upload_terrain(self) -> None:
         """纹理 + 网格上传（mission_terrain 水域 + fit 参数 + T4-5 渐变）。

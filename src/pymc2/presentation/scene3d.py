@@ -81,6 +81,23 @@ void main() {
 }
 """
 
+_DECOR_FRAGMENT_SHADER = """
+#version 330
+in vec2 v_uv;
+uniform sampler2D u_texture;
+uniform float u_ambient;
+out vec4 frag_color;
+void main() {
+    vec4 tex = texture(u_texture, v_uv);
+    // T5-3 alpha test 口径：alpha < 0.5 丢弃（树缘镂空——无混合排序问题，
+    // 深度写入正确遮挡）；剩余像素原色直出（官方 sprite 预烘焙光照，u_ambient=1）。
+    if (tex.a < 0.5) {
+        discard;
+    }
+    frag_color = vec4(tex.rgb * u_ambient, tex.a);
+}
+"""
+
 _WATER_VERTEX_SHADER = """#version 330
 in vec3 in_position;
 in vec3 in_normal;
@@ -191,6 +208,7 @@ class GLScene:
         self._mech: _MechBatch | None = None  # T3-2 机甲批（upload_mech 注入）
         self._water: _WaterBatch | None = None  # T3-3 水面批（upload_terrain 注入）
         self._decals: list[_DecalBatch] = []  # T3-3 贴花批（upload_decal 追加，环队裁剪）
+        self._decor_batches: list[_DecorBatch] = []  # T5-3 静态对象批（upload_decorations 注入）
         self._terrain_mesh: TerrainMesh | None = None  # 贴花贴地采样（upload_terrain 注入）
         self._decal_program: _moderngl.Program | None = None  # 贴花 program（惰性建）
         self._flat_program: _moderngl.Program | None = None  # billboard program（惰性建）
@@ -471,6 +489,62 @@ class GLScene:
         batch.vao.render(self.ctx.TRIANGLES, vertices=batch.face_count * 3)
 
     # ---------------------------------------------------------------- 效果层（T3-3）
+
+    def upload_decorations(self, batches: tuple) -> None:
+        """静态对象批上传（T5-3：官方 ASE 交叉 quad + alpha 纹理，per 纹理合批）。
+
+        协议 = decor3d.DecorationBatch（positions/normals/uvs/indices/texture）；
+        重复调用整体重建（_ensure_decorations 惰性建一次口径）。"""
+        import moderngl
+
+        self.release_decorations()
+        for batch in batches:
+            texture = self.create_texture_from_surface(batch.texture)
+            program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_DECOR_FRAGMENT_SHADER)
+            zeros = np.zeros(len(batch.uvs), dtype=np.float32)  # 无地形阴影旗标（attribute 完整性）
+            vao = self.ctx.vertex_array(
+                program,
+                [
+                    (self.ctx.buffer(batch.positions), "3f", "in_position"),
+                    (self.ctx.buffer(batch.normals), "3f", "in_normal"),
+                    (self.ctx.buffer(batch.uvs), "2f", "in_uv"),
+                    (self.ctx.buffer(zeros), "1f", "in_shadow"),
+                ],
+                index_buffer=self.ctx.buffer(batch.indices),
+            )
+            self._decor_batches.append(
+                _DecorBatch(program=program, vao=vao, texture=texture, face_count=int(len(batch.indices) // 3))
+            )
+        self.ctx.disable(moderngl.CULL_FACE)
+
+    def release_decorations(self) -> None:
+        """装饰批 GL 资源释放（重建/关闭口径）。"""
+        for batch in self._decor_batches:
+            batch.vao.release()
+            batch.texture.release()
+            batch.program.release()
+        self._decor_batches.clear()
+
+    def render_decorations(self, camera: Camera3D) -> None:
+        """静态对象绘制（T5-3：alpha test 无混合——深度写入正确遮挡，无排序需求）。"""
+        import moderngl
+
+        if not self._decor_batches:
+            return
+        self.ctx.disable(moderngl.CULL_FACE)
+        self.ctx.enable(moderngl.DEPTH_TEST)
+        self.ctx.depth_mask = True  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
+        mvp = camera.proj_matrix() @ camera.view_matrix()
+        payload = mvp.T.astype(np.float32).tobytes()
+        for batch in self._decor_batches:
+            u_mvp = batch.program["u_mvp"]
+            assert isinstance(u_mvp, moderngl.Uniform)
+            u_mvp.write(payload)
+            u_ambient = batch.program["u_ambient"]
+            assert isinstance(u_ambient, moderngl.Uniform)
+            u_ambient.value = 1.0  # 原色直出（官方 sprite 预烘焙光照）
+            batch.texture.use(0)
+            batch.vao.render(self.ctx.TRIANGLES, vertices=batch.face_count * 3)
 
     def upload_decal(
         self,
@@ -1173,6 +1247,23 @@ class _DecalBatch:
         self.vao = vao
         self.texture = texture
         self.vertex_count = vertex_count
+
+
+class _DecorBatch:
+    """静态对象批（GL 资源句柄；upload_decorations 构造——T5-3 官方 ASE 链）。"""
+
+    def __init__(
+        self,
+        *,
+        program: _moderngl.Program,
+        vao: _moderngl.VertexArray,
+        texture: _moderngl.Texture,
+        face_count: int,
+    ) -> None:
+        self.program = program
+        self.vao = vao
+        self.texture = texture
+        self.face_count = face_count
 
 
 class _HudBatch:
