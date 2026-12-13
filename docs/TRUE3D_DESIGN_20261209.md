@@ -62,19 +62,19 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
 
 ## 5. 分阶段实施（每阶段四门禁 + 目检 + 留痕 + 提交）
 
-| 阶段       | 内容                                                                         | DOD                                                               | 量级    |
-| -------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------- | ----- |
-| **T3-0** | 依赖安装（moderngl/numpy）；GL 上下文骨架（pygame OPENGL + moderngl）；clear 色渲染；CI 软渲染验证 | 空场景 60fps；CI 决策留痕（mesa 可行/skipif）                                 | 0.5 天 |
-| **T3-1** | 相机（Camera 语义复刻）+ 顶点级高程地形网格（41×41，pak f32/tile 级派生）+ 官方地面纹理图集 + 连续坡面        | 同布局 2D/3D 并排截图目检；framebuffer readback 断言；slope 连续断言（相邻 tile 顶点共享） | 2-3 天 |
-| **T3-2** | 机甲 ASE 网格直绘（stem+rgb 贴图）、16 朝向实时旋转、walk 相位（CONTROL 轨迹采样）、Fall 姿态           | 与预烘焙帧并排对照目检；朝向 16 桶断言                                             | 3-4 天 |
-| **T3-3** | 效果层：crater Scorch decal、弹丸/粒子 billboard、waterElevation 水面平面、光标/标记 decal（已完成 2026-12-10：水面 pass + 贴花 + billboard；光标 marker 移交 T3-4——源码实证无 3D 光标 decal）    | T-C3/T-C4 观感 3D 版目检；水域平面与地形相交断言（uat_t33 双帧截图 + 像素钉）                                   | 2-3 天 |
-| **T3-4** | HUD 纹理叠加 + 输入（SHIFT+←/→ 旋转、tilt、zoom、minimap 视锥）（已完成 2026-12-10：键位表/HUD 叠加/官方光标；**minimap 取消——源码实证无此组件**） | 全键位 E2E；HUD 面板像素钉（uat_t34 同框截图 + 键位取景对比）                                                 | 1-2 天 |
-| **T3-5** | 验收波：3D 全特性同框（对照 acceptance E2E 同构战局）+ 2D/3D 并排 + 用户人工终审（已完成 2026-12-10：键位补全滚轮/拖拽/预设 + uat_t35 全特性同框 + 2D/3D 并排；main.py true3d 集成推迟留痕——见 §8） | 终审清单逐项通过（uat_t35 三图 + 人工终审清单）                                                          | 1 天   |
-| **T4-1** | main.py true3d 集成：renderer3d 适配器（Renderer 同协议——3D 世界经 GLScene + 2D 叠加经 NDC HUD pass 合成）+ create_game projection 分派 + 相机键位接线 | create_game true3d E2E（run_frame 截图 + 点击→世界往返 + walk/idle 两态目检）                                | 2-3 天 |
-| **T4-2** | pak 原生地形纹理：**资产缺失裁决留痕**——sparse checkout `Data/terrain` 无纹理库（仅 4 张缩略图）、`Data/Textures` 仅 11 张基础 TGA + `.txm` 编译产物；TerrTxm.cpp 链已考证（lst/FIT/tga/mask 四级 mip + Overlays） | 待资产补齐后接 TerrTxm 同链（结构已知）                                                                  | —     |
-| **T4-3** | 光照对齐：源码 = vertexNormal·lightDirection Lambert（quad.cpp:786 同构）+ shadow 字节（物体地形影，强度钳 0.2——需物影投射链）+ 天气光（rain/lightening） | shadow 投射链留后续波（现行校准 Lambert 保持）                                                              | —     |
-| **T4-4** | 动画集补全：walk/idle 两态（官方 stems GetupBack/Front、HitBack/Front/Left/Right、Idle、Jump 均在库）；getup/hit 接线需 domain 事件状态 → 留痕 | uat_t41 截图目检                                                                                      | 随 T4-1 |
-| **T4-5** | 水面细节：alphaDepth 三档渐变（quad.cpp:2069-2105：elevation ≥ waterElev−alphaDepth → alphaEdge 0x3f、≤ −3×alphaDepth → alphaDeep 0xff、其余 alphaMiddle 0xaf；fit AlphaShallow/Middle/Deep 可读）+ wAlpha = ±frameCosAlpha 波向位（quad.cpp:479-486） | uat_t42 岸线截图（浅水透/深水实）+ 像素钉                                                                 | 1 天   |
+| 阶段       | 内容                                                                                                                                                                                                                             | DOD                                                               | 量级     |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | ------ |
+| **T3-0** | 依赖安装（moderngl/numpy）；GL 上下文骨架（pygame OPENGL + moderngl）；clear 色渲染；CI 软渲染验证                                                                                                                                                     | 空场景 60fps；CI 决策留痕（mesa 可行/skipif）                                 | 0.5 天  |
+| **T3-1** | 相机（Camera 语义复刻）+ 顶点级高程地形网格（41×41，pak f32/tile 级派生）+ 官方地面纹理图集 + 连续坡面                                                                                                                                                            | 同布局 2D/3D 并排截图目检；framebuffer readback 断言；slope 连续断言（相邻 tile 顶点共享） | 2-3 天  |
+| **T3-2** | 机甲 ASE 网格直绘（stem+rgb 贴图）、16 朝向实时旋转、walk 相位（CONTROL 轨迹采样）、Fall 姿态                                                                                                                                                               | 与预烘焙帧并排对照目检；朝向 16 桶断言                                             | 3-4 天  |
+| **T3-3** | 效果层：crater Scorch decal、弹丸/粒子 billboard、waterElevation 水面平面、光标/标记 decal（已完成 2026-12-10：水面 pass + 贴花 + billboard；光标 marker 移交 T3-4——源码实证无 3D 光标 decal）                                                                          | T-C3/T-C4 观感 3D 版目检；水域平面与地形相交断言（uat\_t33 双帧截图 + 像素钉）              | 2-3 天  |
+| **T3-4** | HUD 纹理叠加 + 输入（SHIFT+←/→ 旋转、tilt、zoom、minimap 视锥）（已完成 2026-12-10：键位表/HUD 叠加/官方光标；**minimap 取消——源码实证无此组件**）                                                                                                                      | 全键位 E2E；HUD 面板像素钉（uat\_t34 同框截图 + 键位取景对比）                         | 1-2 天  |
+| **T3-5** | 验收波：3D 全特性同框（对照 acceptance E2E 同构战局）+ 2D/3D 并排 + 用户人工终审（已完成 2026-12-10：键位补全滚轮/拖拽/预设 + uat\_t35 全特性同框 + 2D/3D 并排；main.py true3d 集成推迟留痕——见 §8）                                                                                   | 终审清单逐项通过（uat\_t35 三图 + 人工终审清单）                                    | 1 天    |
+| **T4-1** | main.py true3d 集成：renderer3d 适配器（Renderer 同协议——3D 世界经 GLScene + 2D 叠加经 NDC HUD pass 合成）+ create\_game projection 分派 + 相机键位接线                                                                                                   | create\_game true3d E2E（run\_frame 截图 + 点击→世界往返 + walk/idle 两态目检） | 2-3 天  |
+| **T4-2** | pak 原生地形纹理：**资产缺失裁决留痕**——sparse checkout `Data/terrain` 无纹理库（仅 4 张缩略图）、`Data/Textures` 仅 11 张基础 TGA + `.txm` 编译产物；TerrTxm.cpp 链已考证（lst/FIT/tga/mask 四级 mip + Overlays）                                                         | 待资产补齐后接 TerrTxm 同链（结构已知）                                          | —      |
+| **T4-3** | 光照对齐：源码 = vertexNormal·lightDirection Lambert（quad.cpp:786 同构）+ shadow 字节（物体地形影，强度钳 0.2——需物影投射链）+ 天气光（rain/lightening）                                                                                                         | shadow 投射链留后续波（现行校准 Lambert 保持）                                   | —      |
+| **T4-4** | 动画集补全：walk/idle 两态（官方 stems GetupBack/Front、HitBack/Front/Left/Right、Idle、Jump 均在库）；getup/hit 接线需 domain 事件状态 → 留痕                                                                                                             | uat\_t41 截图目检                                                     | 随 T4-1 |
+| **T4-5** | 水面细节：alphaDepth 三档渐变（quad.cpp:2069-2105：elevation ≥ waterElev−alphaDepth → alphaEdge 0x3f、≤ −3×alphaDepth → alphaDeep 0xff、其余 alphaMiddle 0xaf；fit AlphaShallow/Middle/Deep 可读）+ wAlpha = ±frameCosAlpha 波向位（quad.cpp:479-486） | uat\_t42 岸线截图（浅水透/深水实）+ 像素钉                                       | 1 天    |
 
 合计 ≈ 2.5-3 周（串行；T3-1 与 T3-2 可部分并行）。
 
@@ -140,21 +140,21 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   * FallForward 末相位。留痕观察：Fall 末相位形态待 T3-5 人工终审裁决（bake 末相位
     未见明显倒地姿态）。基线 1192（1158 经典 + 34 T3 系），四门禁全绿。
 * 2026-12-10 二次 review（用户质询"4 项留痕不修的理由/截图是否复刻 MC2"）：
-  - 4 项复核：FOV 留痕**升级为源码实证**（Camera.cpp:1899-1905 setOrthogonal 透视
-    = 标准针孔，与 proj_matrix 同构——原推断成立）；键位映射属排期未到（非拒绝）；
+  * 4 项复核：FOV 留痕**升级为源码实证**（Camera.cpp:1899-1905 setOrthogonal 透视
+    \= 标准针孔，与 proj\_matrix 同构——原推断成立）；键位映射属排期未到（非拒绝）；
     rotateLeft 已一致；**高程 16px/级留痕撤回**——pak 实测 elevation 是连续 f32
     0..374（非整级），源码 quad 顶点 z 直读 → 修；
-  - 观感偏差修正 4 项：**ASE_TO_PX 0.8→0.25**（tgl.cpp:788 直读无缩放，机甲比原版
+  * 观感偏差修正 4 项：**ASE\_TO\_PX 0.8→0.25**（tgl.cpp:788 直读无缩放，机甲比原版
     大 3.2 倍历史 bug）；**MC2.x = −ASE.x 镜像**（tgl.cpp:788，法线叉积交换顺序
     补偿绕向反转）；**相机海拔常量 ×0.25**（alt 1200wu→300px、Min 560→140、
     MaxLo/Hi 1500/1600→375/400、ZoomRate 1500→375——首版直接沿用 wu 值当 px，
     视野 27 tile ≠ 原版 6.8 tile，观感缩 4 倍）；near/far 对齐（-400/61555wu →
     100/15389px）；
-  - **TerrainMesh.from_world_heights**：连续 f32 顶点高直读入口（×0.25px，无量化
+  * **TerrainMesh.from\_world\_heights**：连续 f32 顶点高直读入口（×0.25px，无量化
     无平滑）——整级量化保留为 2D 逻辑层决策，3D 渲染不经过；
-  - 轴映射复核结论：MUNGA UP_AXIS=Y（Stuff/Vector3D.hpp:50）+ MadCat.ase 实测
+  * 轴映射复核结论：MUNGA UP\_AXIS=Y（Stuff/Vector3D.hpp:50）+ MadCat.ase 实测
     z-up（脚部顶点第三列贴地）+ tgl.cpp 映射组合 → 直通 (x,y,z) 且 x 取负成立；
-  - E2E：uat_t32 新增真实 pak（mc2_m02a）连续高程地形 + 机甲贴地截图；T3-1 覆盖
+  * E2E：uat\_t32 新增真实 pak（mc2\_m02a）连续高程地形 + 机甲贴地截图；T3-1 覆盖
     判据修（alt=300 后 mipmap 混合抹平绿斑，改非清屏覆盖计数）。基线 1196，
     四门禁全绿。
 * 2026-12-10 T3-2 源码考证（mech3d.cpp/ase\_parser 资产链实证）：
@@ -179,26 +179,26 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     （mapdata.cpp:277-298）在 0x40/0x80 写入随机波向 marker 位——旧口径 `!= 0`
     把干地误判水域（m02a pak 实测字节分布 {0,64,128,192} 全 dry，误报 75% 水域）；
     tile 水域 = 4 角顶点 bit0 任一（quad.cpp:454-457 任一角触发水面 pass）。
-    mc2_01 取证锁重取证：水旗 tile 100% 落 tt=2（7830/7830，修正前 9144/9233）；
-  * **fit [Water] 参数直源**（Terrain.cpp:1343-1365）：load_mission_water 解析
+    mc2\_01 取证锁重取证：水旗 tile 100% 落 tt=2（7830/7830，修正前 9144/9233）；
+  * **fit \[Water] 参数直源**（Terrain.cpp:1343-1365）：load\_mission\_water 解析
     Elevation/Frequency/Ampliture（原版拼写留痕）；缺省 = Terrain.cpp:107-115 静态
     默认（0/4.0/10.0）；m04 实测 50/9/2；
   * **水面 pass**（quad.cpp:453-457/459/488）：水面独立于地形纹理的半透明 pass——
     固定 waterElevation 平面 + 全局 frameCos 波动（mapdata.cpp:703-708
-    frameAngle += freq×dt、cos×amp）；帧池纹理循环（与 2D ground_pool("water")
-    同源）；GLScene.\_build_water_batch/render_water（u_wave_z 顶点注波）；
-  * **Scorch 贴花**（crater.cpp:202-267 口径）：4 角点各自 height_at 贴地弯折 +
-    OppRotate 旋转 + alpha blend + 环队 64（MAX_FOOTPRINTS 口径）；贴图复用
-    64Overlays/Scorch*.tga——原版 crater feet*.tga 真实包缺失（资产替换留痕）；
+    frameAngle += freq×dt、cos×amp）；帧池纹理循环（与 2D ground\_pool("water")
+    同源）；GLScene.\_build\_water\_batch/render\_water（u\_wave\_z 顶点注波）；
+  * **Scorch 贴花**（crater.cpp:202-267 口径）：4 角点各自 height\_at 贴地弯折 +
+    OppRotate 旋转 + alpha blend + 环队 64（MAX\_FOOTPRINTS 口径）；贴图复用
+    64Overlays/Scorch\*.tga——原版 crater feet\*.tga 真实包缺失（资产替换留痕）；
     SCORCHMARKS 调用在 mech.cpp:5324 #if 0 死代码——原版实装 = 脚印/弹坑；
-  * **粒子 billboard**（txmmgr MC2_ISEFFECTS bucket 口径）：CPU 相机 right/up 基
+  * **粒子 billboard**（txmmgr MC2\_ISEFFECTS bucket 口径）：CPU 相机 right/up 基
     构造面向 quad + alpha blend（弹丸 tracer 首版纯色，Camera3D.basis() public 化）；
   * **光标 marker 移交 T3-4**：源码实证无 3D 光标 decal（missiongui.cpp:3979+
     GUI 2D overlay + appearance tint）；
   * 实测坑留痕：numpy 切片 `data[:, 0:3]` 非 C-contiguous（Buffer 拒收——
     ascontiguousarray）；水面/decal/billboard 像素断言取样点须取 quad 投影内部
-    （边缘像素误判）；alt=300 透视 ~5.4 屏 px/world px；
-  * E2E：uat_t33 mc2_m04 真实包水面（fit 参数 + pak water 子集 + 波动双帧）+
+    （边缘像素误判）；alt=300 透视 \~5.4 屏 px/world px；
+  * E2E：uat\_t33 mc2\_m04 真实包水面（fit 参数 + pak water 子集 + 波动双帧）+
     贴花/billboard 同框截图目检（水面蓝相 + 水纹质感 + 岸线 + 深色烙印 + tracer）。
     留痕观察：岸线硬边（alphaDepth 渐变未实装）；贴花绘制于水面之后（水下地形
     贴花可见——原版语义待 T3-5 终审）。基线 1208（1158 经典 + 50 T3 系），四门禁全绿。
@@ -207,27 +207,27 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     （moveUp/Down/Left/Right）、SHIFT+←/→ = rotateLeft/Right（realRotation 累进
     degPerSecRot，达 rotationInc=11.25°=360/32 步进+清零）、SHIFT+↑/↓ = tiltUp/
     tiltDown——**源码 GUI 名反转实证**（tiltUp() 调 eye->tiltDown，:2603-2616）、
-    +/=/-/_ = zoomIn/zoomOut（zoomInc×frameFactor×scaleFactor）；
+    +/=/-/\_ = zoomIn/zoomOut（zoomInc×frameFactor×scaleFactor）；
   * **CameraData fit 直源**（missionscrn.fit:3-14）：RotationDegPerSec=6000/
     RotationIncrement=11.25/ZoomIncrement=10/ScrollIncrement=5000wu/BaseFrameLength=15；
   * **量纲校准留痕**：源码 frameLength 传秒（0.0167s）而 BaseFrameLength=15——
-    frameFactor≈0.0011 给出原版合理速率（旋转 ~6.7°/帧、scroll ~2.3px/帧、zoom
-    满量程 ~2s）；frameLength 传 ms 则 scroll 一步 3.6 屏（非原版观感）；
-  * **Camera3D 增量**：scale_factor()（1−(alt−Min)/testMax，Camera.cpp:2447 同式）
-    + move_up/down/left/right（OppRotate 方向向量 × target 平移）——**透视分支
-    moveLeft/Right 方向向量与正交分支相反**（moveLeft=+x 东，Camera.cpp:2753 实证）；
-  * **HUD 正交叠加**（GLScene.upload_hud/render_hud）：屏幕空间全幅 2D 纹理
+    frameFactor≈0.0011 给出原版合理速率（旋转 \~6.7°/帧、scroll \~2.3px/帧、zoom
+    满量程 \~2s）；frameLength 传 ms 则 scroll 一步 3.6 屏（非原版观感）；
+  * **Camera3D 增量**：scale\_factor()（1−(alt−Min)/testMax，Camera.cpp:2447 同式）
+    * move\_up/down/left/right（OppRotate 方向向量 × target 平移）——**透视分支
+      moveLeft/Right 方向向量与正交分支相反**（moveLeft=+x 东，Camera.cpp:2753 实证）；
+  * **HUD 正交叠加**（GLScene.upload\_hud/render\_hud）：屏幕空间全幅 2D 纹理
     （设计 §3 v1 全量上传口径）——实测坑：flipud 纹理 UV 轴向反配 = 垂直镜像
     （v=1=表面顶行=NDC 顶，UV 反向指派修复+单测钉）；
-  * **光标 sprite**（upload_cursor/render_cursor）：复用 T-C4 官方 walk 光标链
-    （cursors.fit Cursor0 + Cursors 图集色键 move_cursor_frame）+ 热点居中口径 +
+  * **光标 sprite**（upload\_cursor/render\_cursor）：复用 T-C4 官方 walk 光标链
+    （cursors.fit Cursor0 + Cursors 图集色键 move\_cursor\_frame）+ 热点居中口径 +
     NDC Buffer 逐帧重写（免逐帧重建 Buffer 对象）；
   * **minimap 取消（勘误）**：MC2 源码全库 grep 无 minimap/radar 组件——设计 §5
-    T3-4 的 minimap 项为设计期假设，源码实证不存在，取消留痕（2D bake_minimap 为
+    T3-4 的 minimap 项为设计期假设，源码实证不存在，取消留痕（2D bake\_minimap 为
     项目自研简报缩略图，非原版组件）；
   * 滚轮 zoomChoiceIn/Out（×5）与右键拖拽 rotate/tilt 留 T3-5（键盘口径先行）；
-    main.py create_game true3d 集成随 T3-5 验收波（main 零改动回归安全）；
-  * E2E：uat_t34 mc2_m04 真实包 3D 视图 + HUD 底板 + 官方 walk 光标同框截图 +
+    main.py create\_game true3d 集成随 T3-5 验收波（main 零改动回归安全）；
+  * E2E：uat\_t34 mc2\_m04 真实包 3D 视图 + HUD 底板 + 官方 walk 光标同框截图 +
     键位驱动取景对比（SHIFT+← 6 帧累进 → yaw 33.75° 三步进 + scroll 平移，岸线
     位置/角度显著变化）。基线 1223（1158 经典 + 65 T3 系），四门禁全绿。
 * 2026-12-10 T3-5 收口（验收波：键位补全 + 全特性同框 + 2D/3D 并排，源码考证先行）：
@@ -237,9 +237,9 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     actualRot/Tilt = rotationInc×0.1×|delta|——dx>0 → rotateRight（yaw −，与
     camera3d.rotate 语义合并为 `rotate(−inc×0.1×dx)`）、dy>0 鼠标下拉 → tiltDown
     俯视增强；零位移不消费（返回 False）；`CameraKeys.handle_camera_drag`；
-  * **视图预设 camera_view_preset**（Camera.cpp:2419-2426 setCameraView =
+  * **视图预设 camera\_view\_preset**（Camera.cpp:2419-2426 setCameraView =
     zoomValue+tiltValue 直设 altitude/pitch + clamp；MechCmd2.cpp:1359-1389 缺省槽
-    1200wu→300px/35°）：F2-F5 取槽、CTRL+F2-F5 赋槽（saved=(alt_px, pitch_deg)
+    1200wu→300px/35°）：F2-F5 取槽、CTRL+F2-F5 赋槽（saved=(alt\_px, pitch\_deg)
     参数化；**prefs 持久化留后续波**——T3 验收以 E2E 证据链为准）；
   * **main.py 集成推迟裁决**：设计 §4 renderer3d 注入属后续波——main.py 多处
     `game.renderer.render(...)` 调用点 + Renderer 大协议 = 全协议适配器大工程，
@@ -249,7 +249,7 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     (b) lookAt 锚 z=0 平面而地表 z≈50——billboard dz>12 投影出屏顶（dz=6 收口）；
     (c) 岸线取景条件：摆位 4 对角陆 tile + 前方 3×5 窗 ≥8 水 tile（侧后方水域
     不入画、单邻水仅屏缘一角——两版留痕）；
-  * E2E：uat_t35 三图——全特性同框（岸线水陆同框 + Madcat walk 相位 0/4 ×2 +
+  * E2E：uat\_t35 三图——全特性同框（岸线水陆同框 + Madcat walk 相位 0/4 ×2 +
     Scorch 贴花 + tracer billboard + HUD 底板 + 官方 walk 光标，机甲差分 + 各
     特性像素钉）+ 新交互链（滚轮 ×5 拉近 + 拖拽旋转 + 预设直设，三截图取景
     对比）+ 2D/3D 同布局并排（t31 手法：2D isometric 侧 + 3D 侧同纹理源）。
@@ -257,20 +257,20 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     （1158 经典 + 80 T3 系），四门禁全绿。
 * 2026-12-10 终审轮（用户 6 项终审清单裁决 + 源码复核，修 3 处复刻偏差）：
   * **W5 动画解析双 bug 实锤**（终审项 1 Fall 末相位根因）：
-    (a) [ase_parser.py](../../src/pymc2/infrastructure/ase_parser.py) `_parse_animation`
-    轨迹归属用 `re .search(text, 0, start)` 左most 语义 = **全文首个 NODE_NAME**
-    （官方 walk/fall 首节点恒 joint_root）→ 全部轨迹误归 → bake 恒等空转、
+    (a) [ase\_parser.py](../../src/pymc2/infrastructure/ase_parser.py) `_parse_animation`
+    轨迹归属用 `re .search(text, 0, start)` 左most 语义 = **全文首个 NODE\_NAME**
+    （官方 walk/fall 首节点恒 joint\_root）→ 全部轨迹误归 → bake 恒等空转、
     walk/Fall 相位零位移（W5 起真实资产动画从未生效——合成 fixture 单节点无此
     症状）；修 = finditer 预扫 + bisect 最近前驱（注释语义本就如此）；
-    (b) 官方文件动画挂 joint_* 骨架、蒙皮网格经 NODE_PARENT 挂接（同名配对
-    永远打不中）→ 新增 AseScene.joints（NODE_NAME/NODE_PARENT/静态 NODE_TM）
-    + bake 链式世界矩阵 W(node,t)=W(parent,t)×L(t)（轨迹=父相对；缺维用 rel0
-    父相对绑定补齐；delta=W(t)·W(t₀)⁻¹ 右乘世界绑定顶点）。修后 walk 相位
-    迈步分化 ~20px、Fall 0vs7 差 24px；
-  * **Fall 末相位锚定语义**（mech.h:121 MECH_GESTURE_FALLEN_F「单帧贴地」）：
+    (b) 官方文件动画挂 joint\_\* 骨架、蒙皮网格经 NODE\_PARENT 挂接（同名配对
+    永远打不中）→ 新增 AseScene.joints（NODE\_NAME/NODE\_PARENT/静态 NODE\_TM）
+    * bake 链式世界矩阵 W(node,t)=W(parent,t)×L(t)（轨迹=父相对；缺维用 rel0
+      父相对绑定补齐；delta=W(t)·W(t₀)⁻¹ 右乘世界绑定顶点）。修后 walk 相位
+      迈步分化 \~20px、Fall 0vs7 差 24px；
+  * **Fall 末相位锚定语义**（mech.h:121 MECH\_GESTURE\_FALLEN\_F「单帧贴地」）：
     修后末相位 48% 顶点低于地平面——原版由地形 z-buffer 遮蔽呈现贴地 →
     渲染状态改造：地形/机甲 = 深度写入 pass、水面/贴花/billboard = 深度测试
-    开 + 不写深度（quad.cpp:753 MC2_DRAWALPHA 半透明 pass 口径）；沉入部分
+    开 + 不写深度（quad.cpp:753 MC2\_DRAWALPHA 半透明 pass 口径）；沉入部分
     被地形遮挡 = 贴地观感；
   * **贴花绘制序裁决**（终审项 3）：quad.cpp:290-299 贴花属地形 pass（:753
     水面才提交）→ 原版水下贴花被水面覆盖；旧实现贴花后画于水面之上 = 误复刻
@@ -278,60 +278,60 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     正确变不可见（改贴干岸取景）；
   * **色调差裁决**（终审项 4）：实测 2D 平地 ≈ 纹理原生 ×1.9-2.3（M2 六轮
     观感校准链 = 原版观感代理），3D Lambert 0.55/0.45 flat 仅 ×0.90 →
-    校准 TERRAIN_AMBIENT=1.1/TERRAIN_DIFFUSE=0.9（flat ≈ ×1.81；坡面域
-    [1.1, 2.0]）——并排图两侧色调整齐（2D 土黄 vs 3D 草绿消除）；光照像素钉
+    校准 TERRAIN\_AMBIENT=1.1/TERRAIN\_DIFFUSE=0.9（flat ≈ ×1.81；坡面域
+    \[1.1, 2.0]）——并排图两侧色调整齐（2D 土黄 vs 3D 草绿消除）；光照像素钉
     单测改常量同源推导；
   * 终审项 2（岸线硬边）：源码实证水面为几何相交硬边 + wAlpha 逐顶点波浪
     调制（quad.cpp:479-486 water&64/128 → ±frameCosAlpha）——硬边与原版一致，
     波浪 alpha 调制留后续；终审项 5（光照）= 本次校准收敛；终审项 6（水面
-    入画）：uat_t35 岸线取景水陆同框 + waterElevation 平面语义与原版一致；
-  * 深度语义连带修正：GL 单测水面 plane_z=2 过深度（z-fight 规避）、贴花/
+    入画）：uat\_t35 岸线取景水陆同框 + waterElevation 平面语义与原版一致；
+  * 深度语义连带修正：GL 单测水面 plane\_z=2 过深度（z-fight 规避）、贴花/
     billboard 改平地 tile（尖峰 tile 整面遮挡实证）、HUD 混合期望值常量同源、
     t31 道路灰判据上界放开（cement 120×1.81≈217 钳出旧界）；机甲 e2e 贴地
     +0.5 防脚底 z-fight；
-  * 基线 1239（+U9 轨迹归属钉），四门禁全绿；uat_t31..t35 全量重生成
+  * 基线 1239（+U9 轨迹归属钉），四门禁全绿；uat\_t31..t35 全量重生成
     （提亮/深度语义变更连带）。
 * 2026-12-11 T4 收口（用户指令「明确未复刻的 5 个差距，参照源码赶上，要有 3D」——
   T4-1 main true3d 集成 + T4-5 水面三档 alpha + T4-4 walk/idle 两态实装；T4-2/T4-3
   资产缺失/shadow 链留痕见 §5 表）：
   * **Renderer3D 适配器**（presentation/renderer3d.py，Renderer 同协议）：GL 世界
     （GLScene 地形/水面/机甲/粒子/billboard）+ 2D 叠加 NDC HUD pass（HUD 底板/
-    选中环/拖框/提示/结算遮罩 draw_settlement_overlay——GL 窗口面不接纳 blit）；
+    选中环/拖框/提示/结算遮罩 draw\_settlement\_overlay——GL 窗口面不接纳 blit）；
     程序化回退保底（GLScene.create None → 清屏 + 方块，永不抛错）；
-  * **main.py 组合根分派**：create_game projection="true3d" → Renderer3D（Game.renderer
-    联合类型注解）；交互链 true3d 分派——滚轮（button 4/5 → handle_wheel）、
+  * **main.py 组合根分派**：create\_game projection="true3d" → Renderer3D（Game.renderer
+    联合类型注解）；交互链 true3d 分派——滚轮（button 4/5 → handle\_wheel）、
     SHIFT+方向键 rotate/tilt 与 +/− zoom（先于 2D 语义消费；无 SHIFT 方向键保持
-    2D 队形移动——键位共存）；camera_ctl._zoom/clamp_camera isinstance 窄化
-    （true3d 滚轮已在 handle_event 消费并 return，_zoom 不达）；
+    2D 队形移动——键位共存）；camera\_ctl.\_zoom/clamp\_camera isinstance 窄化
+    （true3d 滚轮已在 handle\_event 消费并 return，\_zoom 不达）；
   * **相机口径映射（实测坑 ×2）**：(a) 2D cam = 视口左上世界像素 → 3D target =
-    cam + 屏半宽（视口中心）；(b) clamp_camera true3d 分支 = 钳 target 在逻辑窗内
-    （cam 可为负）——旧口径 cam.x 钳死 0 → 3D 视场 ~±96 世界 px（透视窄视场，
+    cam + 屏半宽（视口中心）；(b) clamp\_camera true3d 分支 = 钳 target 在逻辑窗内
+    （cam 可为负）——旧口径 cam.x 钳死 0 → 3D 视场 \~±96 世界 px（透视窄视场，
     MC2 默认 zoom 观感同源）无法平移到 x>736 的部署群，机甲永不入画；
   * **pak 裁剪窗对齐（实测坑 3）**：逻辑层 = 裁剪窗 40×40 tile，pak 网格全图
-    （m04 119 tiles）→ Renderer3D.mission_crop 切片（crop_origin 起 41×41 顶点 +
+    （m04 119 tiles）→ Renderer3D.mission\_crop 切片（crop\_origin 起 41×41 顶点 +
     水域 tile 平移进窗坐标系）；不切则机甲 z=-37 沉底、地形/单位跨坐标系错位；
-  * **bake 候选链**：mc2_assets.mech_ase_stem（chassis id → ASE stem；id 实例
-    后缀剥除回退——raven-01 → raven 命中 Raven.ase）；Renderer3D.\_mech_meshes
-    负缓存 + walk stem 组 bake（T4-4 两态：moving=move_target 非空 → 相位时钟；
-    静止 → 静态网格）；draw_settlement_overlay 联合类型窄化配套实装；
-  * **T4-5 水面三档 alpha**（quad.cpp:2069-2105 直源）：_WATER shader in_alpha
-    逐顶点（u_alpha×v_alpha）；TerrainMesh.water_alphas（edge=plane−depth → 0x3f、
+  * **bake 候选链**：mc2\_assets.mech\_ase\_stem（chassis id → ASE stem；id 实例
+    后缀剥除回退——raven-01 → raven 命中 Raven.ase）；Renderer3D.\_mech\_meshes
+    负缓存 + walk stem 组 bake（T4-4 两态：moving=move\_target 非空 → 相位时钟；
+    静止 → 静态网格）；draw\_settlement\_overlay 联合类型窄化配套实装；
+  * **T4-5 水面三档 alpha**（quad.cpp:2069-2105 直源）：\_WATER shader in\_alpha
+    逐顶点（u\_alpha×v\_alpha）；TerrainMesh.water\_alphas（edge=plane−depth → 0x3f、
     deep=plane−3×depth → 0xff 后写覆盖、余 0xaf；depth≤0 退化全 1.0=旧口径恒等）；
     WaterParams 四键 AlphaDepth/Shallow/Middle/Deep（fit 浮点文本 "48.0" →
-    _as_int float 回退坑）；renderer3d \_water_plane_z/\_upload_terrain 透传；
-  * **联动修复**：handle_event shift 读取 getattr(event,"mod",0)（存量 e2e Event
-    无 mod 属性——11 例回归）；camera_ctl/main 联合类型 mypy 窄化全落；
-  * E2E：uat_t41 三图——mc2_m04 真实包 create_game(projection="true3d") 全链
-    run_frame（Raven/Catapult/LaoHu 真实 ASE 模型 + 官方贴图入画目检）+ 点击选中
-    （world_to_screen → MOUSEBUTTONDOWN → selected_ids 命中）+ SHIFT 旋转/滚轮
+    \_as\_int float 回退坑）；renderer3d \_water\_plane\_z/\_upload\_terrain 透传；
+  * **联动修复**：handle\_event shift 读取 getattr(event,"mod",0)（存量 e2e Event
+    无 mod 属性——11 例回归）；camera\_ctl/main 联合类型 mypy 窄化全落；
+  * E2E：uat\_t41 三图——mc2\_m04 真实包 create\_game(projection="true3d") 全链
+    run\_frame（Raven/Catapult/LaoHu 真实 ASE 模型 + 官方贴图入画目检）+ 点击选中
+    （world\_to\_screen → MOUSEBUTTONDOWN → selected\_ids 命中）+ SHIFT 旋转/滚轮
     zoom + walk/idle 两态截图；单测 +18（true3d 分派/逆变换往返/键位路由/相机
-    平移让位 2D 队形/water_alphas 三档数值钉/fit 四键/负缓存）。基线 1262
+    平移让位 2D 队形/water\_alphas 三档数值钉/fit 四键/负缓存）。基线 1262
     （1239 经典基线 + 23 T4 系），四门禁全绿。
 * 2026-12-11 T4 原版画面对比（用户质询「有没有 websearch 找 MC2 画面对比」——
   T4 波缺失此项，补做）：Sarna.net 官方 BattleTech wiki 截图存档 5 张
-  （busy_scene/beach/water_battle/land_bridge/furball，PRE-ALPHA 水印）下载至
-  ``~/.pymc2/mc2-reference/``（**版权资产零入库**——同官方资产裁决）；并排对比图
-  ``compare/t41_vs_original.png``（beach/busy_scene × uat_t41 两图，仅本地）。
+  （busy\_scene/beach/water\_battle/land\_bridge/furball，PRE-ALPHA 水印）下载至
+  `~/.pymc2/mc2-reference/`（**版权资产零入库**——同官方资产裁决）；并排对比图
+  `compare/t41_vs_original.png`（beach/busy\_scene × uat\_t41 两图，仅本地）。
   逐项差异清单（按观感权重排序）：
   1. **地形纹理连续性（最大差距）**：原版 = 大区块连续纹理，无 tile 边界感；
      我方 = 每 tile UV 0..1 平铺 grass 裁块 → 明显网格拼缝。源码口径：quad 顶点
@@ -339,68 +339,69 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
      非 per-tile 平铺——T4-2 资产缺失 + UV 链改造（依赖 terrain 纹理资产补齐）；
   2. **机甲投影阴影**：原版机甲/物体在地形上有清晰投影（quad.cpp shadow 字节 +
      物影投射链——T4-3 留痕项的可见形态）；我方无——**T5-2 已收敛**（2026-12-12
-     shadow@30 顶点光照钳制链落地，uat_t52 A/B 目检；物影投射链 = 哪些 tile 烘
+     shadow\@30 顶点光照钳制链落地，uat\_t52 A/B 目检；物影投射链 = 哪些 tile 烘
      shadow 的编辑器逻辑，静态 pak 已含烘焙结果，无需实时投射）；
   3. **场景对象**：原版画面树/建筑/帐篷/载具密集（pak packet 1 静态对象表已解析）
-     ——3D 侧 decorations/billboard 未实装（存储即接口）——**树链 T5-3 已收敛**
-     （2026-12-12 官方 ASE 交叉 quad + TGL alpha 纹理，uat_t53 目检；建筑 T5-3b）；
+     ——3D 侧 decorations/billboard 未实装（存储即接口）——**树 + 建筑链 T5-3/
+     T5-3b 已收敛**（2026-12-12/13 官方 ASE mesh + TGL alpha/diffuse 纹理、
+     多材质分批、实例朝向；uat\_t53 两张目检；帐篷/载具散件后续波）；
   4. **色调**：原版暖褐/沙色饱和；我方 grass 裁块偏灰绿（部分 = 取景 biome 差异，
      部分 = 贴图源差异，随 1 收敛）；
   5. **水面**：原版浅水白泡沫 → 深水蓝渐变（与 T4-5 三档 alpha 实装同语义，
-     uat_t41 取景未含水域——岸线截图沿用 uat_t35）；
-  尺度注：原版宣传图 zoom 档与机甲屏占比均与我方 alt=300 缺省不同（同 zoom
-  对比待滚轮拉远后目检；MC2_VIEW 预设/持久化后续波）。行动：差异 1-3 立项
-  T5 波候选（依赖链：terrain 纹理资产 → UV 图集链 → 阴影 → 对象 billboard）。
+     uat\_t41 取景未含水域——岸线截图沿用 uat\_t35）；
+     尺度注：原版宣传图 zoom 档与机甲屏占比均与我方 alt=300 缺省不同（同 zoom
+     对比待滚轮拉远后目检；MC2\_VIEW 预设/持久化后续波）。行动：差异 1-3 立项
+     T5 波候选（依赖链：terrain 纹理资产 → UV 图集链 → 阴影 → 对象 billboard）。
 * 2026-12-11 T5-1 收口（用户指令「按方案开始 T5 波，先补齐 terrain 资产」）：
   * **txm 链全面考证（W1 判定勘误）**：textureData u32 **不是** RGBA 颜色——
     低 16 位 = Base TXM 索引（quad.cpp:110-114 getTextureHandle 直源）、高 16 位
-    = Overlay TXM 索引（Vertex.h:43-46；0xFFFF = 无 overlay）；Base 索引 →
-    任务纹理清单 ``Data/Textures/<mission>.lst``（null 分隔序列，m04 = 283 项）
-    第 N 项；``.txm`` = ``%08d.%08d.txm``（baseHandle.overlayIdx）= **LZW 变体
+    \= Overlay TXM 索引（Vertex.h:43-46；0xFFFF = 无 overlay）；Base 索引 →
+    任务纹理清单 `Data/Textures/<mission>.lst`（null 分隔序列，m04 = 283 项）
+    第 N 项；`.txm` = `%08d.%08d.txm`（baseHandle.overlayIdx）= **LZW 变体
     压缩的 64×64 RGBA8888 无头像素图**（16384 B；lzdecomp.cpp x86 asm 直源移植：
     9 位码起步、freeIndex 达 maxIndex 且宽 <12 时宽 +1、CLEAR=256 重置后下一
     code 为字面量、EOF=257、KwKwK 串 = oldChain 串 + oldSuffix）——
-    infrastructure/txm.py（lz_decomp/parse_txm/load_texture_list/decode_tile/
-    base_index/overlay_index + pixels_to_surface）；
+    infrastructure/txm.py（lz\_decomp/parse\_txm/load\_texture\_list/decode\_tile/
+    base\_index/overlay\_index + pixels\_to\_surface）；
   * **资产现状全网裁决（用户裁决：双轨并行）**：m04 引用 283 txm，Shared Source
     release 仅 100（m04 命中 3 个且零使用）、alariq/mc2srcdata 复刻 repo 同源
     （757 文件中 txm 100）、myabandonware/archive.org/moddb 需人工下载——
-    **base tile 纹理公开渠道不可自动补齐**；MC2AssetPack.load_terrain_txm 真链
+    **base tile 纹理公开渠道不可自动补齐**；MC2AssetPack.load\_terrain\_txm 真链
     钩子已落（覆盖判定 len(tiles)/len(lst)，完整 ISO 到位即启用）；
-  * **T5-1b biome 整图连续 UV（立即生效）**：TerrainMesh.quad_uvs continuous
+  * **T5-1b biome 整图连续 UV（立即生效）**：TerrainMesh.quad\_uvs continuous
     口径（全局 UV = tile 坐标 × 0.125——每 8 tile 重复一次 sheet；相邻 tile
     共享边界 UV + REPEAT 平铺）+ renderer3d grass 源 = biome sheet 整图
-    （1024px 连续源）——**tile 拼缝从 tiles² 量级（1600 处）降到 5 处**，uat_t41
+    （1024px 连续源）——**tile 拼缝从 tiles² 量级（1600 处）降到 5 处**，uat\_t41
     重生成目检 = 大区块连续纹理、观感对齐原版（对比报告差异 1 收敛）；
     道路保持 per-tile 平铺（cement 单块纹理）；
   * 单测 +8（txm）：合成 LZW 位流钉（CLEAR+字面量/宽度增长/截断）+ 真资产钉
-    （16384 B/lst 283/索引取 tile/位分解）——fixture pack_codes 宽度状态机同步
-    解码器（首版固定 9 位打包 → 10 位切换后错位，实测坑留痕）；get_code 边界
-    = 源码 end−3 语义（末 3 字节内允许 dword 越界读，Python ljust 补 0）。
+    （16384 B/lst 283/索引取 tile/位分解）——fixture pack\_codes 宽度状态机同步
+    解码器（首版固定 9 位打包 → 10 位切换后错位，实测坑留痕）；get\_code 边界
+    \= 源码 end−3 语义（末 3 字节内允许 dword 越界读，Python ljust 补 0）。
     基线 1270（1262 + 8），四门禁全绿；T5-2 阴影 / T5-3 对象 billboard 留
     下一步。
-* 2026-12-11 T5-1c 资产突破（用户质询「不是已经下载了吗？」→ 复检 ~/Downloads）：
+* 2026-12-11 T5-1c 资产突破（用户质询「不是已经下载了吗？」→ 复检 \~/Downloads）：
   * **RIP zip 残片 = FastFile 归档**（magic 0xCADDECAF；格式实证破译：8 B 头
-    magic+numFiles + N×266 B entry{offset, csize, usize, crc, name[250]}，
+    magic+numFiles + N×266 B entry{offset, csize, usize, crc, name\[250]}，
     entry 内 zlib 流；5 个下载残片全缺 central directory，逐 local header
     扫描提取）：art.fst / misc.fst / mission.fst 完整 + textures.fst 恢复
     58,282,888 B / 90,228,307 B——**5351 项全部提取成功、零失败**；
-  * **纹理资产全景落地**（~/.pymc2/mc2-assets/Data/Textures，零入库）：
+  * **纹理资产全景落地**（\~/.pymc2/mc2-assets/Data/Textures，零入库）：
     **txm 4055 个**（全部 16384 B 完整）+ lst 35 个 + Textures 根 tga 575 +
-    64/ 11 tga + 64mask/ 126 + 64overlays/ 475 + Defaults/ 27 + Random_Maps/
-    5 jpg；mission.fst 提取 mc2_m04.fit（93,755 B）+ mc2_m04.pak（420,057 B）
+    64/ 11 tga + 64mask/ 126 + 64overlays/ 475 + Defaults/ 27 + Random\_Maps/
+    5 jpg；mission.fst 提取 mc2\_m04.fit（93,755 B）+ mc2\_m04.pak（420,057 B）
     → Data/Missions/；
-  * **lst 全景勘误（纠正 T5-1 考证）**：35 lst = mc2_01..24.lst **共享库分卷**
-    （100..617 项）+ **mc2_m01..m10.lst 任务库** + tut_03/05.lst；此前把共享
-    mc2_04.lst（283 项）误当 m04 任务清单——真任务清单 = **mc2_m04.lst（54 项）**；
-  * **解码器真资产验证**：35 lst 全量 5,937 tile 解码 **0 失败**；mc2_m04.lst
+  * **lst 全景勘误（纠正 T5-1 考证）**：35 lst = mc2\_01..24.lst **共享库分卷**
+    （100..617 项）+ **mc2\_m01..m10.lst 任务库** + tut\_03/05.lst；此前把共享
+    mc2\_04.lst（283 项）误当 m04 任务清单——真任务清单 = **mc2\_m04.lst（54 项）**；
+  * **解码器真资产验证**：35 lst 全量 5,937 tile 解码 **0 失败**；mc2\_m04.lst
     54 tile 蒙太奇目检 = 城镇水泥砖 + 道路覆盖（弯道/直道/十字，alpha 形状
     蒙版完好）——观感正确；
-  * **pak 实测索引**（mc2_m04.pak terrain textureData）：高频 base = 18
+  * **pak 实测索引**（mc2\_m04.pak terrain textureData）：高频 base = 18
     （0xFFFF0012，13,080 tile）、34、233+overlay 270、237+overlay 271、
     2755（低频）；textures.fit（textures.fst 内）= 纹理集定义（MaxTerrain-
     Textures=3000 / Types=255 / Overlays=17 / Details=2 / Transitions=2000；
-    TerrainType0 = water_ocean、Type10 = cement_1）；官方加载链：Terrain.cpp:405
+    TerrainType0 = water\_ocean、Type10 = cement\_1）；官方加载链：Terrain.cpp:405
     init("textures", pakFileStem) → textures.fit TerrainType 序 initTexture
     （Data/Textures/64/<TerrainName>.tga × 4 mip 各占 1 槽，TerrainId 同
     Type0 的走 16×16 空槽）→ Overlay/Detail 续编 → transitions 运行时
@@ -408,109 +409,134 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   * **待解**（T5-1c 接线前最后一次考证）：base 18/34/233/237 按官方序模拟落
     Undefined 类型（无 TGA）——texconv.cpp txmToTileLookup 表提示 txm 命名
     第一段可能为 hash/槽位复合值，索引→txm 文件映射未闭合；下段会话用
-    mc2_m04.lst 54 项文件名第一段数值与 pak base 索引做数值取证收口；
+    mc2\_m04.lst 54 项文件名第一段数值与 pak base 索引做数值取证收口；
   * 官方链考证新证据留痕：TerrTxm.cpp:77 lst 仅作 quickLoad 存在性检查
     （magic list）；mcTextureManager::loadTexture（txmmgr.cpp:1189）按
     TGA 全路径直载 + 节点缓存；数据区块文件表结构写进本节备移植 fst.py。
 * 2026-12-11 T5-1c-2 per-quad 真链纹理接线（用户指令「继续推进源码资源使用，
   再次用截图验证」）：
-  * **索引语义最终收口（决定性源码）**：txm 文件名 = ``%08d.%08d.txm`` %
+  * **索引语义最终收口（决定性源码）**：txm 文件名 = `%08d.%08d.txm` %
     **(typeInfo, overlayInfo)**（TerrTxm.cpp:1116/1318 createTransition 直源）；
     typeInfo = quad 四角 terrainType 打包 u32（mapdata.cpp:228-231 calcTransitions：
     v1 + v2<<8 + v3<<16 + v4<<24）；overlay = textureData 高 16 位。pak 里
-    textureData 低 16 位（18/34/233…）= 官方 calcTransitions 运行后的 textures[]
+    textureData 低 16 位（18/34/233…）= 官方 calcTransitions 运行后的 textures\[]
     槽位号，**不可反推源纹理；正确键 = (typeInfo, overlay)**。m04 数值取证：
-    quad typeInfo 34/35 直接命中 mc2_m04.lst 文件名第一段（唯一 miss =
+    quad typeInfo 34/35 直接命中 mc2\_m04.lst 文件名第一段（唯一 miss =
     0x02020202 纯 Undefined 纯色 → 官方走 64/undefined.tga 路径不生成 txm）；
   * **官方渲染分路（quad.cpp:248+ terrainTextures2 新路径直源）**：野外 quad =
     colormap 大图单 pass（≈T5-1b biome 连续 UV，本波继续当底图）；纯 cement
-    同型 quad = ``<typeInfo>.00065535.txm`` / ``64/<TerrainName>.tga`` SOLID
+    同型 quad = `<typeInfo>.00065535.txm` / `64/<TerrainName>.tga` SOLID
     单纹理；cement+overlay quad = 底图 + txm **alpha 叠加双 pass**
     （quad.cpp:275-291）。txm = 官方预编译完整合成（createTransition：
     combineTxm 地形 mask 混合 + combineOverlayTxm overlay 烘进，
     textureFromMemoryAlpha → alpha0 区 = 野外）；
-  * **实现**（mc2_assets.mission_terrain_atlas + renderer3d 双 pass）：
-    TerrainAtlas（surface + uv_by_key + overlay_tiles，64px 网格拼图 + 半纹素
+  * **实现**（mc2\_assets.mission\_terrain\_atlas + renderer3d 双 pass）：
+    TerrainAtlas（surface + uv\_by\_key + overlay\_tiles，64px 网格拼图 + 半纹素
     内缩 UV）；atlas 键 = cement∪overlay quad（纯野外键排除——底图职责）；
-    renderer3d._ensure_mesh 先建 atlas → overlay tile 集平移进裁剪窗（**mesh
+    renderer3d.\_ensure\_mesh 先建 atlas → overlay tile 集平移进裁剪窗（**mesh
     子集约定 = (col, row)**——转置 bug 实测留痕：水域/道路集错位）；
-    scene3d.upload_terrain 加 atlas_surface/uv_rects/road_alpha；render_terrain
-    overlay pass = blend + depth_mask off + **LEQUAL**（同深度草地共面叠加，
-    默认 LESS 整块剔除——实测留痕）+ 原色直出（u_ambient=1/diffuse=0——沿用
+    scene3d.upload\_terrain 加 atlas\_surface/uv\_rects/road\_alpha；render\_terrain
+    overlay pass = blend + depth\_mask off + **LEQUAL**（同深度草地共面叠加，
+    默认 LESS 整块剔除——实测留痕）+ 原色直出（u\_ambient=1/diffuse=0——沿用
     草地 1.8× 系数会把浅灰水泥砖 clamp 成白块，实测留痕）；
-    TerrainMesh.base_covers_all（底图铺满全部 tile——否则 txm 透明区透清屏色）；
+    TerrainMesh.base\_covers\_all（底图铺满全部 tile——否则 txm 透明区透清屏色）；
   * **坑三连（全实测）**：① Shared Source undefined.tga = 洋红占位图
-    （_is_magenta_placeholder → biome 草地帧兜底）；② txm 像素 dword = GOS
+    （\_is\_magenta\_placeholder → biome 草地帧兜底）；② txm 像素 dword = GOS
     原生 **BGRA**（x86 LE）——按 RGBA 解读会 R/B 互换 + alpha 错位
     （frombytes "BGRA" 直源）；③ 地形 shader alpha 恒 1 → 透传纹理 alpha。
     RIP 版 64/undefined.tga 在 textures.fst 截断区未获取（真 undefined 内容
     待完整 ISO）；
-  * 单测 +9（test_terrain_atlas：txm 文件名钉/洋红检测/合成 pack 全链——
+  * 单测 +9（test\_terrain\_atlas：txm 文件名钉/洋红检测/合成 pack 全链——
     LZW 位流回写 txm + 键筛选 + 严格回退 + 真资产 56 键全命中钉）；
-    e2e +2（test_t51_true3d_txm_e2e：atlas 旗标 + 城镇非草地像素断言 +
-    水面共存；截图 uat_t51 人工终审 = 草地 + 官方水泥平台/道路纹理）。
+    e2e +2（test\_t51\_true3d\_txm\_e2e：atlas 旗标 + 城镇非草地像素断言 +
+    水面共存；截图 uat\_t51 人工终审 = 草地 + 官方水泥平台/道路纹理）。
 * 2026-12-12 T5-2 收口（官方机甲投影阴影链，DevSquad 五步）：
-  * **源码考证（quad.cpp:786-796 直源）**：PostcompVertex.shadow = BYTE@30
-    （Vertex.h:52 布局直源：vertexNormal 3f@0 / elevation f@12 / textureData@16 /
-    localRGBLight@20（官方预烘焙顶点光，prelight 未接留痕）/ terrainType@24 /
-    selected@28 / water@29 / shadow@30 / highlighted@31）；渲染公式
+  * **源码考证（quad.cpp:786-796 直源）**：PostcompVertex.shadow = BYTE\@30
+    （Vertex.h:52 布局直源：vertexNormal 3f\@0 / elevation f\@12 / textureData\@16 /
+    localRGBLight\@20（官方预烘焙顶点光，prelight 未接留痕）/ terrainType\@24 /
+    selected\@28 / water\@29 / shadow\@30 / highlighted\@31）；渲染公式
     `lightIntensity = vertexNormal·lightDirection; if (shadow && intensity > 0.2f)
-    intensity = 0.2f` → 顶点 RGB 变暗；**单顶点语义**：quad.cpp 只查 vertices[0]
+    intensity = 0.2f` → 顶点 RGB 变暗；**单顶点语义**：quad.cpp 只查 vertices\[0]
     （quad 主顶点 = 左上）——无 4 角归并（编辑器烘焙的树/建筑投影，非实时 shadow map）；
-  * **数据链**（mission_pak）：_SHADOW_FLAG_OFFSET=30 解析 → TerrainTile.shadow；
+  * **数据链**（mission\_pak）：\_SHADOW\_FLAG\_OFFSET=30 解析 → TerrainTile.shadow；
     tile 归并 water 分支保留 shadow、shadow 分支独立成 tile（单顶点语义，无扩散）；
     pak 实测 shadow 旗标顶点：m05=4297（最密）→ 510 主顶点 tile（m04=512/m01=1069/
     m03=1349/m06=916/m10=674）；m05 裁剪窗 (0,0) 全含 351 tile（目检用例选型依据）；
-  * **渲染链**（scene3d/renderer3d）：TerrainMesh.shadow_tiles（(col,row) 约定同
-    road_tiles）→ quad_shadows()（子集 tile 序 4× 重复 per-vertex）→ shader
+  * **渲染链**（scene3d/renderer3d）：TerrainMesh.shadow\_tiles（(col,row) 约定同
+    road\_tiles）→ quad\_shadows()（子集 tile 序 4× 重复 per-vertex）→ shader
     `in_shadow`/`v_shadow` 钳制 `lambert = mix(lambert, min(lambert, 0.2), v_shadow)`
     （quad.cpp:788-792 直源）；机甲/贴花 VAO 补零 buffer 对齐 attribute 数（单
-    program 双用途，不分裂 shader）；renderer3d._ensure_mesh pak 分支平移裁剪窗
+    program 双用途，不分裂 shader）；renderer3d.\_ensure\_mesh pak 分支平移裁剪窗
     shadow 集进 mesh；**理论亮度比**：shadow lambert 0.2 vs 正常 0.78 →
     (1.1+0.9×0.2)/(1.1+0.9×0.78) ≈ 0.71；实测全窗 A/B = 0.807（水面 + HUD 稀释）；
-  * **测试坑留痕**：① quad_shadows grass 全子集 = tiles²×4（非 tile 数×4——
+  * **测试坑留痕**：① quad\_shadows grass 全子集 = tiles²×4（非 tile 数×4——
     2×2 网格 = 16 corner，首版断言 (8,) 误算）；② road 子集测试须显式传
-    road_tiles（None → 空 mask → 空 flags）；③ 测试改 mesh.shadow_tiles 后
-    `r._upload_terrain()` 只重传 VAO 即生效（_ensure_mesh 会从 pak 数据重建
-    覆盖手动改动——A/B 对照正确姿势）；④ overlay pass（road_alpha：u_diffuse=0）
+    road\_tiles（None → 空 mask → 空 flags）；③ 测试改 mesh.shadow\_tiles 后
+    `r._upload_terrain()` 只重传 VAO 即生效（\_ensure\_mesh 会从 pak 数据重建
+    覆盖手动改动——A/B 对照正确姿势）；④ overlay pass（road\_alpha：u\_diffuse=0）
     下 shadow 钳制自然无效化（lambert×0），overlay 原色直出为 T5-1c-2 既定裁决，
     阴影暗化由 grass 底图 pass 承载——双 pass 架构与官方单 pass 顶点光照的
     结构差异留痕；
-  * 单测 +4（test_mission_pak：shadow@30 解析 + 单顶点无扩散 + water 保留；
-    test_terrain_atlas：quad_shadows 序钉 + road 子集一致）；e2e +2
-    （test_t52_true3d_shadow_e2e：m05 A/B 亮度 on<off + pak 直源 tile 数钉 +
-    截图 uat_t52 人工终审 = A/B 并排目检 on 有 tile 对齐方形暗簇、off 无）。
+  * 单测 +4（test\_mission\_pak：shadow\@30 解析 + 单顶点无扩散 + water 保留；
+    test\_terrain\_atlas：quad\_shadows 序钉 + road 子集一致）；e2e +2
+    （test\_t52\_true3d\_shadow\_e2e：m05 A/B 亮度 on\<off + pak 直源 tile 数钉 +
+    截图 uat\_t52 人工终审 = A/B 并排目检 on 有 tile 对齐方形暗簇、off 无）。
     基线 1286（1280 + 6），四门禁全绿。
 * 2026-12-12 T5-3 收口（场景静态对象 3D 渲染——pak packet 1 消费，DevSquad 五步）：
-  * **源码考证（S1 直源实证）**：官方树外观链 = TGL ini（Data/TGL/TC1_1.ini：
-    [TGLData] FileName0=tc1_1 Distance0=0 / FileName1=tc1_1L1 Distance1=1000（LOD
-    远景）/ ShadowName=tc1_1X；[Bounds] ±20）+ **ASE 交叉 quad mesh**（TC1_1.ase
+  * **源码考证（S1 直源实证）**：官方树外观链 = TGL ini（Data/TGL/TC1\_1.ini：
+    \[TGLData] FileName0=tc1\_1 Distance0=0 / FileName1=tc1\_1L1 Distance1=1000（LOD
+    远景）/ ShadowName=tc1\_1X；\[Bounds] ±20）+ **ASE 交叉 quad mesh**（TC1\_1.ase
     实测 25 顶点 15 面、z 高 0..119.5——固定几何非相机朝向 billboard，经典
     cross-billboard 双 quad）+ alpha 纹理（\*BITMAP =
-    \\aas1\mc2\Art\MC2_Trees\TreeClump1\A_TreeClump1.tga → Data/TGL/128/ 真实
+    \aas1\mc2\Art\MC2\_Trees\TreeClump1\A\_TreeClump1.tga → Data/TGL/128/ 真实
     存在 128×128 alpha 通道）；外观实现类（TreeAppearance/BldgAppearance）仅头
     文件在 Shared Source（warrior.h 前向声明）——渲染语义从资产结构反推直源；
-  * **类型链**：pak packet 1 ObjPlacement.obj_type_num → object2.pak
-    ObjectTypeDef（object_class==0 树——m05 实测 4161 棵：tc1_1..4 × ~1000/类
-    + 16 栋建筑 class=1）→ appearance_name → Data/TGL/<name>.ase（大小写不敏感
-    匹配——TGL 文件名大小写混乱实测 TC1_1.ase/tc1_2.ini 混排）；
+  * **类型链**：pak packet 1 ObjPlacement.obj\_type\_num → object2.pak
+    ObjectTypeDef（object\_class==0 树——m05 实测 4161 棵：tc1\_1..4 × \~1000/类
+    * 16 栋建筑 class=1）→ appearance\_name → Data/TGL/<name>.ase（大小写不敏感
+      匹配——TGL 文件名大小写混乱实测 TC1\_1.ase/tc1\_2.ini 混排）；
   * **实现**（decor3d.py 新模块 + scene3d/renderer3d 接线）：
-    build_decoration_batches（裁剪窗过滤：wu×0.25→全图 px→减 crop 原点；贴地
-    z = mesh.height_at——mech3d.cpp:2012 getTerrainElevation 同式；per 纹理静态
-    合批——窗内实例平移合并 + 索引 per_instance 偏移，437 棵 4 批 ~6.5k 面 =
-    4 draw）；_DECOR_FRAGMENT_SHADER = alpha<0.5 discard（alpha test 口径——
-    无混合排序问题、深度写入正确遮挡）+ 原色直出（u_ambient=1，官方 sprite
+    build\_decoration\_batches（裁剪窗过滤：wu×0.25→全图 px→减 crop 原点；贴地
+    z = mesh.height\_at——mech3d.cpp:2012 getTerrainElevation 同式；per 纹理静态
+    合批——窗内实例平移合并 + 索引 per\_instance 偏移，437 棵 4 批 \~6.5k 面 =
+    4 draw）；\_DECOR\_FRAGMENT\_SHADER = alpha<0.5 discard（alpha test 口径——
+    无混合排序问题、深度写入正确遮挡）+ 原色直出（u\_ambient=1，官方 sprite
     预烘焙光照）；渲染序 = 水面后机甲前（深度缓冲自然遮挡；留痕：树入水下半
-    段不被水面染色——水面不写深度，量小后审）；rebuild_terrain 随地形重烘重建
+    段不被水面染色——水面不写深度，量小后审）；rebuild\_terrain 随地形重烘重建
     （贴地 z 依赖 mesh）；
   * **实测坑**：① ASE \*BITMAP = Windows 构建机绝对路径——POSIX Path.name 不切
-    '\\'（replace→rsplit 切 basename）；② _bake_type None 静默剔除（ase/纹理
+    '\\'（replace→rsplit 切 basename）；② \_bake\_type None 静默剔除（ase/纹理
     缺一降级——m05 88 树类型中 84 无 ase 资产，全靠窗内 4 类型命中）；
   * **留痕不修**：建筑（m05 16 栋 class=1 全 mesh 多纹理链）→ T5-3b；TGL LOD
-    （Distance1=1000 远景 <stem>L1）→ v1 近景 LOD0；[TGLDamage] 毁坏换桩纹理
-    → 接 damage 态时做；placement z（wu 旁路值）不消费——height_at 直源；
-  * 单测 +6（test_decor3d：BITMAP basename 两态钉、合批裁剪窗/贴地/索引偏移/
-    非树类剔除——monkeypatch 烘焙 CI 可跑；真资产钉 TC1_1 烘焙 15 面 + m05
-    437 棵 4 批）；e2e +2（test_t53_true3d_decor_e2e：批构建 + GL 上传 4 批 +
-    对焦树簇截图 uat_t53 人工终审 = 树冠树干成片、alpha 镂空干净、贴地无悬浮）。
+    （Distance1=1000 远景 <stem>L1）→ v1 近景 LOD0；\[TGLDamage] 毁坏换桩纹理
+    → 接 damage 态时做；placement z（wu 旁路值）不消费——height\_at 直源；
+  * 单测 +6（test\_decor3d：BITMAP basename 两态钉、合批裁剪窗/贴地/索引偏移/
+    非树类剔除——monkeypatch 烘焙 CI 可跑；真资产钉 TC1\_1 烘焙 15 面 + m05
+    437 棵 4 批）；e2e +2（test\_t53\_true3d\_decor\_e2e：批构建 + GL 上传 4 批 +
+    对焦树簇截图 uat\_t53 人工终审 = 树冠树干成片、alpha 镂空干净、贴地无悬浮）。
     基线 1296（1286 + 10），四门禁全绿。
+* 2026-12-13 T5-3b 收口（建筑渲染——decor 管线多材质扩展，DevSquad 五步）：
+  * **源码考证（S1）**：m05 16 栋建筑 7 外观（RPBuilding/Greenhouse/GeodesicDome/
+    GenericMilitary/ProcessingPlant/S\_HQ/Generic\_RPBuilding）；ASE 材质结构实测：
+    ProcessingPlant/GeodesicDome 双 MATERIAL、其余单材质；9 张 diffuse tga 全在
+    Data/TGL/128/；**mtlid 实测分布**：TC1\_1 = {0:12, 2:3}（mtlid 2 超界——树干
+    面回退材质 0）、GeodesicDome = {0:147}（Windowback 材质零面引用）——分组键
+    裁决 = **解析后纹理 basename**（非裸 mtlid）：mtlid 无 diffuse → 回退首个
+    可用（官方单材质回退语义、全 faces 保全）；同纹理多 mtlid 合并；零面材质
+    无变体；
+  * **实现**（decor3d 扩展）：\_material\_bitmaps（MATERIAL N 平衡括号块扫描 →
+    MAP\_DIFFUSE 后首 BITMAP；块缺位空串占位对齐索引）；\_bake\_variants per 纹理
+    子网格（AseMeshNode replace faces 分组）；实例朝向 rotZ(−rotation\_deg)
+    （机甲 model matrix 同约定；顶点/法线 xy 同旋转）；OBJECT\_CLASS\_BUILDING
+    纳入批链（与树同管线，建筑纹理无 alpha 恒 1 直通）；DecorationBatch 加
+    appearance/object\_class 观测字段（e2e 建筑批对焦消费）；
+  * **实测坑**：① m05 建筑群 tile (54-63,56-63) 全在裁剪窗 (0,0) 外——e2e 换
+    m04（城镇任务：347 栋、窗 (13,24) 69 栋在窗内）；② docstring 星号转义
+    SyntaxWarning（Python 3.14）；③ 旋转方向未对官方逐帧考证——rotZ(−rot)
+    机甲约定目检合理（墙圈/HQ 朝向自洽），精确校准留痕；
+  * 单测 +4（多材质块扫描 3 钉 + 建筑类纳入/机甲类剔除）；真资产钉更新
+    （TC1\_1 单变体 15 面全保、GeodesicDome 单变体 147 面、m04 391 实例 27 批、
+    m05 437 棵 4 批——m05 建筑窗外留痕）；e2e 改 m04 城镇对焦
+    （t53b\_true3d\_buildings.png 人工终审 = 围墙圈 + HQ + 工业建筑 + 车库群
+    成型、朝向合理、贴地无悬浮，树与建筑共存）。
+    基线 1302（1296 + 6），四门禁全绿。
