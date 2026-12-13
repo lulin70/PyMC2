@@ -347,6 +347,10 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
      多材质分批、实例朝向；uat\_t53 两张目检；**载具/炮塔 T5-4 已收敛**
      （2026-12-13 kind stem 分派 + ASE BITMAP 纹理回退，uat\_t54 目检）；
      帐篷散件后续波）；
+  3b. **colormap 路线 T5-5 裁定关闭**（零售数据无 colormap 文件——46 jpg 全为
+      任务 burnin 简报图；官方 colormap = 运行时合成，T5-1b biome 连续 UV =
+      官方等价实现）；undefined.tga 零售版同款洋红占位（原版即如此——差异
+      考证项关闭）；
   4. **色调**：原版暖褐/沙色饱和；我方 grass 裁块偏灰绿（部分 = 取景 biome 差异，
      部分 = 贴图源差异，随 1 收敛）；
   5. **水面**：原版浅水白泡沫 → 深水蓝渐变（与 T4-5 三档 alpha 实装同语义，
@@ -560,3 +564,27 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     e2e test\_t54（m02a 载具编制渲染不炸 + 对焦截图 uat\_t54 人工终审 =
     坦克/装甲车群成型贴图，与机甲同框）。
     基线 1307（1302 + 5），四门禁全绿。
+* 2026-12-13 T5-5 收口（零售版资产接入对账——用户下载 OldGamesDownload 预装 rar，
+  DevSquad 五步）：
+  * **资产盘点（S1/S2）**：rar = 零售安装目录（Game Files）；五 fst 实测——
+    textures.fst **90,228,307 B 与 RIP 考证完整大小精确一致** + art 95.6M/
+    mission 35M/misc 1.6M + **tgl.fst 45.4M（RIP 版没有）**；bsdtar（macOS
+    libarchive）直接可解 rar（unrar/7z 未安装）；
+  * **fst.py 正式移植**（infrastructure/fst.py——T5-1c「备移植」收口）：
+    0xCADDECAF 头 + N×266 B entry{offset,csize,usize,crc,name[250]} + zlib 流；
+    **双 magic**（tgl.fst = 0xFADDECAF 变体实测）；entry.crc = 官方自定义校验
+    （非 zlib.crc32/adler32——实测皆不匹配，usize + zlib 流完整性为口径）；
+  * **接入执行（S3）**：textures.fst 全量 5351 项重提取合并（data/textures/
+    嵌套上提——零删除合并）；tgl.fst 逆向价值零裁决不做（.tgl/.agl = 官方
+    运行时编译格式、非 zlib 非 raw deflate；内容零净增益——ase 0 缺失/
+    128 tga 1114 全在 loose）；
+  * **重大裁定（考证闭环）**：① **undefined.tga 零售版同款 = 洋红占位**
+    （255,0,255, alpha 91——微软 2001 原版即如此；「ISO 取真内容」假设关闭，
+    \_is\_magenta\_placeholder 兜底语义正确）；② **colormap 在零售数据不存在**
+    （46 jpg 全为任务 burnin 简报图——净增 41 张落盘；T4 差异 1 的
+    colormap 路线裁定关闭：官方 colormap = 运行时合成，T5-1b biome 连续 UV
+    就是官方等价实现）；③ RIP 截断区损失 = 仅 burnin jpg（txm/tga/lst 字节级
+    对账零缺失）；
+  * 单测 +7（test_fst：合成 fst 往返/双 magic/坏 magic/损坏跳过计数 +
+    真资产钉 textures 5351/tgl 4666）；e2e 重生成 t51/t53/t54 目检 =
+    渲染零回归（城镇/机甲/围墙全部正常）。基线 1314（1307 + 7），四门禁全绿。
