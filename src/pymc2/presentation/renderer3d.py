@@ -28,6 +28,7 @@ import numpy as np
 import pygame
 
 from pymc2.domain.terrain_rules import water_tiles_from_grid
+from pymc2.infrastructure.mc2_assets import UNIT_SPRITE_NAMES
 from pymc2.infrastructure.mission_pak import load_object_types
 from pymc2.presentation.camera3d import Camera3D
 from pymc2.presentation.camera_keys import CameraKeys
@@ -91,7 +92,8 @@ class Renderer3D:
         self._forest_tiles: frozenset[tuple[int, int]] = frozenset()
         self._decorations: tuple = ()
         # bake 缓存：stem → (静态网格, walk 相位组 | None)；None = 资产缺失负缓存
-        self._mech_cache: dict[str, tuple[MechMesh3D, list[MechMesh3D] | None, object] | None] = {}
+        # bake 缓存：(id, kind) → (静态网格, walk 相位组 | None, 贴图)；None = 资产缺失负缓存
+        self._mech_cache: dict[tuple[str, str | None], tuple[MechMesh3D, list[MechMesh3D] | None, object] | None] = {}
         # T5-1c-2 真链图集（_ensure_mesh 建档；_upload_terrain 消费）
         self._terrain_atlas: TerrainAtlas | None = None
         self._water_tiles: frozenset[tuple[int, int]] = (
@@ -182,25 +184,35 @@ class Renderer3D:
 
     # ---------------------------------------------------------------- bake
 
-    def _mech_meshes(self, mech_id: str) -> tuple[MechMesh3D, list[MechMesh3D] | None, object] | None:
+    def _mech_meshes(
+        self, mech_id: str, *, kind: str | None = None
+    ) -> tuple[MechMesh3D, list[MechMesh3D] | None, object] | None:
         """chassis id → (静态网格, walk 相位组 | None, 贴图)；负缓存防重复扫描。
 
         stem 链 = mc2_assets CHASSIS_SPRITE_NAMES 同源（px-01→madcat 等）；walk
-        stem = 静态 stem + "walk"（bake 层级骨架——T3-5 终审轮修复口径）。"""
-        cached = self._mech_cache.get(mech_id)
-        if cached is not None or mech_id in self._mech_cache:
+        stem = 静态 stem + "walk"（bake 层级骨架——T3-5 终审轮修复口径）。
+        T5-4：id 链全 miss 且 kind 提供 → UNIT_SPRITE_NAMES stem 回退（炮塔
+        turret-N 通用编号 → mediumautocannonturret）；纹理 stem+"rgb" sprite
+        miss → ASE BITMAP basename 回退（Storm/Turrets 官方 tga 直源）。"""
+        cache_key = (mech_id, kind)
+        cached = self._mech_cache.get(cache_key)
+        if cached is not None or cache_key in self._mech_cache:
             return cached
         pack = self.asset_pack
         if pack is None:
-            self._mech_cache[mech_id] = None
+            self._mech_cache[cache_key] = None
             return None
         stem = pack.mech_ase_stem(mech_id)
+        if stem is None and kind is not None:
+            fallback = UNIT_SPRITE_NAMES.get(kind)
+            if fallback is not None and pack._find_ase(fallback) is not None:
+                stem = fallback
         if stem is None:
-            self._mech_cache[mech_id] = None
+            self._mech_cache[cache_key] = None
             return None
         static_path = pack._find_ase(stem)
         if static_path is None:
-            self._mech_cache[mech_id] = None
+            self._mech_cache[cache_key] = None
             return None
         from pymc2.infrastructure.ase_parser import parse_ase
 
@@ -216,8 +228,13 @@ class Renderer3D:
         texture = pack._sprites.get(stem + "rgb")
         if texture is None:
             texture = pack._sprites.get(stem + "walkrgb")
+        if texture is None:
+            # T5-4：官方 ASE diffuse 位图回退（载具/炮塔无 RGB 卡——Storm.tga 等）
+            from pymc2.presentation.decor3d import _texture_surface_for_ase
+
+            texture = _texture_surface_for_ase(static_path, pack.root / "Data" / "TGL")
         entry = (static_mesh, walk_meshes, texture)
-        self._mech_cache[mech_id] = entry
+        self._mech_cache[cache_key] = entry
         return entry
 
     # ---------------------------------------------------------------- 渲染
@@ -482,9 +499,13 @@ class Renderer3D:
         gl.render_water(self._camera, plane_z=plane_z, wave_z=wave, frame=frame)
 
     def _render_mechs(self, gl: GLScene, service: BattleService, selected: set[str]) -> None:
-        """机甲直绘：moving → walk 相位组，静止 → 静态网格（T4-4 两态）。"""
+        """机甲直绘：moving → walk 相位组，静止 → 静态网格（T4-4 两态）。
+
+        T5-4：载具/炮塔同管线（unit kind → UNIT_SPRITE_NAMES stem 回退链——
+        炮塔 unit id 是通用编号 turret-N，外观 stem 全靠 kind 分派）。"""
         for unit in sorted(service.mechs.values(), key=lambda m: m.y):
-            entry = self._mech_meshes(unit.id)
+            kind = type(unit).__name__.lower()
+            entry = self._mech_meshes(unit.id, kind=kind)
             if entry is None:
                 continue
             static_mesh, walk_meshes, texture = entry

@@ -344,7 +344,9 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   3. **场景对象**：原版画面树/建筑/帐篷/载具密集（pak packet 1 静态对象表已解析）
      ——3D 侧 decorations/billboard 未实装（存储即接口）——**树 + 建筑链 T5-3/
      T5-3b 已收敛**（2026-12-12/13 官方 ASE mesh + TGL alpha/diffuse 纹理、
-     多材质分批、实例朝向；uat\_t53 两张目检；帐篷/载具散件后续波）；
+     多材质分批、实例朝向；uat\_t53 两张目检；**载具/炮塔 T5-4 已收敛**
+     （2026-12-13 kind stem 分派 + ASE BITMAP 纹理回退，uat\_t54 目检）；
+     帐篷散件后续波）；
   4. **色调**：原版暖褐/沙色饱和；我方 grass 裁块偏灰绿（部分 = 取景 biome 差异，
      部分 = 贴图源差异，随 1 收敛）；
   5. **水面**：原版浅水白泡沫 → 深水蓝渐变（与 T4-5 三档 alpha 实装同语义，
@@ -540,3 +542,21 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     （t53b\_true3d\_buildings.png 人工终审 = 围墙圈 + HQ + 工业建筑 + 车库群
     成型、朝向合理、贴地无悬浮，树与建筑共存）。
     基线 1302（1296 + 6），四门禁全绿。
+* 2026-12-13 T5-4 收口（载具/炮塔 3D 渲染——fit 单位全类 3D 化，DevSquad 五步）：
+  * **源码考证（S1）**：3D 侧现状 = 仅机甲可见——炮塔 unit id 是通用编号
+    turret-N（builder P2 语义）→ mech\_ase\_stem 全 miss → 3D 不可见（m01×9/
+    m04×8/m10×19 实测）；载具 id = fit 外观名（m02a：storm-06/centipede-02 ×9）
+    → stem 命中但纹理链断（stem+rgb 卡不存在——载具无 MadcatRGB 式贴图卡）；
+    官方纹理 = **ASE 内 BITMAP 直引**（Storm.ase→Storm.tga、Turret→Turrets.tga，
+    全在 Data/TGL/128/）；尺度实测（ASE 全节点边界）：MadCat z 53 / Storm z 20 /
+    Centipede z 13 / 炮塔 z 34——载具矮于机甲 ASE 直源自洽；
+  * **实现**（renderer3d 单位级回退链）：\_mech\_meshes 加 kind 参数（cache key
+    (id, kind)）；id 链全 miss → UNIT\_SPRITE\_NAMES[kind] stem 分派（turret-N →
+    mediumautocannonturret）；纹理 stem+rgb → ASE BITMAP basename 回退（复用
+    decor3d.\_texture\_surface\_for\_ase——T5-3 链零改动共享）；\_render\_mechs
+    按单位类型分派 kind（载具无 walk 相位组自动走静态 mesh——两态逻辑兼容）；
+  * 单测 +5（真资产钉：storm-06 → Storm.ase 128 纹理 / turret-15 → 60 面 2 节点
+    （首查 nodes[0] 10 面误钉——全节点 60 修正留痕）/ 未知 id 负缓存口径）；
+    e2e test\_t54（m02a 载具编制渲染不炸 + 对焦截图 uat\_t54 人工终审 =
+    坦克/装甲车群成型贴图，与机甲同框）。
+    基线 1307（1302 + 5），四门禁全绿。
