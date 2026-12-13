@@ -22,7 +22,9 @@ from pymc2.infrastructure.mission_pak import (
 )
 from pymc2.presentation.decor3d import (
     DecorationBuild,
+    _ini_block_value,
     _material_bitmaps,
+    _merge_shadow_instances,
     _texture_surface_for_ase,
     build_decoration_batches,
 )
@@ -209,9 +211,176 @@ class TestBuildBatches:
         assert indices[6:].tolist() == [6, 7, 8, 9, 10, 11]  # 实例 2 = 实例 1 + per_vertex(6)
 
 
+class TestIniBlockValue:
+    """FITini 块键取值钉（``st Key="value"``；键名大小写不敏感）。"""
+
+    def test_reads_shadow_name(self, tmp_path: Path) -> None:
+        ini = tmp_path / "tree1.ini"
+        ini.write_text(
+            '[TGLData]\nst FileName0="tree1"\nst ShadowName="tree1X"\n\n[TGLDamage]\nst FileName="stump"\n',
+            encoding="ascii",
+        )
+        assert _ini_block_value(ini, "TGLData", "ShadowName") == "tree1X"
+
+    def test_missing_key_or_file_returns_none(self, tmp_path: Path) -> None:
+        ini = tmp_path / "tree1.ini"
+        ini.write_text('[TGLData]\nst FileName0="tree1"\n', encoding="ascii")
+        assert _ini_block_value(ini, "TGLData", "ShadowName") is None
+        assert _ini_block_value(tmp_path / "gone.ini", "TGLData", "ShadowName") is None
+
+    def test_key_case_insensitive(self, tmp_path: Path) -> None:
+        ini = tmp_path / "tree1.ini"
+        ini.write_text('[TGLData]\nst shadowname="x"\n', encoding="ascii")
+        assert _ini_block_value(ini, "TGLData", "ShadowName") == "x"
+
+
+class TestShadowMerge:
+    """Blinn 贴地投射纯逻辑钉（tgl.cpp:2746-2761 同式手算）。"""
+
+    def test_projection_offset_and_grounding(self, pygame_display) -> None:
+        mesh = MechMesh3D(
+            positions=np.array([[0, 0, 40], [0, 0, 0], [0, 0, -10]], dtype=np.float32),
+            normals=np.zeros((3, 3), dtype=np.float32),
+            uvs=np.zeros((3, 2), dtype=np.float32),
+            indices=np.array([0, 1, 2], dtype=np.uint32),
+        )
+        batch = _merge_shadow_instances(
+            mesh, pygame.Surface((4, 4)), [(100.0, 200.0, 0.0)], lambda x, y: 7.0, (0.35, 0.5, 0.78)
+        )
+        assert batch.shadow is True
+        # h=40 > 0 → 偏移 −40×(0.35,0.5)/0.78 = (−17.948..., −25.641...)
+        assert batch.positions[0, 0] == pytest.approx(100.0 - 40 * 0.35 / 0.78)
+        assert batch.positions[0, 1] == pytest.approx(200.0 - 40 * 0.5 / 0.78)
+        assert batch.positions[0, 2] == pytest.approx(7.0 + 4.0)  # 投影点贴地 + ε(4px)
+        # h=0 → 原位（无偏移）
+        assert batch.positions[1, 0] == pytest.approx(100.0)
+        assert batch.positions[1, 1] == pytest.approx(200.0)
+        # h<0 → 官方 up.y<=0 分支：原位（无偏移）
+        assert batch.positions[2, 0] == pytest.approx(100.0)
+        assert batch.positions[2, 2] == pytest.approx(7.0 + 4.0)
+
+    def test_rotation_applied_before_projection(self, pygame_display) -> None:
+        mesh = MechMesh3D(
+            positions=np.array([[10, 0, 0]], dtype=np.float32),
+            normals=np.zeros((1, 3), dtype=np.float32),
+            uvs=np.zeros((1, 2), dtype=np.float32),
+            indices=np.array([0, 0, 0], dtype=np.uint32),
+        )
+        batch = _merge_shadow_instances(
+            mesh, pygame.Surface((4, 4)), [(50.0, 50.0, 90.0)], lambda x, y: 0.0, (0.35, 0.5, 0.78)
+        )
+        # rotZ(−90)：局部 (10,0) → (0,−10)；h=0 无偏移
+        assert batch.positions[0, 0] == pytest.approx(50.0)
+        assert batch.positions[0, 1] == pytest.approx(40.0)
+
+
+class TestBuildShadowBatches:
+    """build 集成钉：影子批随本体实例（同裁剪窗）+ 无影类型降级跳过。"""
+
+    @pytest.fixture()
+    def baked_tree(self, monkeypatch: pytest.MonkeyPatch, pygame_display) -> ObjectTypeDef:
+        definition = ObjectTypeDef(type_index=42, object_class=0, name="tc1_1", appearance_name="tc1_1")
+        monkeypatch.setattr(
+            "pymc2.presentation.decor3d._bake_variants",
+            lambda tgl_dir, d: ((_mesh_2tri(), pygame.Surface((4, 4))),),
+        )
+        monkeypatch.setattr(
+            "pymc2.presentation.decor3d._bake_shadow",
+            lambda tgl_dir, name: (_mesh_2tri(), pygame.Surface((4, 4))),
+        )
+        return definition
+
+    def test_shadow_batch_follows_body_instances(self, tmp_path: Path, baked_tree: ObjectTypeDef) -> None:
+        placements = (
+            ObjPlacement(42, 0.0, 0.0, 0.0, 0.0, 0, 0, 0),
+            ObjPlacement(42, 128.0, -128.0, 0.0, 0.0, 0, 0, 0),
+        )
+        mission = MissionTerrain(terrain=_terrain().terrain, objects=placements)
+        build = build_decoration_batches(tmp_path, mission, {42: baked_tree}, (0, 0), 40, lambda x, y: 0.0)
+        assert len(build.shadow_batches) == 1
+        shadow = build.shadow_batches[0]
+        assert shadow.shadow is True
+        assert shadow.appearance == "tc1_1" and shadow.object_class == 0
+        assert len(shadow.positions) == 12  # 2 实例同本体
+
+    def test_shadow_out_of_window_culled(self, tmp_path: Path, baked_tree: ObjectTypeDef) -> None:
+        placements = (ObjPlacement(42, 4992.0, 4992.0, 0.0, 0.0, 0, 0, 0),)
+        mission = MissionTerrain(terrain=_terrain().terrain, objects=placements)
+        build = build_decoration_batches(tmp_path, mission, {42: baked_tree}, (0, 0), 40, lambda x, y: 0.0)
+        assert build.shadow_batches == ()
+
+    def test_no_shadow_type_skipped(
+        self, tmp_path: Path, baked_tree: ObjectTypeDef, monkeypatch: pytest.MonkeyPatch, pygame_display
+    ) -> None:
+        monkeypatch.setattr("pymc2.presentation.decor3d._bake_shadow", lambda tgl_dir, name: None)
+        placements = (ObjPlacement(42, 0.0, 0.0, 0.0, 0.0, 0, 0, 0),)
+        mission = MissionTerrain(terrain=_terrain().terrain, objects=placements)
+        build = build_decoration_batches(tmp_path, mission, {42: baked_tree}, (0, 0), 40, lambda x, y: 0.0)
+        assert len(build.batches) == 1  # 本体正常
+        assert build.shadow_batches == ()  # 官方无影语义
+
+
 @_require_asset
 class TestDecorRealAssets:
     """真资产钉：TC1_1 烘焙、GeodesicDome 双材质、m04/m05 批计数（本地取证）。"""
+
+    def test_tc1_1_shadow_chain(self, pygame_display) -> None:
+        """T5-6：ini ShadowName → tc1_1X.ase（6 面）+ A_TreeClump1X 剪影纹理。"""
+        from pymc2.presentation.decor3d import _bake_shadow
+
+        baked = _bake_shadow(_ASSET_ROOT / "Data" / "TGL", "tc1_1")
+        assert baked is not None
+        mesh, texture = baked
+        assert mesh.face_count == 6  # tc1_1X.ase 实测
+        assert texture.get_size() == (128, 128)
+        assert texture.get_at((64, 64)).a == 0  # 剪影镂空（中心透明）
+
+    def test_rpbuilding_shadow_solid_fallback(self, pygame_display) -> None:
+        """无 BITMAP 影子网格（RpBuildingX 30 面）→ 实心白底 alpha 直通。"""
+        from pymc2.presentation.decor3d import _bake_shadow
+
+        baked = _bake_shadow(_ASSET_ROOT / "Data" / "TGL", "RPBuilding")
+        assert baked is not None
+        mesh, texture = baked
+        assert mesh.face_count == 30
+        assert texture.get_size() == (1, 1)
+        assert texture.get_at((0, 0)).a == 255
+
+    def test_missing_shadow_name_returns_none(self, pygame_display) -> None:
+        """官方无影语义：CornerPipe ini 无 ShadowName 键 → None。"""
+        from pymc2.presentation.decor3d import _bake_shadow
+
+        assert _bake_shadow(_ASSET_ROOT / "Data" / "TGL", "CornerPipe") is None
+
+    def test_m04_shadow_batches(self, pygame_display) -> None:
+        from pymc2.infrastructure.mission_pak import load_mission_pak, load_object_types
+
+        mission = load_mission_pak(_ASSET_ROOT / "Data/Missions/mc2_m04.pak")
+        types = load_object_types(_ASSET_ROOT / "Data/Objects/object2.pak")
+        build = build_decoration_batches(_ASSET_ROOT, mission, types, (13, 24), 40, lambda x, y: 0.0)
+        # m04 实测：窗内 27 装饰类型 − CornerPipe（官方无 ShadowName 键）= 26 影批
+        assert len(build.shadow_batches) == 26
+        assert all(b.shadow for b in build.shadow_batches)
+
+    def test_m05_shadow_batches(self, pygame_display) -> None:
+        from pymc2.infrastructure.mission_pak import load_mission_pak, load_object_types
+
+        mission = load_mission_pak(_ASSET_ROOT / "Data/Missions/mc2_m05.pak")
+        types = load_object_types(_ASSET_ROOT / "Data/Objects/object2.pak")
+        build = build_decoration_batches(_ASSET_ROOT, mission, types, (0, 0), 40, lambda x, y: 0.0)
+        assert len(build.shadow_batches) == 4  # 4 树类型全带影
+
+    def test_m04_shadow_projected_positions(self, pygame_display) -> None:
+        """影子顶点贴地 + 光向偏移：影子 z ≈ 地形高程（偏移落在投影点采样）。"""
+        from pymc2.infrastructure.mission_pak import load_mission_pak, load_object_types
+
+        mission = load_mission_pak(_ASSET_ROOT / "Data/Missions/mc2_m04.pak")
+        types = load_object_types(_ASSET_ROOT / "Data/Objects/object2.pak")
+        build = build_decoration_batches(_ASSET_ROOT, mission, types, (13, 24), 40, lambda x, y: 5.0)
+        batch = next(b for b in build.shadow_batches if b.appearance == "Pine1")
+        assert batch.positions[:, 2].min() > 5.0  # 全部顶点 > 贴地基准（+ε）
+        span_x = float(batch.positions[:, 0].max() - batch.positions[:, 0].min())
+        assert span_x > 0
 
     def test_tc1_1_single_variant(self, pygame_display) -> None:
         from pymc2.presentation.decor3d import _bake_variants

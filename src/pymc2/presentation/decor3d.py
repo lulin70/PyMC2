@@ -12,7 +12,11 @@
   pak placement z 为 wu 口径旁路值，不消费留痕）；
 - 类型链：pak packet 1 ObjPlacement.obj_type_num → object2.pak ObjectTypeDef
   （object_class 0=树 / 1=建筑）→ appearance_name → ``Data/TGL/<name>.ase``；
-- LOD 留痕：TGL ini Distance1=1000 远景换 ``<stem>L1``——v1 近景 LOD0。
+- LOD 留痕：TGL ini Distance1=1000 远景换 ``<stem>L1``——v1 近景 LOD0；
+- 物影（T5-6）：ini ``[TGLData] ShadowName`` → ``<name>X.ase`` 影子网格 +
+  BITMAP 剪影纹理（缺失→实心白纹理）——Blinn 投射（tgl.cpp:2746-2761：
+  ``zFactor = h/lightDir.y``、xz 偏移 −zFactor×光向、贴地采样；h≤0 不偏移），
+  渲染 argb 0x3f000000（黑 alpha 63/255——scene3d 影子 pass 消费）。
 
 渲染口径：per (类型, mtlid) 静态合批（窗内实例平移/旋转合并，一次 draw）；
 alpha < 0.5 discard（alpha test 口径——无混合排序问题，深度写入正确遮挡；
@@ -40,6 +44,10 @@ from pymc2.presentation.mech3d import ASE_TO_PX, MechMesh3D
 
 _BITMAP_RE = re.compile(r'\*BITMAP\s+"(.+?)"')
 _MATERIAL_BLOCK_RE = re.compile(r"\*MATERIAL\s+\d+\s*\{")
+_INI_BLOCK_RE = re.compile(r"\[(\w+)\](.*?)(?=\[|\Z)", re.S)
+_INI_VALUE_RE = re.compile(r'st\s+(\w+)\s*=\s*"?([^"\r\n]*?)"?\s*\r?\n')
+_SOLID_TEXTURE = pygame.Surface((1, 1), flags=pygame.SRCALPHA)  # 实心剪影底（alpha=1 直通）
+_SOLID_TEXTURE.fill((255, 255, 255, 255))
 
 
 @dataclass(frozen=True)
@@ -50,9 +58,10 @@ class DecorationBatch:
     normals: np.ndarray  # (V, 3) float32（实例旋转后 flat 法线）
     uvs: np.ndarray  # (V, 2) float32
     indices: np.ndarray  # (3F,) uint32
-    texture: pygame.Surface  # 官方 tga（alpha 通道消费——树/贴花镂空）
+    texture: pygame.Surface  # 官方 tga（alpha 通道消费——树/贴花镂空；影子=剪影/白底）
     appearance: str = ""  # 外观名（观测/e2e 对焦消费；渲染不读）
     object_class: int = -1  # [ObjectClass] 类号（0 树 / 1 建筑——观测消费）
+    shadow: bool = False  # T5-6 物影批（影子 pass 消费：blend 黑 alpha 直绘）
 
 
 @dataclass(frozen=True)
@@ -62,6 +71,7 @@ class DecorationBuild:
     batches: tuple[DecorationBatch, ...]
     instance_count: int  # 窗内实例总数（窗外裁剪后）
     type_count: int  # 命中的外观类型数（ase+至少一个纹理齐备）
+    shadow_batches: tuple[DecorationBatch, ...] = ()  # T5-6 物影批（per 类型单网格）
 
 
 def _find_case_insensitive(directory: Path, filename: str) -> Path | None:
@@ -116,6 +126,89 @@ def _texture_surface_for_ase(ase_path: Path, tgl_dir: Path) -> pygame.Surface | 
     return None
 
 
+def _ini_block_value(ini_path: Path, block: str, key: str) -> str | None:
+    """FITini 指定块单键取值（``st Key="value"``；块/键缺失 → None）。"""
+    if not ini_path.is_file():
+        return None
+    text = ini_path.read_text(errors="ignore")
+    match = next((m for m in _INI_BLOCK_RE.finditer(text) if m.group(1).lower() == block.lower()), None)
+    if match is None:
+        return None
+    entry = next(
+        (m for m in _INI_VALUE_RE.finditer(match.group(2)) if m.group(1).lower() == key.lower()),
+        None,
+    )
+    return entry.group(2) if entry else None
+
+
+def _bake_shadow(tgl_dir: Path, appearance_name: str) -> tuple[MechMesh3D, pygame.Surface] | None:
+    """外观 ini ``[TGLData] ShadowName`` → 影子网格 + 剪影纹理（T5-6）。
+
+    X.ase 缺失 → None（官方无 ShadowName 键 = 无影语义，genactor/bdactor 同口径）；
+    BITMAP 纹理缺失 → 实心白底（alpha 直通——RpBuildingX 实测无位图）。"""
+    shadow_name = _ini_block_value(tgl_dir / f"{appearance_name}.ini", "TGLData", "ShadowName")
+    if not shadow_name:
+        return None
+    ase_path = _find_case_insensitive(tgl_dir, f"{shadow_name}.ase")
+    if ase_path is None:
+        return None
+    from pymc2.infrastructure.ase_parser import parse_ase
+
+    scene = parse_ase(ase_path)
+    if not scene.nodes:
+        return None
+    texture = _texture_surface_for_ase(ase_path, tgl_dir) or _SOLID_TEXTURE
+    return MechMesh3D.from_nodes(tuple(scene.nodes)), texture
+
+
+def _merge_shadow_instances(
+    mesh: MechMesh3D,
+    texture: pygame.Surface,
+    instances: list[tuple[float, float, float]],
+    height_at,
+    light_dir: tuple[float, float, float],
+) -> DecorationBatch:
+    """影子实例合批：实例旋转 + Blinn 贴地投射（tgl.cpp:2746-2761 直源语义）。
+
+    顶点高度 h = 旋转后相对基座 z；h>0 → xz 沿光向反侧偏移 −h×(lx,ly)/lz（光向
+    指向太阳、影子落反向——官方 s = up − zFactor×lightDir 同式），h≤0 原位；
+    投影点重采样 terrain 高程（官方 getTerrainElevation 同口径）+ z 微升防共面
+    z-fighting。法线不消费（影子 pass 纯黑 alpha 直绘）——占位零数组保 VAO 布局。
+    """
+    lx, ly, lz = light_dir
+    per_vertex = len(mesh.positions)
+    total = per_vertex * len(instances)
+    positions = np.empty((total, 3), dtype=np.float32)
+    offset = 0
+    for x_px, y_px, rot_deg in instances:
+        angle = math.radians(-rot_deg)  # rotZ(−rot)——本体实例同约定
+        cos_a, sin_a = math.cos(angle), math.sin(angle)
+        for i in range(per_vertex):
+            vx = mesh.positions[i, 0] * cos_a - mesh.positions[i, 1] * sin_a
+            vy = mesh.positions[i, 0] * sin_a + mesh.positions[i, 1] * cos_a
+            h = float(mesh.positions[i, 2])
+            if h > 0.0:
+                factor = h / lz
+                vx -= factor * lx
+                vy -= factor * ly
+            wx, wy = x_px + vx, y_px + vy
+            positions[offset + i, 0] = wx
+            positions[offset + i, 1] = wy
+            # 共面 z-fighting 规避：ε=4px 覆盖 height_at 双线性 vs 地形三角形
+            # 插值的对角线失配（实测 0.5px 在缓坡即出条纹裁剪，uat_t56 取证）。
+            positions[offset + i, 2] = height_at(wx, wy) + 4.0
+        offset += per_vertex
+    return DecorationBatch(
+        positions=positions,
+        normals=np.zeros((total, 3), dtype=np.float32),
+        uvs=np.tile(mesh.uvs, (len(instances), 1)),
+        indices=np.tile(mesh.indices, len(instances)).astype(np.uint32)
+        + np.repeat(np.arange(len(instances), dtype=np.uint32) * per_vertex, len(mesh.indices)),
+        texture=texture,
+        shadow=True,
+    )
+
+
 def build_decoration_batches(
     tgl_root: Path,
     mission_terrain: MissionTerrain,
@@ -131,7 +224,9 @@ def build_decoration_batches(
     （mission_pak.world_to_tile 同式：col=(x+half)/128、row=(half−y)/128）。"""
     tgl_dir = tgl_root / "Data" / "TGL"
     type_assets: dict[int, tuple[tuple[MechMesh3D, pygame.Surface], ...] | None] = {}
+    shadow_assets: dict[int, tuple[MechMesh3D, pygame.Surface] | None] = {}
     grouped: dict[tuple[int, int], list[tuple[float, float, float]]] = {}
+    shadow_grouped: dict[int, list[tuple[float, float, float]]] = {}
     half = mission_terrain.terrain.vertices_per_side * WORLD_UNITS_PER_VERTEX / 2.0
     crop_row, crop_col = crop
     window_px = side_tiles * ASE_TO_PX * WORLD_UNITS_PER_VERTEX  # 40 tile × 32 px
@@ -145,6 +240,9 @@ def build_decoration_batches(
         variants = type_assets[definition.type_index]
         if variants is None:
             continue
+        if definition.type_index not in shadow_assets:
+            shadow_assets[definition.type_index] = _bake_shadow(tgl_dir, definition.appearance_name)
+        shadow = shadow_assets[definition.type_index]
         # wu → 全图 px（×0.25）→ 裁剪窗局部 px（减 crop 原点）
         x_px = (placement.x + half) * ASE_TO_PX - crop_col * (ASE_TO_PX * WORLD_UNITS_PER_VERTEX)
         y_px = (half - placement.y) * ASE_TO_PX - crop_row * (ASE_TO_PX * WORLD_UNITS_PER_VERTEX)
@@ -153,6 +251,10 @@ def build_decoration_batches(
         instance_count += 1
         for mtlid, (_mesh, _texture) in enumerate(variants):
             grouped.setdefault((definition.type_index, mtlid), []).append((x_px, y_px, placement.rotation_deg))
+        if shadow is not None:
+            shadow_grouped.setdefault(definition.type_index, []).append((x_px, y_px, placement.rotation_deg))
+
+    from pymc2.presentation.scene3d import TERRAIN_LIGHT_DIR
 
     batches: list[DecorationBatch] = []
     for (type_index, mtlid), instances in grouped.items():
@@ -163,10 +265,22 @@ def build_decoration_batches(
         batch = _merge_instances(mesh, texture, instances, height_at)
         definition = type_table[type_index]
         batches.append(replace(batch, appearance=definition.appearance_name, object_class=definition.object_class))
+    shadow_batches: list[DecorationBatch] = []
+    for type_index, instances in shadow_grouped.items():
+        shadow = shadow_assets.get(type_index)
+        if shadow is None or not instances:
+            continue
+        shadow_batches.append(_merge_shadow_instances(shadow[0], shadow[1], instances, height_at, TERRAIN_LIGHT_DIR))
+        shadow_batches[-1] = replace(
+            shadow_batches[-1],
+            appearance=type_table[type_index].appearance_name,
+            object_class=type_table[type_index].object_class,
+        )
     return DecorationBuild(
         batches=tuple(batches),
         instance_count=instance_count,
         type_count=len({type_index for type_index, _mtlid in grouped}),
+        shadow_batches=tuple(shadow_batches),
     )
 
 

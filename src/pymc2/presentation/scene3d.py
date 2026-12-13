@@ -41,6 +41,7 @@ TERRAIN_LIGHT_DIR = (0.35, 0.5, 0.78)  # 方向光（首版固定太阳；归一
 # 对齐；坡面域 [1.1, 2.0] 保山体明暗对比）。
 TERRAIN_AMBIENT = 1.1
 TERRAIN_DIFFUSE = 0.9
+SHADOW_ALPHA = 63.0 / 255.0  # T5-6 物影 alpha（官方 argb 0x3f000000——tgl.cpp:3079）
 
 _TERRAIN_VERTEX_SHADER = """
 #version 330
@@ -95,6 +96,20 @@ void main() {
         discard;
     }
     frag_color = vec4(tex.rgb * u_ambient, tex.a);
+}
+"""
+
+_SHADOW_FRAGMENT_SHADER = """
+#version 330
+in vec2 v_uv;
+uniform sampler2D u_texture;
+uniform float u_shadow_alpha;
+out vec4 frag_color;
+void main() {
+    // T5-6 物影：纯黑 × 剪影纹理 alpha（官方 argb 0x3f000000——tgl.cpp:3079
+    // 黑 alpha 0x3f=63/255；影子网格 BITMAP 镂空剪影，实心白底 alpha=1 直通）。
+    float a = texture(u_texture, v_uv).a * u_shadow_alpha;
+    frag_color = vec4(0.0, 0.0, 0.0, a);
 }
 """
 
@@ -209,6 +224,7 @@ class GLScene:
         self._water: _WaterBatch | None = None  # T3-3 水面批（upload_terrain 注入）
         self._decals: list[_DecalBatch] = []  # T3-3 贴花批（upload_decal 追加，环队裁剪）
         self._decor_batches: list[_DecorBatch] = []  # T5-3 静态对象批（upload_decorations 注入）
+        self._shadow_batches: list[_DecorBatch] = []  # T5-6 物影批（upload_shadows 注入）
         self._terrain_mesh: TerrainMesh | None = None  # 贴花贴地采样（upload_terrain 注入）
         self._decal_program: _moderngl.Program | None = None  # 贴花 program（惰性建）
         self._flat_program: _moderngl.Program | None = None  # billboard program（惰性建）
@@ -524,6 +540,64 @@ class GLScene:
             batch.texture.release()
             batch.program.release()
         self._decor_batches.clear()
+
+    def upload_shadows(self, batches: tuple) -> None:
+        """物影批上传（T5-6：影子网格 + 剪影纹理，协议同 DecorationBatch shadow=True）。"""
+        import moderngl
+
+        self.release_shadows()
+        for batch in batches:
+            texture = self.create_texture_from_surface(batch.texture)
+            program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_SHADOW_FRAGMENT_SHADER)
+            zeros = np.zeros(len(batch.uvs), dtype=np.float32)  # in_shadow attribute 完整性
+            vao = self.ctx.vertex_array(
+                program,
+                [
+                    (self.ctx.buffer(batch.positions), "3f", "in_position"),
+                    (self.ctx.buffer(batch.normals), "3f", "in_normal"),
+                    (self.ctx.buffer(batch.uvs), "2f", "in_uv"),
+                    (self.ctx.buffer(zeros), "1f", "in_shadow"),
+                ],
+                index_buffer=self.ctx.buffer(batch.indices),
+            )
+            self._shadow_batches.append(
+                _DecorBatch(program=program, vao=vao, texture=texture, face_count=int(len(batch.indices) // 3))
+            )
+        self.ctx.disable(moderngl.CULL_FACE)
+
+    def release_shadows(self) -> None:
+        """物影批 GL 资源释放（重建/关闭口径）。"""
+        for batch in self._shadow_batches:
+            batch.vao.release()
+            batch.texture.release()
+            batch.program.release()
+        self._shadow_batches.clear()
+
+    def render_decoration_shadows(self, camera: Camera3D) -> None:
+        """物影绘制（T5-6：blend 黑 alpha 63/255——官方 tgl.cpp:3079 argb 0x3f000000；
+        深度测试开（贴地地形遮挡）+ 深度写关（不参与遮挡——本体批随后覆盖）；
+        u_mvp 一次写入，无光照（纯黑直绘）。"""
+        import moderngl
+
+        if not self._shadow_batches:
+            return
+        self.ctx.disable(moderngl.CULL_FACE)
+        self.ctx.enable(moderngl.BLEND)
+        self.ctx.enable(moderngl.DEPTH_TEST)
+        self.ctx.depth_mask = False  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
+        mvp = camera.proj_matrix() @ camera.view_matrix()
+        payload = mvp.T.astype(np.float32).tobytes()
+        for batch in self._shadow_batches:
+            u_mvp = batch.program["u_mvp"]
+            assert isinstance(u_mvp, moderngl.Uniform)
+            u_mvp.write(payload)
+            u_alpha = batch.program["u_shadow_alpha"]
+            assert isinstance(u_alpha, moderngl.Uniform)
+            u_alpha.value = SHADOW_ALPHA
+            batch.texture.use(0)
+            batch.vao.render(self.ctx.TRIANGLES, vertices=batch.face_count * 3)
+        self.ctx.disable(moderngl.BLEND)
+        self.ctx.depth_mask = True  # type: ignore[attr-defined]
 
     def render_decorations(self, camera: Camera3D) -> None:
         """静态对象绘制（T5-3：alpha test 无混合——深度写入正确遮挡，无排序需求）。"""

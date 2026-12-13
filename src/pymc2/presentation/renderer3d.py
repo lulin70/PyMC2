@@ -262,6 +262,7 @@ class Renderer3D:
             gl.render_frame()
             gl.render_terrain(self._camera)
             self._render_water(gl)
+            gl.render_decoration_shadows(self._camera)
             gl.render_decorations(self._camera)
             self._render_mechs(gl, service, selected)
             self._render_particles(gl)
@@ -356,6 +357,8 @@ class Renderer3D:
         self._decor_build = build
         if build.batches:
             self._gl.upload_decorations(build.batches)
+        if build.shadow_batches:
+            self._gl.upload_shadows(build.shadow_batches)
 
     def _upload_terrain(self) -> None:
         """纹理 + 网格上传（mission_terrain 水域 + fit 参数 + T4-5 渐变）。

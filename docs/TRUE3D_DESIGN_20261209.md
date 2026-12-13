@@ -588,3 +588,34 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
   * 单测 +7（test_fst：合成 fst 往返/双 magic/坏 magic/损坏跳过计数 +
     真资产钉 textures 5351/tgl 4666）；e2e 重生成 t51/t53/t54 目检 =
     渲染零回归（城镇/机甲/围墙全部正常）。基线 1314（1307 + 7），四门禁全绿。
+* 2026-12-13 T5-6 收口（场景物影投射链——DevSquad 五步，用户指令「推进源码
+  资源的使用，继续下一步，再次用截图验证」）：
+  * **源码考证（S1）**：官方物影链 = ini ``[TGLData] ShadowName`` →
+    ``<name>X.ase`` 影子网格（bdactor.cpp:3076-3093 / genactor 同构；
+    SetAlphaTest+Filter）；渲染 = TG_Shape::RenderShadows（tgl.cpp:3021-3120）
+    **argb 0x3f000000**（黑 alpha 63/255）+ 影子顶点 Blinn 投射
+    （tgl.cpp:2746-2761：``zFactor = up.y/lightDir.y``、xz 偏移
+    −zFactor×lightDir、贴地 getTerrainElevation 重采样；up.y≤0 原位）；
+    太阳 TG_LIGHT_INFINITE（Camera.cpp:266-268 lightYaw+45°/pitch）；机甲影
+    同链（mech3d RenderShadows）后续波；
+  * **覆盖审计**：m04/m05 布表装饰类型 ShadowName 链 48/50 齐（缺键
+    CornerPipe/L_TurretGenerator = 官方无影语义降级跳过）；X.ase BITMAP 缺失
+    → 实心白底（RpBuildingX 实测无位图——solid alpha 直通）；
+  * **实现（S3）**：decor3d._ini_block_value/_bake_shadow/_merge_shadow_instances
+    （实例旋转→Blinn 投射→贴地重采样 + ε=4px——height_at 双线性 vs 地形三角
+    插值对角失配，0.5px 实测缓坡即条纹裁剪，uat_t56 取证）；DecorationBatch
+    +shadow 旗标 / DecorationBuild +shadow_batches；scene3d
+    _SHADOW_FRAGMENT_SHADER（纯黑 × 剪影纹理 alpha × u_shadow_alpha）+
+    upload/release/render_decoration_shadows（blend 开 + depth_mask 关——
+    影不参与遮挡，本体批随后覆盖）；renderer3d 帧序 = 地形→水→**影**→
+    对象→机甲（官方 renderShadows 同位）；TERRAIN_LIGHT_DIR 复用（Lambert
+    与影子投射同太阳——lit 侧/影侧自洽）；
+  * **观感口径**：垂直剪影 cross 投影 = 细斜条影（官方同构——非地面 blob）；
+    α 0.247 × 剪影纹理 alpha（A_TreeClump1X 类镂空），近距（alt 400）目检
+    树基部左下向斜影 + 建筑基座影带，方向全场景一致；
+  * 单测 +14（test_decor3d：_ini_block_value 块键/大小写/缺档、
+    _merge_shadow_instances Blinn 手算钉（h>0 偏移/h≤0 原位/旋转先行）、
+    build 影批随本体/窗外剔除/无影类型跳过、真资产钉 tc1_1X 6 面 + 剪影
+    alpha、RpBuildingX 30 面实心、CornerPipe None、m04 26 影批/m05 4 影批）；
+    e2e test_t56 +2（m04 影批 26 上传 + alt 400 对焦截图 uat_t56 人工终审）。
+    基线 1330（1314 + 14 + 2），四门禁全绿。
