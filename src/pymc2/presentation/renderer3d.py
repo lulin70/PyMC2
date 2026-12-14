@@ -22,7 +22,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pygame
@@ -263,6 +263,7 @@ class Renderer3D:
             gl.render_terrain(self._camera)
             self._render_water(gl)
             gl.render_decoration_shadows(self._camera)
+            self._render_mech_shadows(gl, service)
             gl.render_decorations(self._camera)
             self._render_mechs(gl, service, selected)
             self._render_particles(gl)
@@ -526,6 +527,42 @@ class Renderer3D:
                 z = self._mesh.height_at(unit.x, unit.y) + 0.5
             heading_deg = int(getattr(unit, "heading", 0)) * (360.0 / 16.0)
             gl.render_mech(self._camera, (unit.x, unit.y), heading_deg=heading_deg, z=z)
+
+    def _render_mech_shadows(self, gl: GLScene, service: BattleService) -> None:
+        """机甲物影逐帧批（T5-7：官方 mechShape->RenderShadows——mech3d.cpp:2848
+        自身网格 Blinn 投射同物影链；网格选取/朝向与 _render_mechs 全同口径）。"""
+        if self._mesh is None:
+            return
+        from pymc2.presentation.decor3d import _merge_shadow_instances
+        from pymc2.presentation.scene3d import TERRAIN_LIGHT_DIR
+
+        batches = []
+        for unit in sorted(service.mechs.values(), key=lambda m: m.y):
+            kind = type(unit).__name__.lower()
+            entry = self._mech_meshes(unit.id, kind=kind)
+            if entry is None:
+                continue
+            static_mesh, walk_meshes, texture = entry
+            if texture is None:
+                continue
+            moving = getattr(unit, "move_target", None) is not None
+            if moving and walk_meshes:
+                phase = int(self._walk_clock_ms / _WALK_PHASE_MS) % WALK_PHASE_COUNT
+                mesh = walk_meshes[phase]
+            else:
+                mesh = static_mesh
+            heading_deg = int(getattr(unit, "heading", 0)) * (360.0 / 16.0)
+            batches.append(
+                _merge_shadow_instances(
+                    mesh,
+                    cast("pygame.Surface", texture),  # _mech_meshes 第三元 object 注记（实为 Surface）
+                    [(unit.x, unit.y, heading_deg)],
+                    self._mesh.height_at,
+                    TERRAIN_LIGHT_DIR,
+                    height_many=self._mesh.height_at_many,
+                )
+            )
+        gl.render_mech_shadows(self._camera, tuple(batches))
 
     def _render_particles(self, gl: GLScene) -> None:
         """粒子 → billboard（贴地 +6px 抬升；fade_marker 贴地 +2）。"""

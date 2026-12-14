@@ -225,6 +225,9 @@ class GLScene:
         self._decals: list[_DecalBatch] = []  # T3-3 贴花批（upload_decal 追加，环队裁剪）
         self._decor_batches: list[_DecorBatch] = []  # T5-3 静态对象批（upload_decorations 注入）
         self._shadow_batches: list[_DecorBatch] = []  # T5-6 物影批（upload_shadows 注入）
+        self._mech_shadow_program: _moderngl.Program | None = (
+            None  # T5-7 机甲影共享 program（render_mech_shadows 惰性建）
+        )
         self._terrain_mesh: TerrainMesh | None = None  # 贴花贴地采样（upload_terrain 注入）
         self._decal_program: _moderngl.Program | None = None  # 贴花 program（惰性建）
         self._flat_program: _moderngl.Program | None = None  # billboard program（惰性建）
@@ -596,6 +599,54 @@ class GLScene:
             u_alpha.value = SHADOW_ALPHA
             batch.texture.use(0)
             batch.vao.render(self.ctx.TRIANGLES, vertices=batch.face_count * 3)
+        self.ctx.disable(moderngl.BLEND)
+        self.ctx.depth_mask = True  # type: ignore[attr-defined]
+
+    def render_mech_shadows(self, camera: Camera3D, batches: tuple) -> None:
+        """机甲物影逐帧绘制（T5-7：官方 mechShape->RenderShadows(true)——mech3d.cpp:2848
+        自身网格 Blinn 投射，同物影 argb 0x3f000000 口径）。
+
+        动态路径：batches = decor3d._merge_shadow_instances 逐帧产出（机甲位姿/
+        朝向随时变化——upload_mech 每帧上传同风格）；program 共享缓存，buffer/VAO/
+        纹理逐帧建释（≤10 机甲量级，预算内）。"""
+        import moderngl
+
+        if not batches:
+            return
+        if self._mech_shadow_program is None:
+            self._mech_shadow_program = self.ctx.program(
+                vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_SHADOW_FRAGMENT_SHADER
+            )
+        program = self._mech_shadow_program
+        self.ctx.disable(moderngl.CULL_FACE)
+        self.ctx.enable(moderngl.BLEND)
+        self.ctx.enable(moderngl.DEPTH_TEST)
+        self.ctx.depth_mask = False  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
+        mvp = camera.proj_matrix() @ camera.view_matrix()
+        payload = mvp.T.astype(np.float32).tobytes()
+        for batch in batches:
+            zeros = np.zeros(len(batch.uvs), dtype=np.float32)
+            vao = self.ctx.vertex_array(
+                program,
+                [
+                    (self.ctx.buffer(batch.positions), "3f", "in_position"),
+                    (self.ctx.buffer(batch.normals), "3f", "in_normal"),
+                    (self.ctx.buffer(batch.uvs), "2f", "in_uv"),
+                    (self.ctx.buffer(zeros), "1f", "in_shadow"),
+                ],
+                index_buffer=self.ctx.buffer(batch.indices),
+            )
+            texture = self.create_texture_from_surface(batch.texture)
+            u_mvp = program["u_mvp"]
+            assert isinstance(u_mvp, moderngl.Uniform)
+            u_mvp.write(payload)
+            u_alpha = program["u_shadow_alpha"]
+            assert isinstance(u_alpha, moderngl.Uniform)
+            u_alpha.value = SHADOW_ALPHA
+            texture.use(0)
+            vao.render(self.ctx.TRIANGLES, vertices=int(len(batch.indices)))
+            vao.release()
+            texture.release()
         self.ctx.disable(moderngl.BLEND)
         self.ctx.depth_mask = True  # type: ignore[attr-defined]
 
@@ -1045,6 +1096,19 @@ class TerrainMesh:
         h10 = float(self.heights[i0, j0 + 1])
         h01 = float(self.heights[i0 + 1, j0])
         h11 = float(self.heights[i0 + 1, j0 + 1])
+        return h00 * (1 - fx) * (1 - fy) + h10 * fx * (1 - fy) + h01 * (1 - fx) * fy + h11 * fx * fy
+
+    def height_at_many(self, world_x: np.ndarray, world_y: np.ndarray) -> np.ndarray:
+        """向量化批量地形高（height_at 同式——机甲影子逐帧投射消费，T5-7）。"""
+        gx = np.clip(world_x / TERRAIN_TILE_PX, 0.0, float(self.tiles) - 1e-6)
+        gy = np.clip(world_y / TERRAIN_TILE_PX, 0.0, float(self.tiles) - 1e-6)
+        j0 = gx.astype(np.int64)
+        i0 = gy.astype(np.int64)
+        fx, fy = gx - j0, gy - i0
+        h00 = self.heights[i0, j0]
+        h10 = self.heights[i0, j0 + 1]
+        h01 = self.heights[i0 + 1, j0]
+        h11 = self.heights[i0 + 1, j0 + 1]
         return h00 * (1 - fx) * (1 - fy) + h10 * fx * (1 - fy) + h01 * (1 - fx) * fy + h11 * fx * fy
 
     def _tile_mask(self, road: bool) -> np.ndarray:

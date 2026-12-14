@@ -619,3 +619,26 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     alpha、RpBuildingX 30 面实心、CornerPipe None、m04 26 影批/m05 4 影批）；
     e2e test_t56 +2（m04 影批 26 上传 + alt 400 对焦截图 uat_t56 人工终审）。
     基线 1330（1314 + 14 + 2），四门禁全绿。
+* 2026-12-14 T5-7 收口（机甲物影投射链——DevSquad 五步，用户指令「推进源码
+  资源的使用，继续下一步，再次用截图验证」）：
+  * **源码考证（S1）**：官方机甲影 = mech3d.cpp:2834-2852
+    ``mechShape->RenderShadows(true)``——**投射机甲自身网格**（无独立影形，
+    mechShadowShape 缺省 NULL 分支），同 TG_Shape::RenderShadows Blinn 链 +
+    argb 0x3f000000（T5-6 全套语义复用）；
+  * **实现（S3）**：_merge_shadow_instances **向量化改造**（numpy 逐实例批量
+    旋转/偏移——机甲网格 ~3k 顶点逐帧 CPU 预算内；height_many 参数 = 向量化
+    高程采样，None 回退逐点 height_at——装饰批构建期路径不变）；TerrainMesh
+    +height_at_many（height_at 同式向量化双线性）；scene3d
+    render_mech_shadows（**动态路径**：共享 program 惰性缓存，buffer/VAO/
+    纹理逐帧建释——upload_mech 每帧上传同风格，≤10 机甲量级预算内）；
+    renderer3d._render_mech_shadows（网格选取/朝向与 _render_mechs 全同口径
+    ——moving walk 相位 + heading×22.5°），帧序 = 装饰影→**机甲影**→装饰→
+    机甲（官方 renderShadows 全部先于对象绘制）；
+  * **实测坑（留痕）**：e2e 取景 = game.camera 2D 地图界钳制（机甲群贴北/
+    南缘对焦漂移——直调 renderer.render 绕过）；ruff B905 zip strict + mypy
+    _mech_shadow_program 注记（object → _moderngl.Program）+ texture object
+    cast（_mech_meshes 三元组注记）；
+  * 单测 +2（height_at_many 与 height_at 逐点等价钉、height_many 路径与
+    逐点回退 merge 产出一致钉）；e2e test_t57 +2（逐帧影批捕获断言
+    shadow=True + 南缘机甲 alt 250 特写截图 uat_t57 人工终审 = 机甲脚下
+    斜影与装饰影同向）。基线 1334（1330 + 2 + 2），四门禁全绿。

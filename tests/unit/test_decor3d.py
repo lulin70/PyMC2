@@ -273,6 +273,43 @@ class TestShadowMerge:
         assert batch.positions[0, 0] == pytest.approx(50.0)
         assert batch.positions[0, 1] == pytest.approx(40.0)
 
+    def test_height_many_matches_scalar_path(self, pygame_display) -> None:
+        """向量化高程采样与逐点 height_at 等价（T5-7 机甲影逐帧路径口径）。"""
+        from pymc2.presentation.scene3d import TerrainMesh
+
+        heights = np.arange(41 * 41, dtype=np.float32).reshape(41, 41) % 7.0
+        tmesh = TerrainMesh.from_world_heights(heights)
+        rng_x = np.array([0.0, 33.3, 128.0, 512.5, 1000.0, 1279.9], dtype=np.float64)
+        rng_y = np.array([7.7, 64.0, 200.0, 333.3, 900.0, 640.0], dtype=np.float64)
+        many = tmesh.height_at_many(rng_x, rng_y)
+        for i, (x, y) in enumerate(zip(rng_x, rng_y, strict=False)):
+            assert many[i] == pytest.approx(tmesh.height_at(float(x), float(y)))
+
+    def test_merge_with_height_many_same_as_scalar(self, pygame_display) -> None:
+        """height_many 路径与逐点回退路径产出一致（机甲影/装饰影同 merge 函数）。"""
+        from pymc2.presentation.scene3d import TerrainMesh
+
+        heights = (np.arange(41 * 41, dtype=np.float32).reshape(41, 41) % 5.0) * 3.0
+        tmesh = TerrainMesh.from_world_heights(heights)
+        mesh = MechMesh3D(
+            positions=np.array([[0, 0, 40], [3, 4, 0], [-2, 1, -5]], dtype=np.float32),
+            normals=np.zeros((3, 3), dtype=np.float32),
+            uvs=np.zeros((3, 2), dtype=np.float32),
+            indices=np.array([0, 1, 2], dtype=np.uint32),
+        )
+        a = _merge_shadow_instances(
+            mesh, pygame.Surface((4, 4)), [(100.0, 100.0, 45.0)], tmesh.height_at, (0.35, 0.5, 0.78)
+        )
+        b = _merge_shadow_instances(
+            mesh,
+            pygame.Surface((4, 4)),
+            [(100.0, 100.0, 45.0)],
+            tmesh.height_at,
+            (0.35, 0.5, 0.78),
+            height_many=tmesh.height_at_many,
+        )
+        assert np.allclose(a.positions, b.positions, atol=1e-4)
+
 
 class TestBuildShadowBatches:
     """build 集成钉：影子批随本体实例（同裁剪窗）+ 无影类型降级跳过。"""

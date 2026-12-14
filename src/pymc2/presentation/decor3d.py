@@ -167,6 +167,7 @@ def _merge_shadow_instances(
     instances: list[tuple[float, float, float]],
     height_at,
     light_dir: tuple[float, float, float],
+    height_many=None,
 ) -> DecorationBatch:
     """影子实例合批：实例旋转 + Blinn 贴地投射（tgl.cpp:2746-2761 直源语义）。
 
@@ -174,29 +175,36 @@ def _merge_shadow_instances(
     指向太阳、影子落反向——官方 s = up − zFactor×lightDir 同式），h≤0 原位；
     投影点重采样 terrain 高程（官方 getTerrainElevation 同口径）+ z 微升防共面
     z-fighting。法线不消费（影子 pass 纯黑 alpha 直绘）——占位零数组保 VAO 布局。
+    height_many(wx, wy) → 向量化批量高程（机甲逐帧路径消费；None → 逐点
+    height_at 回退——装饰批构建期一次性，无逐帧预算）。
     """
     lx, ly, lz = light_dir
     per_vertex = len(mesh.positions)
     total = per_vertex * len(instances)
     positions = np.empty((total, 3), dtype=np.float32)
+    px, py, pz = mesh.positions[:, 0], mesh.positions[:, 1], mesh.positions[:, 2].astype(np.float64)
     offset = 0
     for x_px, y_px, rot_deg in instances:
         angle = math.radians(-rot_deg)  # rotZ(−rot)——本体实例同约定
         cos_a, sin_a = math.cos(angle), math.sin(angle)
-        for i in range(per_vertex):
-            vx = mesh.positions[i, 0] * cos_a - mesh.positions[i, 1] * sin_a
-            vy = mesh.positions[i, 0] * sin_a + mesh.positions[i, 1] * cos_a
-            h = float(mesh.positions[i, 2])
-            if h > 0.0:
-                factor = h / lz
-                vx -= factor * lx
-                vy -= factor * ly
-            wx, wy = x_px + vx, y_px + vy
-            positions[offset + i, 0] = wx
-            positions[offset + i, 1] = wy
-            # 共面 z-fighting 规避：ε=4px 覆盖 height_at 双线性 vs 地形三角形
-            # 插值的对角线失配（实测 0.5px 在缓坡即出条纹裁剪，uat_t56 取证）。
-            positions[offset + i, 2] = height_at(wx, wy) + 4.0
+        vx = px * cos_a - py * sin_a
+        vy = px * sin_a + py * cos_a
+        shift = np.where(pz > 0.0, -pz / lz, 0.0)  # h>0 才偏移（官方 up.y<=0 分支）
+        wx = x_px + vx + shift * lx
+        wy = y_px + vy + shift * ly
+        positions[offset : offset + per_vertex, 0] = wx
+        positions[offset : offset + per_vertex, 1] = wy
+        if height_many is not None:
+            ground = height_many(wx, wy)
+        else:
+            ground = np.fromiter(
+                (height_at(float(a), float(b)) for a, b in zip(wx, wy, strict=False)),
+                dtype=np.float64,
+                count=per_vertex,
+            )
+        # 共面 z-fighting 规避：ε=4px 覆盖 height_at 双线性 vs 地形三角形
+        # 插值的对角线失配（实测 0.5px 在缓坡即出条纹裁剪，uat_t56 取证）。
+        positions[offset : offset + per_vertex, 2] = ground + 4.0
         offset += per_vertex
     return DecorationBatch(
         positions=positions,
