@@ -39,6 +39,7 @@ from __future__ import annotations
 import math
 import random
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
 from pymc2.domain.elevation import (
@@ -78,6 +79,11 @@ if TYPE_CHECKING:
     from pymc2.services.order_dispatcher import OrderDispatcher
 
 SELECT_HALF_PX = 16.0
+# T5-10 静态对象摧毁：官方数据无对象 HP/命中域统一字段（bldng damage 由武器
+# 结算、[Bounds] per-类型 ini ±20wu）——观感裁决：hp=10（弹 damage 5-15 →
+# 1-2 发摧毁）、命中半径 8px（[Bounds] 5px 过小于弹散布，判定域宽容差留痕）。
+OBJECT_DEFAULT_HP = 10.0
+OBJECT_HIT_RADIUS_PX = 8.0
 
 # 让路超时逃生阀：连续让路帧数超过该值强制通行（PyCC2 MC2-05 同款 90 帧，防死锁）。
 YIELD_TIMEOUT_TICKS = 90
@@ -86,6 +92,26 @@ YIELD_TIMEOUT_TICKS = 90
 def _tile_of(x: float, y: float) -> tuple[int, int]:
     """像素坐标 → tile 坐标（与 Mech.tile 同口径）。"""
     return (int(x) // TILE_SIZE_PX, int(y) // TILE_SIZE_PX)
+
+
+@dataclass
+class BattleObject:
+    """静态场景对象实体（T5-10 摧毁态——官方 Building::setDamage 语义直源）。
+
+    bldng.cpp:1144-1153：damage ≥ damageLevel → setStatus(OBJECT_STATUS_DESTROYED)
+    + appearance->setObjStatus(DESTROYED) → genactor 换 genDmgShape。PyMC2 最小
+    闭环：弹丸落点命中（official [Bounds] ±20wu=5px 过小于弹散布半径——观感裁决
+    radius_px=8 ≈ ±32wu 家族缺省）→ hp 递减 → destroyed（渲染层分派 dmg mesh）。
+    index = pak ObjPlacement 枚举序（decor3d 分派键同源——placement 无 id 字段）。"""
+
+    index: int
+    x: float
+    y: float
+    hp: float = OBJECT_DEFAULT_HP
+    destroyed: bool = False
+    appearance: str = ""
+    object_class: int = -1
+    radius_px: float = OBJECT_HIT_RADIUS_PX
 
 
 def _predicted_move_pos(unit: Unit, target: tuple[float, float], speed_scale: float, dt: float) -> tuple[float, float]:
@@ -142,6 +168,9 @@ class BattleService:
     ) -> None:
         self.mechs: dict[str, Unit] = {}  # P2 泛化：字段名保留（存量调用零改动），值为任意 Unit
         self.projectiles: list[Projectile] = []
+        # T5-10 静态对象实体表（index = pak ObjPlacement 枚举序；空 = 无对象战局，
+        # 存量 create_m*_battle 零影响）。
+        self.objects: dict[int, BattleObject] = {}
         self.selected_ids: list[str] = []
         self._rng: ShotRng = rng if rng is not None else random.Random()
         self.projectile_speed_px_s = projectile_speed_px_s
@@ -173,6 +202,9 @@ class BattleService:
 
     def add_mech(self, mech: Unit) -> None:
         self.mechs[mech.id] = mech
+
+    def add_object(self, obj: BattleObject) -> None:
+        self.objects[obj.index] = obj
 
     def get(self, mech_id: str) -> Unit | None:
         return self.mechs.get(mech_id)
@@ -653,6 +685,7 @@ class BattleService:
                 if isinstance(target, Mech):
                     target.begin_fall()  # 2.20：击毁 → Fall 倒地状态机（渲染层开关消费）
         self._crater_on_impact(projectile)  # 2.18：爆炸伤害落点触发弹坑（MISSILE 基准）
+        self._resolve_object_impact(projectile)  # T5-10：落点波及静态对象（摧毁态触发）
         # W7 D5：impact 事件命中与否均发（表现层爆炸/尘土分流）；击毁追加 destroy。
         if self.combat_hook is not None:
             self.combat_hook(
@@ -667,6 +700,29 @@ class BattleService:
             )
             if killed and target is not None:
                 self.combat_hook("destroy", {"target_id": target.id, "x": target.x, "y": target.y})
+
+    def _resolve_object_impact(self, projectile: Projectile) -> None:
+        """T5-10 弹丸落点波及静态对象（官方 Building::setDamage 语义直源）。
+
+        will_hit 与否均结算（散布落点炸树/建筑 = MC2 炮火波及观感）；域内对象
+        hp 递减，≤0 → destroyed（渲染层 destroyed 签名重建分派 dmg mesh）+
+        combat_hook("object_destroyed")。单弹丸单对象（枚举序首个命中域内者）。"""
+        if not self.objects:
+            return
+        for obj in self.objects.values():
+            if obj.destroyed:
+                continue
+            if abs(projectile.impact_x - obj.x) > obj.radius_px or abs(projectile.impact_y - obj.y) > obj.radius_px:
+                continue
+            obj.hp -= projectile.damage
+            if obj.hp <= 0:
+                obj.destroyed = True
+                if self.combat_hook is not None:
+                    self.combat_hook(
+                        "object_destroyed",
+                        {"index": obj.index, "x": obj.x, "y": obj.y, "appearance": obj.appearance},
+                    )
+            break
 
     def _crater_on_impact(self, projectile: Projectile) -> None:
         """2.18 爆炸弹坑（LRM/爆炸伤害落点基准 = MISSILE 弹种）：落点 tile 每帧至多

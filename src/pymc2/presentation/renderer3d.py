@@ -88,6 +88,7 @@ class Renderer3D:
         self._mesh_built = False
         self._decor_built = False  # T5-3 静态对象批（_ensure_decorations 惰性建一次）
         self._decor_build: DecorationBuild | None = None  # 窗内实例世界 px——e2e 对焦/断言消费
+        self._destroyed_sig: frozenset[int] = frozenset()  # T5-10 摧毁签名（变化 → 装饰重建）
         self._fx: FXDirector | None = None
         self._forest_tiles: frozenset[tuple[int, int]] = frozenset()
         self._decorations: tuple = ()
@@ -152,18 +153,27 @@ class Renderer3D:
     def world_to_screen(self, x: float, y: float, cam_x: float, cam_y: float, z: float = 0.0) -> tuple[int, int]:
         """世界 → 屏幕（对齐 2D y 下向口径；选中环/血条投影消费）。"""
         self._camera.target = (cam_x + self.size[0] / 2.0, cam_y + self.size[1] / 2.0)
+        self._sync_target_z()
         sx, sy = self._camera.world_to_screen((x, y, z))
         return (int(sx), int(sy))
 
     def screen_to_world(self, sx: float, sy: float, cam_x: float, cam_y: float) -> tuple[float, float]:
         """屏幕 → 世界：相机射线 z 平面求交（两迭代贴地精化——高程 tile 近似）。"""
         self._camera.target = (cam_x + self.size[0] / 2.0, cam_y + self.size[1] / 2.0)
+        self._sync_target_z()
         wx, wy = self._ray_ground(sx, sy, 0.0)
         if self._mesh is not None:
             for _ in range(2):
                 height = self._mesh.height_at(wx, wy)
                 wx, wy = self._ray_ground(sx, sy, height)
         return (wx, wy)
+
+    def _sync_target_z(self) -> None:
+        """lookAt 焦点高 = 焦点地形面（T5-10：旧口径焦点恒 z=0——高程区地形面
+        焦点上移、对象取景偏出画；焦点贴地面后屏中心 = 对焦世界位贴地点）。"""
+        if self._mesh is not None:
+            tx, ty = self._camera.target
+            self._camera.target_z = float(self._mesh.height_at(tx, ty))
 
     def _ray_ground(self, sx: float, sy: float, ground_z: float) -> tuple[float, float]:
         """像素射线与 z=ground_z 平面求交（视图/投影逆矩阵数值口径）。"""
@@ -256,6 +266,15 @@ class Renderer3D:
         # 2D 相机口径映射：cam_x/cam_y = 视口左上角世界像素 → 3D target = 视口中心。
         self._camera.target = (cam_x + self.size[0] / 2.0, cam_y + self.size[1] / 2.0)
         self._ensure_mesh(service)
+        self._sync_target_z()  # T5-10 焦点贴地形面（对焦高程区取景锚定）
+        # T5-10 摧毁签名比对：对象摧毁集变化 → 装饰重建（_ensure_mesh 已建时早退
+        # 不会重调 _ensure_decorations——此处显式重建；upload release+重建替换语义）。
+        destroyed = frozenset(i for i, obj in service.objects.items() if obj.destroyed)
+        if destroyed != self._destroyed_sig:
+            self._destroyed_sig = destroyed
+            if self._decor_built:
+                self._decor_built = False
+                self._ensure_decorations()
         gl = self._gl
         selected = set(service.selected_ids)
         if gl is not None and self._mesh is not None:
@@ -353,7 +372,13 @@ class Renderer3D:
         type_table = load_object_types(pack.root / "Data" / "Objects" / "object2.pak")
         side = min(40, self.mission_terrain.terrain.tiles_per_side)
         build = build_decoration_batches(
-            pack.root, self.mission_terrain, type_table, self.mission_crop, side, mesh.height_at
+            pack.root,
+            self.mission_terrain,
+            type_table,
+            self.mission_crop,
+            side,
+            mesh.height_at,
+            destroyed_ids=self._destroyed_sig,  # T5-10 摧毁实例 → dmg mesh 分派
         )
         self._decor_build = build
         if build.batches:

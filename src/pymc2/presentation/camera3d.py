@@ -67,6 +67,9 @@ class Camera3D:
     ) -> None:
         self.size = size
         self.target = (640.0, 640.0)  # lookAt 目标（世界像素坐标；原版 cameraShift 语义）
+        # T5-10 lookAt 焦点高：0 = 旧口径（z=0 平面焦点——高程区地形面焦点上移，
+        # 对象取景偏出画）。消费方（renderer3d）按焦点地形面高写入。
+        self.target_z = 0.0
         self.yaw_deg = 0.0  # cameraRotation
         self.pitch_deg = pitch_deg
         self.fov_x_deg = fov_x_deg
@@ -178,7 +181,7 @@ class Camera3D:
         """相机世界位（目标沿 -look 方向 × altitude；原版 setCameraOrigin 语义）。"""
         look, _up, _right = self._basis()
         tx, ty = self.target
-        return (tx - look[0] * self.altitude, ty - look[1] * self.altitude, -look[2] * self.altitude)
+        return (tx - look[0] * self.altitude, ty - look[1] * self.altitude, self.target_z - look[2] * self.altitude)
 
     # ---------------------------------------------------------------- 矩阵
 

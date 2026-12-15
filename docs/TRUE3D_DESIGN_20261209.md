@@ -703,3 +703,42 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     方向随任务配色），改结构性 ΔRGB 钉；视场窄（±96px）+ nonzero 序前段
     全在窗北缘——按距取景中心排序采样。基线 1344（1336 + 4 + 4），四门禁
     全绿。差异清单 1-5 全部收敛。
+* 2026-12-15 T5-10 收口（TGLDamage 摧毁态——DevSquad 五步，用户指令
+  「下一步三项都完成」之二）：
+  * **考证（S1）**：官方摧毁链全口径——加载 genactor.cpp:115-137（ini
+    ``[TGLDamage]`` FileName → genDmgShape；零形状 → NULL 保持正常 shape）+
+    bdactor.cpp:3095-3135（树侧同构 + ShadowName 第二值毁坏态影）；触发
+    bldng.cpp:1144-1153 ``Building::setDamage``（damage ≥ damageLevel →
+    ``setStatus(OBJECT_STATUS_DESTROYED)`` → appearance->setObjStatus）→
+    消费 genactor.cpp:378-389（删正常 genShape → ``genDmgShape->CreateFrom()``
+    换装）；资产实证 tc1_1→TCstump/TCstumpX、oak1→stumproots、pine1/2→stump、
+    rpbuilding→RPBuildingDam/D_mediumwall→D_mediumWalldam/SmallFuelTank→Dam
+    （m04 窗内树/墙/油罐毁坏链齐备，rock 类无块 → 回退正常）；
+  * **裁决（S2）**：最小闭环 = 弹丸落点波及静态对象（官方炮火摧毁语义；
+    will_hit=False 散布落点同样结算）→ BattleObject.hp 递减 → destroyed →
+    渲染层 destroyed 签名重建 → dmg mesh/影子分派。HP=10/命中半径 8px =
+    观感裁决（官方数据无对象 HP 统一字段、[Bounds] ±20wu=5px 过小于弹散布
+    ——留痕后续波接 per-类型 ini）；位置 = tile 中心粒度（unit 同口径，渲染
+    批 decor3d 独立精确换算）；index = pak ObjPlacement 枚举序（placement 无
+    id 字段，decor3d 分派键同源）；
+  * **实现（S3）**：domain BattleObject + service.objects + add_object +
+    _resolve_object_impact（combat_hook "object_destroyed" 事件）+ builder
+    窗内树/建筑注入（类型表缺失降级全跳过 §6.9 同口径）；decor3d
+    _damage_assets（[TGLDamage] FileName/ShadowName → _bake_variants 复用 +
+    _shadow_mesh_from_name）+ _appearance_ini（TGL ini 大小写不敏感——pak
+    appearance "RPBuilding" vs 文件 rpbuilding.ini 实测坑）+ destroyed_ids
+    分派（(type_index, mtlid, is_damage) 三元组键）；renderer3d 签名比对 →
+    _decor_built 置脏显式重建（_ensure_mesh 已建早退不会重调——首版漏重建
+    实测留痕）+ upload release+重建替换语义；
+  * **意外收获（target_z 焦点修正）**：T5 系遗留取景锚定缺陷根治——
+    Camera3D.target 恒 z=0（lookAt 焦点在地形下）→ 高程区对象投影偏出画
+    （m04 城镇区墙/建筑"渲染了但看不见"假象，手算 MVP 顶点屏位实证 sy 偏移
+    400px）；新增 target_z（view/position 消费——数学重验 target 点视深恒
+    −alt）+ renderer3d _sync_target_z（焦点 = 焦点地形面高）。修复后 m04
+    城镇全景质变（墙网/炮塔/建筑群/平台完整入画——uat_t510 取证）；
+  * **门禁（S4）**：单测 +8（落点命中/摧毁/域外/重击钉 + builder 注入钉 +
+    dmg mesh 分派/缺资产回退钉 + oak1 真资产链钉）；e2e +2（m04 全链弹丸
+    摧毁 → 签名重建 → 两帧对照截图 uat_t510 + 中心区像素 drift 钉 +
+    instance_count 恒定钉）；实测坑留痕：取证相机被鼠标边缘滚动拉偏
+    （_frame 居中封装）、alt=160 低空钻地形（特写不可行回退缺省）；
+  * 基线 1354（1344 + 8 + 2），四门禁全绿。

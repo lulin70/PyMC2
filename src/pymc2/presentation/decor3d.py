@@ -141,14 +141,16 @@ def _ini_block_value(ini_path: Path, block: str, key: str) -> str | None:
     return entry.group(2) if entry else None
 
 
-def _bake_shadow(tgl_dir: Path, appearance_name: str) -> tuple[MechMesh3D, pygame.Surface] | None:
-    """外观 ini ``[TGLData] ShadowName`` → 影子网格 + 剪影纹理（T5-6）。
+def _appearance_ini(tgl_dir: Path, appearance_name: str) -> Path:
+    """外观 ini 路径（TGL 文件名大小写混乱实测——pak appearance "RPBuilding" vs
+    文件 rpbuilding.ini；POSIX 大小写敏感直拼会 miss，同 _find_case_insensitive 口径）。"""
+    return _find_case_insensitive(tgl_dir, f"{appearance_name}.ini") or (tgl_dir / f"{appearance_name}.ini")
 
-    X.ase 缺失 → None（官方无 ShadowName 键 = 无影语义，genactor/bdactor 同口径）；
+
+def _shadow_mesh_from_name(tgl_dir: Path, shadow_name: str) -> tuple[MechMesh3D, pygame.Surface] | None:
+    """影子名 → 影子网格 + 剪影纹理（X.ase 缺失/零节点 → None——genactor 无影同口径）。
+
     BITMAP 纹理缺失 → 实心白底（alpha 直通——RpBuildingX 实测无位图）。"""
-    shadow_name = _ini_block_value(tgl_dir / f"{appearance_name}.ini", "TGLData", "ShadowName")
-    if not shadow_name:
-        return None
     ase_path = _find_case_insensitive(tgl_dir, f"{shadow_name}.ase")
     if ase_path is None:
         return None
@@ -159,6 +161,34 @@ def _bake_shadow(tgl_dir: Path, appearance_name: str) -> tuple[MechMesh3D, pygam
         return None
     texture = _texture_surface_for_ase(ase_path, tgl_dir) or _SOLID_TEXTURE
     return MechMesh3D.from_nodes(tuple(scene.nodes)), texture
+
+
+def _bake_shadow(tgl_dir: Path, appearance_name: str) -> tuple[MechMesh3D, pygame.Surface] | None:
+    """外观 ini ``[TGLData] ShadowName`` → 影子网格 + 剪影纹理（T5-6）。
+
+    X.ase 缺失 → None（官方无 ShadowName 键 = 无影语义，genactor/bdactor 同口径）。"""
+    shadow_name = _ini_block_value(_appearance_ini(tgl_dir, appearance_name), "TGLData", "ShadowName")
+    if not shadow_name:
+        return None
+    return _shadow_mesh_from_name(tgl_dir, shadow_name)
+
+
+def _damage_assets(
+    tgl_dir: Path, definition: ObjectTypeDef
+) -> tuple[tuple[tuple[MechMesh3D, pygame.Surface], ...] | None, tuple[MechMesh3D, pygame.Surface] | None] | None:
+    """外观 ini ``[TGLDamage]`` → (毁坏 mesh 变体组, 毁坏态影子) | None（T5-10）。
+
+    官方链直源（genactor.cpp:115-137 / bdactor.cpp:3095-3135）：FileName →
+    genDmgShape（ase 缺失/零形状 → None 保持正常 shape 同口径）；ShadowName →
+    毁坏态影（tc1_1→TCstumpX / oak1→stumprootsX / rpbuilding→RpbuildingdamX）。"""
+    ini_path = _appearance_ini(tgl_dir, definition.appearance_name)
+    dmg_name = _ini_block_value(ini_path, "TGLDamage", "FileName")
+    if not dmg_name:
+        return None
+    variants = _bake_variants(tgl_dir, replace(definition, appearance_name=dmg_name))
+    shadow_name = _ini_block_value(ini_path, "TGLDamage", "ShadowName")
+    shadow = _shadow_mesh_from_name(tgl_dir, shadow_name) if shadow_name else None
+    return (variants, shadow)
 
 
 def _merge_shadow_instances(
@@ -224,22 +254,30 @@ def build_decoration_batches(
     crop: tuple[int, int],
     side_tiles: int,
     height_at,
+    destroyed_ids: frozenset[int] = frozenset(),
 ) -> DecorationBuild:
     """pak 静态对象（树+建筑）→ per (类型, mtlid) 合批（裁剪窗过滤 + 贴地/旋转合并）。
 
     height_at(x_px, y_px) → 贴地 z（TerrainMesh.height_at 直通）。
     坐标链：wu × ASE_TO_PX(0.25) → 全图 px，原点 = 地图中心 → 平移减 crop 原点
-    （mission_pak.world_to_tile 同式：col=(x+half)/128、row=(half−y)/128）。"""
+    （mission_pak.world_to_tile 同式：col=(x+half)/128、row=(half−y)/128）。
+    T5-10：destroyed_ids（pak ObjPlacement 枚举序）命中实例 → ``[TGLDamage]``
+    毁坏 mesh/影子分派（官方 setObjStatus(DESTROYED) → genDmgShape 链；dmg
+    资产缺失 → 保持正常 shape——官方 GetNumShapes()==0 → genDmgShape=None 同口径）。"""
     tgl_dir = tgl_root / "Data" / "TGL"
     type_assets: dict[int, tuple[tuple[MechMesh3D, pygame.Surface], ...] | None] = {}
     shadow_assets: dict[int, tuple[MechMesh3D, pygame.Surface] | None] = {}
-    grouped: dict[tuple[int, int], list[tuple[float, float, float]]] = {}
-    shadow_grouped: dict[int, list[tuple[float, float, float]]] = {}
+    damage_assets: dict[
+        int,
+        tuple[tuple[tuple[MechMesh3D, pygame.Surface], ...] | None, tuple[MechMesh3D, pygame.Surface] | None] | None,
+    ] = {}
+    grouped: dict[tuple[int, int, bool], list[tuple[float, float, float]]] = {}
+    shadow_grouped: dict[tuple[int, bool], list[tuple[float, float, float]]] = {}
     half = mission_terrain.terrain.vertices_per_side * WORLD_UNITS_PER_VERTEX / 2.0
     crop_row, crop_col = crop
     window_px = side_tiles * ASE_TO_PX * WORLD_UNITS_PER_VERTEX  # 40 tile × 32 px
     instance_count = 0
-    for placement in mission_terrain.objects:
+    for placement_index, placement in enumerate(mission_terrain.objects):
         definition = type_table.get(placement.obj_type_num)
         if definition is None or definition.object_class not in (OBJECT_CLASS_TREE, OBJECT_CLASS_BUILDING):
             continue
@@ -248,25 +286,43 @@ def build_decoration_batches(
         variants = type_assets[definition.type_index]
         if variants is None:
             continue
+        # T5-10 毁坏资产惰性缓存（per 类型一次）；dmg mesh 缺 → 正常 shape 回退。
+        dmg_variants: tuple[tuple[MechMesh3D, pygame.Surface], ...] | None = None
+        dmg_shadow: tuple[MechMesh3D, pygame.Surface] | None = None
+        if placement_index in destroyed_ids:
+            if definition.type_index not in damage_assets:
+                damage_assets[definition.type_index] = _damage_assets(tgl_dir, definition)
+            assets = damage_assets[definition.type_index]
+            if assets is not None:
+                dmg_variants, dmg_shadow = assets
+        use_damage = dmg_variants is not None
+        active_variants = dmg_variants if dmg_variants is not None else variants
         if definition.type_index not in shadow_assets:
             shadow_assets[definition.type_index] = _bake_shadow(tgl_dir, definition.appearance_name)
-        shadow = shadow_assets[definition.type_index]
+        shadow = dmg_shadow if use_damage else shadow_assets[definition.type_index]
         # wu → 全图 px（×0.25）→ 裁剪窗局部 px（减 crop 原点）
         x_px = (placement.x + half) * ASE_TO_PX - crop_col * (ASE_TO_PX * WORLD_UNITS_PER_VERTEX)
         y_px = (half - placement.y) * ASE_TO_PX - crop_row * (ASE_TO_PX * WORLD_UNITS_PER_VERTEX)
         if not (0 <= x_px < window_px and 0 <= y_px < window_px):
             continue
         instance_count += 1
-        for mtlid, (_mesh, _texture) in enumerate(variants):
-            grouped.setdefault((definition.type_index, mtlid), []).append((x_px, y_px, placement.rotation_deg))
+        for mtlid, (_mesh, _texture) in enumerate(active_variants):
+            grouped.setdefault((definition.type_index, mtlid, use_damage), []).append(
+                (x_px, y_px, placement.rotation_deg)
+            )
         if shadow is not None:
-            shadow_grouped.setdefault(definition.type_index, []).append((x_px, y_px, placement.rotation_deg))
+            shadow_grouped.setdefault((definition.type_index, use_damage), []).append(
+                (x_px, y_px, placement.rotation_deg)
+            )
 
     from pymc2.presentation.scene3d import TERRAIN_LIGHT_DIR
 
     batches: list[DecorationBatch] = []
-    for (type_index, mtlid), instances in grouped.items():
-        variants = type_assets.get(type_index)
+    for (type_index, mtlid, is_damage), instances in grouped.items():
+        # 入组时 use_damage 已保证 dmg 变体齐备（None 回退在入组前完成）
+        assets = damage_assets.get(type_index)
+        dmg_variants = assets[0] if assets is not None else None
+        variants = dmg_variants if is_damage and dmg_variants is not None else type_assets.get(type_index)
         if variants is None or mtlid >= len(variants) or not instances:
             continue
         mesh, texture = variants[mtlid]
@@ -274,8 +330,10 @@ def build_decoration_batches(
         definition = type_table[type_index]
         batches.append(replace(batch, appearance=definition.appearance_name, object_class=definition.object_class))
     shadow_batches: list[DecorationBatch] = []
-    for type_index, instances in shadow_grouped.items():
-        shadow = shadow_assets.get(type_index)
+    for (type_index, is_damage), instances in shadow_grouped.items():
+        assets = damage_assets.get(type_index)
+        dmg_shadow = assets[1] if assets is not None else None
+        shadow = dmg_shadow if is_damage and dmg_shadow is not None else shadow_assets.get(type_index)
         if shadow is None or not instances:
             continue
         shadow_batches.append(_merge_shadow_instances(shadow[0], shadow[1], instances, height_at, TERRAIN_LIGHT_DIR))
@@ -287,7 +345,7 @@ def build_decoration_batches(
     return DecorationBuild(
         batches=tuple(batches),
         instance_count=instance_count,
-        type_count=len({type_index for type_index, _mtlid in grouped}),
+        type_count=len({type_index for type_index, _mtlid, _dmg in grouped}),
         shadow_batches=tuple(shadow_batches),
     )
 

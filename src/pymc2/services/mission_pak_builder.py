@@ -35,7 +35,9 @@ from pymc2.domain.entities.vehicle import Vehicle
 from pymc2.domain.systems.ballistic import ShotRng
 from pymc2.domain.terrain_rules import forest_tiles_from_grid
 from pymc2.infrastructure.mission_pak import (
+    OBJECT_CLASS_BUILDING,
     OBJECT_CLASS_MECH,
+    OBJECT_CLASS_TREE,
     OBJECT_CLASS_TURRET,
     OBJECT_CLASS_VEHICLE,
     FitPart,
@@ -45,7 +47,7 @@ from pymc2.infrastructure.mission_pak import (
     load_mission_pak,
     load_object_types,
 )
-from pymc2.services.battle_service import BattleService
+from pymc2.services.battle_service import BattleObject, BattleService
 
 PLAYER_MECH_WEAPON = Weapon("ppc", 25, 420.0, 2.0)  # 与 M1/M2 战局同口径的缺省直射武器
 
@@ -131,6 +133,28 @@ def build_battle_from_mission_pak(
     # 2.22 森林遮挡：pak terrain_type 森林枚举优先（枚举未逆明 → 恒空集零改动——
     # 批 A terrain_rules 注入式先例，逆向补 FOREST_TERRAIN_TYPES 常量即全链生效）。
     service.forest_tiles = forest_tiles_from_grid(mission.terrain)
+    # T5-10 窗内静态树/建筑 → 摧毁态实体：index = pak ObjPlacement 枚举序
+    # （decor3d destroyed_ids 分派键同源——placement 无 id 字段）；位置 = tile
+    # 中心粒度同 unit 口径（命中判定域消费；渲染批 decor3d 独立精确换算）。
+    # 类型表缺失降级：静态物全跳过（§6.9 同口径）。
+    for index, placement in enumerate(mission.objects):
+        definition = types.get(placement.obj_type_num) if types is not None else None
+        if definition is None or definition.object_class not in (OBJECT_CLASS_TREE, OBJECT_CLASS_BUILDING):
+            continue
+        row, col = mission.terrain.world_to_tile(placement.x, placement.y)
+        local_row = row - window[0]
+        local_col = col - window[1]
+        if not (0 <= local_col < MAP_TILES and 0 <= local_row < MAP_TILES):
+            continue
+        service.add_object(
+            BattleObject(
+                index=index,
+                x=local_col * TILE_SIZE_PX + TILE_SIZE_PX / 2,
+                y=local_row * TILE_SIZE_PX + TILE_SIZE_PX / 2,
+                appearance=definition.appearance_name,
+                object_class=definition.object_class,
+            )
+        )
     min_elevation, max_elevation = _window_min_max(mission, window)
     return MissionPakBattle(
         service=service,
