@@ -880,3 +880,30 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     origin, target, target_id, tick）——keyword target 无此形参。
   * 基线 1380（1375 + 5），四门禁全绿。D1 收口 → 复现度 review 四优先级
     （A1 > A3 > C1 > D1）中 C1 任务编辑器待立项（体量大，独立波）。
+* 2026-12-15 T6-4 收口（C1 任务编辑器 MVP——DevSquad 五步，独立设计文档
+  docs/MAP_EDITOR_DESIGN_20261215.md）：
+  * **裁决（S2）**：MVP = JSON 格式（data/editor/，逻辑层原生 0-3 域——不写
+    二进制 pak，官方导出 v2 留痕）+ 顶视画刷 GUI（presentation/editor.py——
+    高程 raise/lower 钳制 + 水域切换 + 单位放置轮换 px-01→px-02→ex-01 +
+    擦除；键位 1-5/T/S/ESC）+ 试玩闭环（services/editor_map.py builder——
+    ElevationGrid 直构 + MissionTerrain 等价物 tile×64wu + 水域旗标 → 3D
+    pak 路径消费）。软校验：空 chassis 拒绝、未知 chassis 优雅回退程序化
+    绘制（首版硬白名单误判 px-01/UNIT_SPRITE_NAMES 仅有 vehicle/turret——
+    实测留痕改软校验）。
+  * **实现（S3）**：presentation/editor.py（EditorState/draw_editor/
+    handle_editor_event/save_editor_map/load_editor_map——save 白名单防目录
+    越界、load schema 钳制）+ services/editor_map.py（build_battle_from_editor
+    → EditorMapBattle）+ main.py（--editor GUI 会话 / --editor-map 试玩会话——
+    胜负 = 一方全灭 settlement；编辑器 IO 副作用在组合根，state 纯数据）+
+    data/editor/custom_01.json 示例地图（丘陵带/水域/三单位）。
+  * **门禁（S4）**：单测 +12（state 画刷钳制/去重/轮换/挪动语义、save-load
+    往返、目录越界拒绝、schema 钳制/size 拒绝、builder 构建/空 chassis/
+    无单位/未知回退）；e2e +5（画布画刷涂抹+保存重载、示例地图加载、试玩
+    全链 true3d 网格断言、胜负语义、截图目检 ×2——画布工具栏/试玩丘陵+水域
+    渲染）。测试坑留痕：Mech 无 heading 构造形参（构造后赋值）；Mech.hull
+    只读（敌方全灭 = mechs 字典过滤）；画刷去重 _last_paint 跨工具持续
+    （真实路径 mouseup 复位——测试直 paint 需手动复位）；canvas 布局
+    tile_px=18/origin(280,41) 探针坐标。
+  * 基线 1397（1380 + 17），四门禁全绿。C1 MVP 收口 → review 四优先级
+    （A1 > A3 > C1 > D1）全部落地；后续波池 = pak 二进制导出/静态对象
+    放置/编辑器内即时试玩。

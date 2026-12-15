@@ -166,6 +166,21 @@ def parse_args(argv: Sequence[str] = ()) -> argparse.Namespace:
             "缺省关闭，走存量战役链"
         ),
     )
+    parser.add_argument(
+        "--editor-map",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=(
+            "C1 编辑器地图试玩：--editor 保存的 JSON 路径（data/editor/）——"
+            "ElevationGrid 直构 + 单位白名单放置构建单场交互战局；缺省关闭"
+        ),
+    )
+    parser.add_argument(
+        "--editor",
+        action="store_true",
+        help="C1 打开任务编辑器 GUI（顶视画刷绘制 → S 保存 data/editor/ → ESC 退出）",
+    )
     return parser.parse_args(list(argv))
 
 
@@ -1017,6 +1032,80 @@ def _run_refit_phase(state: CampaignState, refit: RefitService) -> None:
         print(f"   新购 {hired.id}（-{HIRE_COST_RP} RP → 结余 {state.requisition_points}）")
 
 
+def _run_editor(args: argparse.Namespace, screen: pygame.Surface, clock: pygame.time.Clock) -> int:
+    """C1 编辑器 GUI 会话（docs/MAP_EDITOR_DESIGN_20261215.md §4）：画刷绘制 +
+    S 保存（IO 副作用在组合根——state 纯数据）+ ESC 退出。"""
+    from pymc2.presentation.editor import (
+        EditorState,
+        draw_editor,
+        handle_editor_event,
+        load_editor_map,
+        save_editor_map,
+    )
+
+    state = load_editor_map(args.editor_map) if args.editor_map is not None else EditorState()
+    print("[PyMC2] 编辑器就绪：1 raise / 2 lower / 3 water / 4 unit(T 轮换) / 5 erase；S 保存；ESC 退出")
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return 0
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                return 0
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_s:
+                path = save_editor_map(state)
+                print(f"[PyMC2] 编辑器地图已保存：{path}")
+            else:
+                handle_editor_event(state, event, screen.get_size())
+        draw_editor(screen, state)
+        pygame.display.flip()
+        clock.tick(60)
+
+
+def _run_editor_map_session(
+    args: argparse.Namespace, screen: pygame.Surface, asset_pack: MC2AssetPack | None, clock: pygame.time.Clock
+) -> int:
+    """C1 编辑器地图试玩会话（§5 DOD）：JSON → 战局全链（HUD/指令/交战/渲染）。
+
+    胜负 = 一方全灭（无战役链——单场战局）；ESC/QUIT 提前退出。"""
+    from pymc2.services.editor_map import build_battle_from_editor
+
+    built = build_battle_from_editor(args.editor_map)
+    game = create_game(
+        screen,
+        service=built.service,
+        asset_pack=asset_pack,
+        demo_mode=args.demo,
+        projection=args.projection,
+        mission_terrain=built.mission_terrain,
+        mission_crop=(0, 0),
+        mission_name=args.editor_map.stem,
+    )
+    game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES
+    game.mission_id = args.editor_map.stem
+    mode_label = "AI Demo" if args.demo else "Interactive"
+    pygame.display.set_caption(f"PyMC2 - Editor Map ({args.editor_map.stem}) [{mode_label}]")
+    outcome = "DRAW"
+    while game.running:
+        alive_player = any(m.faction == Faction.PLAYER for m in game.service.mechs.values())
+        alive_enemy = any(m.faction == Faction.ENEMY for m in game.service.mechs.values())
+        if not alive_enemy:
+            outcome = "VICTORY"
+            break
+        if not alive_player:
+            outcome = "DEFEAT"
+            break
+        dt = min(clock.tick(60) / 1000.0, MAX_FRAME_DT_S)
+        run_frame(game, dt)
+    if game.running:
+        _show_settlement(
+            game,
+            f"MAP {outcome}",
+            (f"EDITOR MAP: {args.editor_map.stem}", "PRESS ENTER / SPACE / CLICK TO EXIT"),
+            clock,
+        )
+    return 0
+
+
 def main(argv: Sequence[str] = ()) -> int:
     """默认交互模式：玩家手操己方机甲 vs 敌方 AI 指挥官；``--demo`` 切双侧 AI 自动演示。"""
     args = parse_args(argv)
@@ -1027,6 +1116,10 @@ def main(argv: Sequence[str] = ()) -> int:
         clock = pygame.time.Clock()
         if args.mission_pak is not None:  # P3 内容驱动试玩（缺省关闭，存量路径不变）
             return _run_mission_pak_session(args, screen, asset_pack, clock)
+        if args.editor:  # C1 编辑器 GUI（画刷绘制 → S 保存 → ESC 退出）
+            return _run_editor(args, screen, clock)
+        if args.editor_map is not None:  # C1 编辑器地图试玩（JSON → 战局全链）
+            return _run_editor_map_session(args, screen, asset_pack, clock)
         mode_label = "AI Demo" if args.demo else "Interactive"
         pygame.display.set_caption(f"PyMC2 - M5 Campaign / M6 Mission Script ({mode_label})")
         state = start_campaign()
