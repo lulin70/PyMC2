@@ -131,7 +131,9 @@ class WaterParams:
     frequency/amplitude_wu = 波动画参数（mapdata.cpp:703-708：frameAngle += freq×dt、
     frameCos = cos(angle)×amplitude）；
     alpha_depth_wu = 岸线 alpha 渐变深度（mapdata alphaDepth，quad.cpp:2073 三档判据）；
-    alpha_*_u8 = 三档 alpha 字节（Terrain.cpp:111-113 缺省 0x3f/0xaf/0xff，fit 可覆盖）。
+    alpha_*_u8 = 三档 alpha 字节（读入归一化——fit 存 packed dword 高字节 alpha
+    （WaterDlg.cpp:71 >>24 直源）或 u8 直值；Terrain.cpp:111-113 缺省高字节
+    0x3f/0xaf/0xff，fit 可覆盖）。
     """
 
     elevation_wu: float = 0.0
@@ -305,13 +307,25 @@ def load_mission_fit(path: Path) -> tuple[FitPart, ...]:
     return tuple(parts)
 
 
+def _alpha_u8(raw: str | None, default: int) -> int:
+    """fit alpha 值 → u8 alpha 字节（T5-9 packed dword 归一化）。
+
+    官方双形态：编辑器存盘 = packed dword 高字节 alpha（WaterDlg.cpp:71
+    ``(alphaShallow>>24)&0xff`` 显示 / :83 ``<<=24`` 回写；mc2_m04.fit 实测
+    2097152000=0x7D000000 → 0x7D）；缺省值 = Terrain.cpp:111-113 同式 packed
+    （0x3f000000/0xaf000000/0xff000000 高字节 0x3f/0xaf/0xff）；0..255 直值
+    形态直通（旧手编 fit 兼容，消费端 /255 语义不变）。"""
+    value = _as_int(raw, default)
+    return value if 0 <= value <= 255 else (value >> 24) & 0xFF
+
+
 def load_mission_water(path: Path) -> WaterParams:
     """任务 .fit [Water] → WaterParams（Terrain.cpp:1343-1365 readIdFloat 口径）。
 
     键名 ``Ampliture`` 为原版拼写（Terrain.cpp:1354）；缺 [Water] 块/缺键 →
     Terrain.cpp:107-115 静态默认（elevation=0/frequency=4.0/amplitude=10.0；
-    alpha 三档 = Terrain.cpp:111-113 缺省 0x3f/0xaf/0xff、alphaDepth 缺省 0）。
-    """
+    alpha 三档 = Terrain.cpp:111-113 缺省高字节 0x3f/0xaf/0xff、alphaDepth 缺省 0）；
+    alpha 三键经 _alpha_u8 归一化（packed dword → u8）。"""
     sections = _parse_fit_sections(path.read_text(encoding="utf-8", errors="replace"))
     values = sections.get("Water", {})
     return WaterParams(
@@ -319,9 +333,9 @@ def load_mission_water(path: Path) -> WaterParams:
         frequency=_as_float(values.get("frequency"), 4.0),
         amplitude_wu=_as_float(values.get("ampliture"), 10.0),
         alpha_depth_wu=_as_float(values.get("alphadepth"), 0.0),
-        alpha_shallow_u8=_as_int(values.get("alphashallow"), 63),
-        alpha_middle_u8=_as_int(values.get("alphamiddle"), 175),
-        alpha_deep_u8=_as_int(values.get("alphadeep"), 255),
+        alpha_shallow_u8=_alpha_u8(values.get("alphashallow"), 63),
+        alpha_middle_u8=_alpha_u8(values.get("alphamiddle"), 175),
+        alpha_deep_u8=_alpha_u8(values.get("alphadeep"), 255),
     )
 
 

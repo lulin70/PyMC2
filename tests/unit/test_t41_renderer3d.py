@@ -18,7 +18,7 @@ import pytest
 
 from pymc2.domain.elevation import MutableElevationGrid
 from pymc2.infrastructure.mc2_assets import MC2AssetPack
-from pymc2.infrastructure.mission_pak import load_mission_water
+from pymc2.infrastructure.mission_pak import WaterParams, load_mission_water
 from pymc2.main import create_game
 from pymc2.presentation.camera_keys import CameraKeys
 from pymc2.presentation.renderer import Renderer
@@ -195,6 +195,19 @@ class TestLoadMissionWater:
         assert water.alpha_middle_u8 == 160
         assert water.alpha_deep_u8 == 255
 
+    def test_packed_dword_alpha_normalized(self, tmp_path: Path) -> None:
+        """T5-9 packed dword → u8 归一化（WaterDlg.cpp:71 >>24 直源 + mc2_m04.fit 真值）。"""
+        fit = tmp_path / "m.fit"
+        fit.write_text(
+            "[Water]\n"
+            "ul AlphaShallow = 2097152000\n"  # 0x7D000000 → 0x7D
+            "ul AlphaMiddle = -939524096\n"  # 0xC8000000（有符号显示）→ 0xC8
+            "ul AlphaDeep = -16777216\n",  # 0xFF000000 → 0xFF
+            encoding="utf-8",
+        )
+        water = load_mission_water(fit)
+        assert (water.alpha_shallow_u8, water.alpha_middle_u8, water.alpha_deep_u8) == (125, 200, 255)
+
     def test_missing_block_uses_terrain_cpp_defaults(self, tmp_path: Path) -> None:
         """缺 [Water] → Terrain.cpp:107-115 静态缺省（0x3f/0xaf/0xff、depth=0）。"""
         fit = tmp_path / "m.fit"
@@ -205,6 +218,35 @@ class TestLoadMissionWater:
         assert water.alpha_shallow_u8 == 63
         assert water.alpha_middle_u8 == 175
         assert water.alpha_deep_u8 == 255
+
+
+class TestWaterPlaneCalibration:
+    """T5-9 水面平面/渐变深度同域换算钉（quad.cpp:459/2073 elevation 域直比）。
+
+    heights = 顶点高 wu ×WU_TO_PX（from_world_heights 同式 0.25）——水面平面与
+    alphaDepth 同域换算；m04 fit 真值归一化后 levels 全落 0..1（packed 直读爆炸
+    = 差异 5 无渐变根因，回归钉）。"""
+
+    def test_plane_uses_wu_to_px(self, gl_screen: object) -> None:
+        renderer = Renderer3D(gl_screen)  # type: ignore[arg-type]
+        renderer.water_params = WaterParams(elevation_wu=50.0, alpha_depth_wu=15.0)
+        assert renderer._water_plane_z() == pytest.approx(50.0 * 0.25)
+
+    def test_alpha_depth_uses_wu_to_px(self, gl_screen: object) -> None:
+        renderer = Renderer3D(gl_screen)  # type: ignore[arg-type]
+        renderer.water_params = WaterParams(elevation_wu=50.0, alpha_depth_wu=15.0)
+        assert renderer._water_alpha_depth_px() == pytest.approx(15.0 * 0.25)
+
+    def test_alpha_levels_normalized_range(self, gl_screen: object) -> None:
+        """m04 fit 真值归一化后 levels 全落 0..1（旧 packed 直读爆炸回归钉）。"""
+        renderer = Renderer3D(gl_screen)  # type: ignore[arg-type]
+        renderer.water_params = WaterParams(
+            elevation_wu=50.0, alpha_shallow_u8=125, alpha_middle_u8=200, alpha_deep_u8=255
+        )
+        edge, mid, deep = renderer._water_alpha_levels()
+        assert edge == pytest.approx(125.0 / 255.0)
+        assert mid == pytest.approx(200.0 / 255.0)
+        assert deep == pytest.approx(1.0)
 
 
 class TestRebuildTerrain:

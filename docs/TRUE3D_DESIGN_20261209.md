@@ -356,10 +356,11 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
      Cameras.fit 官方标定直源：Light 0xff/Ambient 0x1f/方向 pitch 22.5° yaw
      −61.25°——平地亮度 0.48 替换旧 1.81 观感代理系数，uat\_t58 目检 muted
      暖灰 + 低角度长影子 = 官方观感）；
-  5. **水面**：原版浅水白泡沫 → 深水蓝渐变（与 T4-5 三档 alpha 实装同语义，
-     uat\_t41 取景未含水域——岸线截图沿用 uat\_t35）；
+  5. **水面**：原版浅水白泡沫 → 深水蓝渐变（与 T4-5 三档 alpha 实装同语义）——
+     **T5-9 已收敛**（2026-12-15 岸线终审：packed dword alpha 归一化缺陷修复，
+     uat\_t59 两档 zoom 截图浅透深实渐变可见；详见 §8 T5-9）；
      尺度注：原版宣传图 zoom 档与机甲屏占比均与我方 alt=300 缺省不同（同 zoom
-     对比待滚轮拉远后目检；MC2\_VIEW 预设/持久化后续波）。行动：差异 1-3 立项
+     对比 = uat\_t59 far 帧滚轮拉远已目检；MC2\_VIEW 预设/持久化后续波）。行动：差异 1-3 立项
      T5 波候选（依赖链：terrain 纹理资产 → UV 图集链 → 阴影 → 对象 billboard）。
 * 2026-12-11 T5-1 收口（用户指令「按方案开始 T5 波，先补齐 terrain 资产」）：
   * **txm 链全面考证（W1 判定勘误）**：textureData u32 **不是** RGBA 颜色——
@@ -671,3 +672,34 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     e2e +2（同文件：标定来源自证 + m04 城镇全景截图 uat\_t58 人工终审 =
     muted 暖灰 + 墙体/建筑低角度长影带）。基线 1336（1334 + 2 + 2），四门禁
     全绿。
+* 2026-12-15 T5-9 收口（差异 5 水面泡沫渐变终审——DevSquad 五步，用户指令
+  「下一步三项都完成」之一）：
+  * **考证（S1）**：官方 alpha 三档链全口径——Terrain.cpp:111-113 缺省 =
+    **packed dword**（0x3f000000/0xaf000000/0xff000000，alpha 高字节）；
+    fit 读写链 Terrain.cpp:1322/1356-1361 dword 直存；编辑器 WaterDlg.cpp:71
+    ``(alphaShallow>>24)&0xff`` 显示、:83 ``<<=24`` 回写；消费 quad.cpp:2099
+    ``argb = (lightRGB & 0x00ffffff) + alphaMode``（packed 直加高字节）。
+    mc2\_m04.fit 实测真值 0x7D000000/0xC8000000/0xFF000000 → alpha
+    **125/200/255**（浅水半透/中档/深水实色）；
+  * **根因（S1 实证）**：PyMC2 `load_mission_water` 直读 packed dword 存入
+    `alpha_*_u8` → `_water_alpha_levels` `/255` 爆炸（2097152000/255≈8.2e6）
+    → GLSL clamp 全 1.0 → **岸线三档全实色 = 差异 5 无渐变根因**（T4-5 实装
+    时 uat\_t41 无水域取景未暴露）；
+  * **裁决（S2）**：修读入端归一化（`_alpha_u8`：0..255 直值直通兼容旧手编
+    fit + packed dword `(v>>24)&0xff` 官方形态）；消费端 `_water_alpha_levels`
+    不改（读入已归一化）。水面平面/alphaDepth 换算 ×WU_TO_PX **考证确认原
+    T4-5 口径正确**（from_world_heights 同域 0.25——中途误改 ×ELEVATION_STEP_PX
+    已回滚留痕：e2e min alpha 0.784 无 edge 档反证，WU_TO_PX 下三档完整分布
+    0.49×1865/0.78×167/1.0×368）；渲染管线/着色器零改动；
+  * **实现（S3）**：mission_pak.py `_alpha_u8` helper + load_mission_water 三键
+    接入 + WaterParams docstring 语义更新；renderer3d 注释留痕（根因链三处）；
+  * **门禁（S4）**：单测 +4（packed dword 归一化钉 m04 真值 125/200/255 +
+    plane/depth ×WU_TO_PX 钉 + levels 0..1 回归钉）；e2e +4（test\_t59：
+    mesh 级三档分布结构钉 + 岸线两档 zoom 截图 uat\_t59 default/far +
+    浅/深带 ΔRGB>15 像素钉 + 中档过渡带锚）——人工目检：浅水透水床、深水
+    实色、岸线过渡自然；岸滩取景点全图 (21,36)（elev 51.3 贴水面 50，
+    mesh 窗内 (8,12)）；
+  * **留痕**：e2e 像素钉亮度方向假设不成立（水床纹理受 shadow@30 压暗——
+    方向随任务配色），改结构性 ΔRGB 钉；视场窄（±96px）+ nonzero 序前段
+    全在窗北缘——按距取景中心排序采样。基线 1344（1336 + 4 + 4），四门禁
+    全绿。差异清单 1-5 全部收敛。

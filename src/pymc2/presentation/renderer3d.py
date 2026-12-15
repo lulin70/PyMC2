@@ -33,7 +33,7 @@ from pymc2.infrastructure.mission_pak import load_object_types
 from pymc2.presentation.camera3d import Camera3D
 from pymc2.presentation.camera_keys import CameraKeys
 from pymc2.presentation.mech3d import WALK_PHASE_COUNT, MechMesh3D
-from pymc2.presentation.scene3d import TERRAIN_TILE_PX, GLScene, TerrainMesh, water_wave_z
+from pymc2.presentation.scene3d import TERRAIN_TILE_PX, WU_TO_PX, GLScene, TerrainMesh, water_wave_z
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -457,11 +457,16 @@ class Renderer3D:
         return surface
 
     def _water_plane_z(self) -> float:
-        """水面平面高（px）：fit elevation_wu ×0.25；无 fit → 水域 tile 最高角 +
-        2px（近似水面略高于水床——留痕：无 fit 任务观感口径）。"""
+        """水面平面高（px）：fit elevation_wu ×WU_TO_PX（T5-9 考证留痕）。
+
+        quad.cpp:459/2073 官方判据 elevation 与 waterElevation **同域直比**——
+        mesh.heights = 顶点高 wu ×WU_TO_PX（from_world_heights 同式），水面平面
+        同域换算（m04 实测自洽：plane 12.5px / 岸滩 12.8px / 深水 −37.5px，
+        三档渐变带 elev 35..50 缓坡域完整分布）。
+        无 fit → 水域 tile 最高角 + 2px（近似水面略高于水床——留痕口径）。"""
         params = self.water_params
         if params is not None:
-            return params.elevation_wu * 0.25
+            return params.elevation_wu * WU_TO_PX
         if self._mesh is not None and self._water_tiles:
             rows = [r for r, _c in self._water_tiles]
             cols = [c for _r, c in self._water_tiles]
@@ -476,10 +481,16 @@ class Renderer3D:
         return 0.0
 
     def _water_alpha_depth_px(self) -> float:
+        """岸线 alpha 渐变深度（px）：fit alphaDepth 与 elevation 同域（quad.cpp:2073
+        直接相减）→ ×WU_TO_PX 同 heights 口径（m04 alphaDepth=15 wu = 3.75px
+        渐变深度——缓坡岸滩三档完整分布；T5-9 考证确认原换算，packed dword
+        alpha 直读爆炸才是无渐变根因）。"""
         params = self.water_params
-        return params.alpha_depth_wu * 0.25 if params is not None else 0.0
+        return params.alpha_depth_wu * WU_TO_PX if params is not None else 0.0
 
     def _water_alpha_levels(self) -> tuple[float, float, float]:
+        """三档 alpha → 0..1（T5-9：alpha_*_u8 已在 load_mission_water 归一化——
+        旧直读 packed dword /255 爆炸值 clamp 全 1.0 = 岸线无渐变根因之一）。"""
         params = self.water_params
         if params is None:
             return (63.0 / 255.0, 175.0 / 255.0, 1.0)
