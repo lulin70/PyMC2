@@ -1498,10 +1498,12 @@ class Renderer:
         mission_id/requisition_points：V3 面板槽位内容（默认 None → 槽位不画，存量
         调用零改动）。面板可用时槽位化呈现，否则维持现状 HUD（逐字节不变）。
         paused（2.16）：状态行/任务条追加 ``PAUSED``（默认 False，存量调用零改动）。
+        time_scale（T6-3）：存储供 HUD 状态行/断言消费（classic HUD v1 不绘制倍速文本）。
         W7：粒子层已注入（set_particle_layer）时在场景尾段、UI 之前绘制特效
         （UI 像素不被覆盖）；默认 None → 输出与存量逐字节一致（D6/D8）。
         """
         self._last_cam = (cam_x, cam_y)  # W7：粒子层绘制输入（last_cam 消费点）
+        self._time_scale = time_scale  # T6-3 变速存储（HUD 断言消费——classic v1 不绘制文本）
         if self._iso:
             self._draw_terrain_iso(cam_x, cam_y)  # W5R：行带透视缩放（近大远小）
         else:
