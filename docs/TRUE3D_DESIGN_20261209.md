@@ -770,3 +770,47 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     错位）；全量回归无断言破坏（target_z 取景修正后同帧对照）；
   * 基线 1356（1354 + 2），四门禁全绿。差异清单 3b 重开即收敛——1/2/3/3b/4/5
     全部收敛。
+* 2026-12-15 T6-1 收口（A1 实时动态影——DevSquad 五步，用户指令「按 review
+  优先级逐一推进」：A1 动态影 > A3 纹理超分 > C1 任务编辑器 > D1 变速，
+  REPLICATION_REVIEW_20261215.md §3/§4）：
+  * **考证（S1）**：moderngl 5.13 能力双栈实证——ctx.depth_texture + 无色附件
+    ctx.framebuffer(depth_attachment=…)（GL 4.1 Metal macOS ✓ / CI mesa llvmpipe
+    GL 4.5 ✓）；深度纹理 sampler2D 采样 .r = depth 0..1 ✓；回读 dt.read()
+    （5.13 无 Framebuffer.read_depth——实测留痕）。官方影子链现状：地形 =
+    pak 烘焙 shadow 字节（编辑器期，T5-2 顶点光钳制）+ 物体 = blob 投影
+    （T5-6/T5-7，tgl.cpp:3079 alpha 0x3f）——无运行时地形自阴影。
+  * **裁决（S2）**：深度图内容 = **地形高度场 only**——机甲/装饰保留官方
+    blob 链（进深度图会与 blob 双重变暗）；新增能力 = ①丘陵实时自阴影
+    （2.18 crater 破坏后 rebuild→upload 逐帧跟随 = 真动态）②机甲受丘陵影
+    （机甲 shader 与地形同源 _TERRAIN_FRAGMENT_SHADER）。融合 =
+    max(官方烘焙旗标, 深度图采样) 同一 min(lambert, 0.2) 钳制域（T5-2 语义
+    不变）。**分域采样**：地形 fragment——官方 pak 会话关（burnin 已烘焙
+    官方影，叠加破坏 T5-11 观感）、程序化地形开（补位）；机甲恒开（受影 =
+    官方「机甲采样地形光」语义等价，真动态）。技术口径：depth 1024² f32 +
+    3×3 PCF + NDC bias 0.002（= 深度域 6 世界 px，texel 2.4px × 45° 坡误差
+    余量 8×）；光矩阵 light_view_proj = 正交盒（半对角 + max_z×3 + 64 拉伸
+    余量——L 仰角 20.5° 拉伸比 2.68 直源）eye 在**光侧**（首版 eye 反侧 +
+    u_shadow_map 漏绑 unit 0 → 全屏误判阴影，两坑实测留痕）。降级：深度
+    资源构造失败 → _shadow=None → u_shadow_on=0（GLScene 降级先例）；
+    render_frame 复位 _shadow_drawn → 未跑深度 pass 的帧采样关（存量像素
+    钉零扰动）。
+  * **实现（S3）**：scene3d.py——_DEPTH_VERTEX/FRAGMENT_SHADER（空 fragment
+    depth-only）、light_view_proj（模块函数，单测直测）、_ShadowPass（program/
+    texture/fbo/深度 VAO 缓存，upload_terrain 刷新）、_apply_shadow_uniforms
+    （terrain/mech program 共用，sampling 分域参数）、_TERRAIN_VERTEX_SHADER
+    +u_model/v_world、_TERRAIN_FRAGMENT_SHADER +shadow_sample()（3×3 PCF +
+    越界钳制）、_build_tile_vao 返回 (vao, pos_buf, idx_buf)（深度 VAO 复用
+    同源 Buffer——moderngl VAO 绑 program，独立 light program 不能复用主
+    VAO）；renderer3d.py——render() 序列 render_frame → render_shadow_map →
+    render_terrain，_upload_terrain 传 terrain_shadow_sampling=（pak 会话
+    False）。
+  * **门禁（S4）**：单测 +8（test_t61_true3d_shadow_map——light_view_proj
+    数学 4：中心 NDC 原点/深度沿 L 递增/8 角全域/影子拉伸余量；GL 冒烟 4：
+    高台实时影 58 vs 86（Δ28 数学锚）/机甲受影 204→64/pak 分域开关关采样/
+    30 帧预算 ≤2.0s）；e2e +3（test_t61_true3d_shadow_e2e——结构钉：深度
+    pass 构建+light_vp+_shadow_drawn+pak 地形采样关；m04 截图 2 张目检 =
+    官方观感保持（T5-11 基线同款暗域 = burnin 水域/暗色地形，非实时影））。
+    测试坑留痕：合成盒绕序定法线方向——光来自东受光面 = 东面（+x 法线），
+    yaw −90 机位 face-on（西面恒 ambient——首版机位/面判定双错留痕）；
+    off-screen 探针 3×3 均值除零（视锥半宽 139px 口径——控制点须在画内）。
+  * 基线 1367（1356 + 11），四门禁全绿。A1 收口 → 下一项 A3 纹理超分。

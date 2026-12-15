@@ -280,6 +280,7 @@ class Renderer3D:
         selected = set(service.selected_ids)
         if gl is not None and self._mesh is not None:
             gl.render_frame()
+            gl.render_shadow_map()  # A1：地形高度场 → 方向光深度图（主 pass 前置）
             gl.render_terrain(self._camera)
             self._render_water(gl)
             gl.render_decoration_shadows(self._camera)
@@ -402,6 +403,9 @@ class Renderer3D:
         depth_px = self._water_alpha_depth_px()
         levels = self._water_alpha_levels()
         atlas = self._terrain_atlas
+        # T6-1 地形影采样分域：官方 pak 会话（burnin 已烘焙官方影）关采样——
+        # 实时影叠加破坏 T5-11 官方观感（实测大面积过暗）；程序化地形开启。
+        terrain_shadow = self.mission_terrain is None
         if atlas is not None and mesh.tile_count(road=True):
             self.terrain_atlas_active = True
             gl.upload_terrain(
@@ -418,6 +422,7 @@ class Renderer3D:
                 atlas_surface=atlas.surface,
                 uv_rects=(None, self._atlas_uv_rects(atlas)),
                 road_alpha=True,
+                terrain_shadow_sampling=terrain_shadow,
             )
         else:
             gl.upload_terrain(
@@ -431,6 +436,7 @@ class Renderer3D:
                 grass_continuous=True,
                 grass_uv_per_tile=uv_per_tile,
                 grass_uv_origin=uv_origin,
+                terrain_shadow_sampling=terrain_shadow,
             )
 
     def _atlas_uv_rects(self, atlas: TerrainAtlas) -> np.ndarray:

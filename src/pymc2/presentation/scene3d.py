@@ -51,13 +51,18 @@ in vec3 in_normal;
 in vec2 in_uv;
 in float in_shadow;
 uniform mat4 u_mvp;
+uniform mat4 u_model;
 out vec2 v_uv;
 out vec3 v_normal;
 out float v_shadow;
+out vec3 v_world;
 void main() {
     v_uv = in_uv;
     v_normal = in_normal;
     v_shadow = in_shadow;
+    // A1 世界位透传（地形 program = identity；机甲 program = model matrix）——
+    // 深度图采样（light_view_proj 世界域）消费；decor/shadow FS 不读 v_world。
+    v_world = (u_model * vec4(in_position, 1.0)).xyz;
     gl_Position = u_mvp * vec4(in_position, 1.0);
 }
 """
@@ -67,19 +72,66 @@ _TERRAIN_FRAGMENT_SHADER = """
 in vec2 v_uv;
 in vec3 v_normal;
 in float v_shadow;
+in vec3 v_world;
 uniform sampler2D u_texture;
 uniform vec3 u_light_dir;
 uniform float u_ambient;
 uniform float u_diffuse;
+uniform float u_shadow_on;
+uniform float u_shadow_texel;
+uniform mat4 u_light_mvp;
+uniform sampler2D u_shadow_map;
 out vec4 frag_color;
+
+// A1 深度图采样（3×3 PCF）：reference = NDC z → depth 0..1；bias 0.002
+// = 深度域 6 世界 px（texel 2.4px × 45° 坡高误差 ~0.0007 depth——余量 8×）。
+float shadow_sample(vec3 world) {
+    vec4 lc = u_light_mvp * vec4(world, 1.0);
+    vec3 proj = lc.xyz / lc.w;
+    vec2 uv = proj.xy * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || proj.z < -1.0 || proj.z > 1.0) {
+        return 0.0;
+    }
+    float reference = proj.z * 0.5 + 0.5;
+    float occluded = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            float d = texture(u_shadow_map, uv + vec2(float(x), float(y)) * u_shadow_texel).r;
+            occluded += (reference - 0.002 > d) ? 1.0 : 0.0;
+        }
+    }
+    return occluded / 9.0;
+}
+
 void main() {
     vec3 normal = normalize(v_normal);
     float lambert = max(dot(normal, normalize(u_light_dir)), 0.0);
     // T5-2 官方阴影钳制（quad.cpp:788-792 直源）：shadow && intensity>0.2 → 0.2
-    lambert = mix(lambert, min(lambert, 0.2), clamp(v_shadow, 0.0, 1.0));
+    // A1 动态影子同口径融合：max(官方烘焙旗标, 深度图采样)——官方字节仍权威，
+    // 动态丘陵影同钳制值叠加（无双重变暗——同一 clamp 域）。
+    float shadow = clamp(v_shadow, 0.0, 1.0);
+    if (u_shadow_on > 0.5) {
+        shadow = max(shadow, shadow_sample(v_world));
+    }
+    lambert = mix(lambert, min(lambert, 0.2), shadow);
     vec4 tex = texture(u_texture, v_uv);
     // alpha 透传（T5-1c-2：txm 叠加 pass 消费；SOLID pass blend 关闭时无影响）
     frag_color = vec4(tex.rgb * (u_ambient + u_diffuse * lambert), tex.a);
+}
+"""
+
+_DEPTH_VERTEX_SHADER = """
+#version 330
+in vec3 in_position;
+uniform mat4 u_mvp;
+void main() {
+    gl_Position = u_mvp * vec4(in_position, 1.0);
+}
+"""
+
+_DEPTH_FRAGMENT_SHADER = """
+#version 330
+void main() {
 }
 """
 
@@ -208,9 +260,87 @@ void main() {
 """
 
 
+def light_view_proj(
+    world_min: tuple[float, float],
+    world_max: tuple[float, float],
+    max_z: float,
+    light_dir: tuple[float, float, float],
+    *,
+    distance: float = 1500.0,
+    far: float = 3000.0,
+) -> np.ndarray:
+    """A1 方向光正交深度图矩阵（view×proj 合成；column-major 上传口径同 Camera3D）。
+
+    eye = 地形中心沿 +L ×distance（**光侧**——深度沿光线递增：遮挡物浅、
+    阴影接收面深，shader ``reference > stored`` 判据直读）；look = −L 单位化；
+    right/up = cross 正交基（与 Camera3D lookAt 同族）；正交盒半宽 = 地形
+    半对角 + max_z×3 + 64——影子拉伸余量（L 仰角 20.5° → 拉伸比 |L_xy|/L_z
+    ≈ 2.68 直源）；near=0/far=3000 → 中心点 ndc_z=0、地形全域 z_view ∈
+    (−far, 0) 内。"""
+    light = np.asarray(light_dir, dtype=np.float64)
+    light = light / float(np.linalg.norm(light))
+    center = np.array(
+        [
+            (world_min[0] + world_max[0]) / 2.0,
+            (world_min[1] + world_max[1]) / 2.0,
+            max_z / 2.0,
+        ],
+        dtype=np.float64,
+    )
+    eye = center + light * distance
+    look = -light
+    right = np.cross(look, np.array([0.0, 0.0, 1.0]))
+    right = right / float(np.linalg.norm(right))
+    up = np.cross(right, look)
+    view = np.identity(4, dtype=np.float64)
+    view[0, 0:3] = right
+    view[1, 0:3] = up
+    view[2, 0:3] = -look
+    view[0, 3] = -float(right @ eye)
+    view[1, 3] = -float(up @ eye)
+    view[2, 3] = float(look @ eye)
+    view[3, 3] = 1.0
+    half = 0.5 * math.hypot(world_max[0] - world_min[0], world_max[1] - world_min[1]) + max_z * 3.0 + 64.0
+    proj = np.zeros((4, 4), dtype=np.float64)
+    proj[0, 0] = 1.0 / half
+    proj[1, 1] = 1.0 / half
+    proj[2, 2] = -2.0 / far
+    proj[2, 3] = -1.0
+    proj[3, 3] = 1.0
+    return (proj @ view).astype(np.float32)
+
+
 def _video_driver() -> str:
     """当前 SDL 视频驱动名（dummy = 无显示面环境，GL 窗口上下文不可用）。"""
     return os.environ.get("SDL_VIDEODRIVER", "")
+
+
+class _ShadowPass:
+    """A1 深度图 pass 资源（depth-only FBO + 深度纹理 + 地形深度 VAO）。
+
+    GL 4.1 内 API（ctx.depth_texture + 无色附件 framebuffer——macOS Metal 转译
+    GL 4.1 / CI mesa llvmpipe 双栈实证，2026-12-15 S1 考证）。构造失败（驱动缺
+    深度纹理）→ 上层置 None → u_shadow_on=0 优雅降级（GLScene 降级先例）。
+    深度图内容 = 地形高度场 only（机甲/装饰官方 blob 物影链保留——零双重变暗）。"""
+
+    def __init__(self, ctx: _moderngl.Context, size: int = 1024) -> None:
+        self.program = ctx.program(vertex_shader=_DEPTH_VERTEX_SHADER, fragment_shader=_DEPTH_FRAGMENT_SHADER)
+        self.texture = ctx.depth_texture((size, size))
+        self.fbo = ctx.framebuffer(depth_attachment=self.texture)
+        self.size = size
+        self.texel = 1.0 / float(size)
+        self.light_vp: np.ndarray | None = None
+        self.grass_vao: _moderngl.VertexArray | None = None
+        self.road_vao: _moderngl.VertexArray | None = None
+
+    def release_vaos(self) -> None:
+        """深度 VAO 释放（upload_terrain 重建口径——program/纹理/FBO 持久复用）。"""
+        if self.grass_vao is not None:
+            self.grass_vao.release()
+            self.grass_vao = None
+        if self.road_vao is not None:
+            self.road_vao.release()
+            self.road_vao = None
 
 
 class GLScene:
@@ -234,6 +364,9 @@ class GLScene:
         self._flat_program: _moderngl.Program | None = None  # billboard program（惰性建）
         self._hud: _HudBatch | None = None  # T3-4 HUD 正交叠加（upload_hud 注入）
         self._cursor: _CursorBatch | None = None  # T3-4 光标 sprite（upload_cursor 注入）
+        self._shadow: _ShadowPass | None = None  # A1 深度图 pass（upload_terrain 惰性建）
+        self._shadow_drawn = False  # A1 本帧深度图是否已绘制（render_frame 复位）
+        self._terrain_shadow_sampling = True  # A1 地形 fragment 采样开关（upload_terrain 注入）
         ctx.viewport = (0, 0, size[0], size[1])
         # standalone（CI/无头）无 screen 默认帧缓冲 → 离屏 FBO 承载渲染与 readback；
         # 真实窗口路径直绘 screen（moderngl 5.13 无 Framebuffer.blit——API 实测留痕）。
@@ -311,6 +444,7 @@ class GLScene:
         atlas_surface: object | None = None,
         uv_rects: tuple[np.ndarray | None, np.ndarray | None] | None = None,
         road_alpha: bool = False,
+        terrain_shadow_sampling: bool = True,
     ) -> None:
         """地形纹理 + 网格 VAO 上传（T3-1：草地/道路双纹理分批 draw）。
 
@@ -325,12 +459,16 @@ class GLScene:
         quad.cpp:290 直源），uv_rects = (grass_rects, road_rects) per-tile UV
         （None = 该子集走默认/连续 UV）。
         T5-11：grass_uv_per_tile/origin = burnin 全图 UV 口径（每 tile
-        1/tiles_per_side + crop 偏移——continuous 分支消费）。"""
+        1/tiles_per_side + crop 偏移——continuous 分支消费）。
+        T6-1：terrain_shadow_sampling=False → 地形 fragment 关深度图采样
+        （官方 pak 会话：burnin 已烘焙官方影语义，实时影叠加破坏 T5-11 观感
+        ——实测大面积过暗留痕；程序化地形无烘焙 → 采样开启补位）。机甲侧
+        采样独立（受影 = 官方「机甲采样地形光」语义等价，两会话均开）。"""
         grass = self.create_texture_from_surface(grass_surface)
         road = self.create_texture_from_surface(atlas_surface if atlas_surface is not None else road_surface)
         program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_TERRAIN_FRAGMENT_SHADER)
         grass_rects, road_rects = uv_rects if uv_rects is not None else (None, None)
-        grass_vao = self._build_tile_vao(
+        grass_vao, grass_pos_buf, grass_idx_buf = self._build_tile_vao(
             program,
             mesh,
             road=False,
@@ -340,8 +478,10 @@ class GLScene:
             uv_rects=grass_rects,
         )
         # 0-tile 子集跳过建 VAO（GL Buffer 不允许空——实测留痕）。
-        road_vao = (
-            self._build_tile_vao(program, mesh, road=True, uv_rects=road_rects) if mesh.tile_count(road=True) else None
+        road_vao, road_pos_buf, road_idx_buf = (
+            self._build_tile_vao(program, mesh, road=True, uv_rects=road_rects)
+            if mesh.tile_count(road=True)
+            else (None, None, None)
         )
         self._terrain = _TerrainBatch(
             program=program,
@@ -354,6 +494,8 @@ class GLScene:
             road_alpha=road_alpha,
         )
         self._terrain_mesh = mesh
+        self._terrain_shadow_sampling = terrain_shadow_sampling
+        self._refresh_shadow_pass(mesh, grass_pos_buf, grass_idx_buf, road_pos_buf, road_idx_buf)
         self._water = self._build_water_batch(
             mesh,
             water_surfaces,
@@ -362,6 +504,42 @@ class GLScene:
             water_alpha_depth_px=water_alpha_depth_px,
             water_alpha_levels=water_alpha_levels,
         )
+
+    def _refresh_shadow_pass(
+        self,
+        mesh: TerrainMesh,
+        grass_pos_buf: _moderngl.Buffer,
+        grass_idx_buf: _moderngl.Buffer,
+        road_pos_buf: _moderngl.Buffer | None,
+        road_idx_buf: _moderngl.Buffer | None,
+    ) -> None:
+        """A1 深度图 pass 惰性构建/刷新（upload_terrain 调用——重建时 VAO 换绑）。
+
+        light_vp 逐次重算（mesh 尺寸/最高点变化——2.18 crater 重建同链）；深度
+        VAO 只绑 in_position + 索引（light program 无其余 attribute）。构造
+        失败 → _shadow=None（u_shadow_on=0 降级，永不抛错）。"""
+        if self._shadow is None:
+            try:
+                self._shadow = _ShadowPass(self.ctx)
+            except Exception:  # noqa: BLE001 - 驱动缺深度纹理降级（GLScene 降级先例）
+                self._shadow = None
+                return
+        pass_ = self._shadow
+        pass_.release_vaos()
+        max_z = float(np.max(mesh.heights))
+        pass_.light_vp = light_view_proj(
+            (0.0, 0.0),
+            (mesh.tiles * TERRAIN_TILE_PX, mesh.tiles * TERRAIN_TILE_PX),
+            max_z,
+            TERRAIN_LIGHT_DIR,
+        )
+        pass_.grass_vao = self.ctx.vertex_array(
+            pass_.program, [(grass_pos_buf, "3f", "in_position")], index_buffer=grass_idx_buf
+        )
+        if road_pos_buf is not None and road_idx_buf is not None:
+            pass_.road_vao = self.ctx.vertex_array(
+                pass_.program, [(road_pos_buf, "3f", "in_position")], index_buffer=road_idx_buf
+            )
 
     def _build_water_batch(
         self,
@@ -443,13 +621,16 @@ class GLScene:
         uv_per_tile: float = 0.125,
         uv_origin: tuple[float, float] = (0.0, 0.0),
         uv_rects: np.ndarray | None = None,
-    ) -> _moderngl.VertexArray:
+    ) -> tuple[_moderngl.VertexArray, _moderngl.Buffer, _moderngl.Buffer]:
         """单纹理 tile 集 VAO（road=True 取道路 tile 子集；顶点数据网格级共享）。
 
         grass_continuous（T5-1b）：草地走整图连续 UV（uv_per_tile=0.125——每 8
         tile 重复一次大图；T5-11 burnin 全图 = 1/tiles_per_side + uv_origin
         crop 偏移）；道路保持每 tile 平铺（cement 单块纹理）；
-        uv_rects（T5-1c-2 图集链）优先级最高。"""
+        uv_rects（T5-1c-2 图集链）优先级最高。
+        返回 (vao, position_buffer, index_buffer)——A1 深度图 VAO 复用同源
+        Buffer（独立 light program 不能复用主 program VAO——moderngl VAO 绑
+        program 口径）。"""
         positions = mesh.quad_positions(road=road)
         normals = mesh.quad_normals(road=road)
         uvs = mesh.quad_uvs(
@@ -461,17 +642,19 @@ class GLScene:
         )
         # 本版 moderngl 的 _vertex_array 不自动包装 numpy 数组（实测 AttributeError.mglo）
         # → 顶点/索引统一显式建 Buffer。
+        positions_buffer = self.ctx.buffer(positions)
+        index_buffer = self.ctx.buffer(mesh.quad_indices(road=road))
         vao = self.ctx.vertex_array(
             program,
             [
-                (self.ctx.buffer(positions), "3f", "in_position"),
+                (positions_buffer, "3f", "in_position"),
                 (self.ctx.buffer(normals), "3f", "in_normal"),
                 (self.ctx.buffer(uvs), "2f", "in_uv"),
                 (self.ctx.buffer(mesh.quad_shadows(road=road)), "1f", "in_shadow"),
             ],
-            index_buffer=self.ctx.buffer(mesh.quad_indices(road=road)),
+            index_buffer=index_buffer,
         )
-        return vao
+        return vao, positions_buffer, index_buffer
 
     # ---------------------------------------------------------------- 机甲管线
 
@@ -524,6 +707,7 @@ class GLScene:
             uniform = batch.program[name]
             assert isinstance(uniform, moderngl.Uniform)
             uniform.value = value
+        self._apply_shadow_uniforms(batch.program, model)  # A1：机甲受丘陵影（世界位采样）
         batch.texture.use(0)
         batch.vao.render(self.ctx.TRIANGLES, vertices=batch.face_count * 3)
 
@@ -968,6 +1152,9 @@ class GLScene:
             uniform = batch.program[name]
             assert isinstance(uniform, moderngl.Uniform)
             uniform.value = value
+        self._apply_shadow_uniforms(
+            batch.program, np.identity(4, dtype=np.float32), sampling=self._terrain_shadow_sampling
+        )  # A1
         batch.grass_texture.use(0)
         batch.grass_vao.render(self.ctx.TRIANGLES, vertices=batch.grass_tile_count * 6)
         if batch.road_vao is not None:  # 0-tile 道路子集（无道路任务图）跳过
@@ -1006,9 +1193,74 @@ class GLScene:
 
         standalone（CI/无头）渲染入离屏 FBO（readback 同源）；真实窗口路径直绘
         screen（moderngl 5.13 无 Framebuffer.blit，实测留痕）。"""
+        self._shadow_drawn = False  # A1 每帧复位——深度 pass 未跑时消费方关采样
         target = self._fbo if self.standalone else self.ctx.screen
         target.use()
         self.ctx.clear(*CLEAR_COLOR)
+
+    def render_shadow_map(self) -> None:
+        """A1 实时动态影深度 pass：地形高度场 → 方向光正交深度图。
+
+        深度图内容 = 地形全部 tile（grass+road 两 VAO 全覆盖——路面 tile 同样
+        遮挡）；机甲/装饰不入图（官方 blob 物影链保留，裁决留痕 §8 T6-1）。
+        深度资源缺失/网格未上传 → 零操作（消费方 u_shadow_on=0 = 旧口径恒等）。
+        2.18 地形破坏 → rebuild_terrain → upload_terrain 重建 → 深度图逐帧
+        跟随当前高度场 = 影子实时更新。"""
+        pass_ = self._shadow
+        batch = self._terrain
+        if pass_ is None or batch is None or pass_.light_vp is None or pass_.grass_vao is None:
+            return
+        import moderngl
+
+        pass_.fbo.use()
+        self.ctx.viewport = (0, 0, pass_.size, pass_.size)
+        self.ctx.clear(depth=1.0)
+        self.ctx.disable(moderngl.CULL_FACE)
+        self.ctx.enable(moderngl.DEPTH_TEST)
+        self.ctx.depth_mask = True  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
+        u_mvp = pass_.program["u_mvp"]
+        assert isinstance(u_mvp, moderngl.Uniform)
+        u_mvp.write(pass_.light_vp.T.astype(np.float32).tobytes())
+        pass_.grass_vao.render(self.ctx.TRIANGLES, vertices=batch.grass_tile_count * 6)
+        if pass_.road_vao is not None and batch.road_tile_count:
+            pass_.road_vao.render(self.ctx.TRIANGLES, vertices=batch.road_tile_count * 6)
+        target = self._fbo if self.standalone else self.ctx.screen
+        target.use()
+        self.ctx.viewport = (0, 0, *self.size)
+        self._shadow_drawn = True
+
+    def _apply_shadow_uniforms(self, program: _moderngl.Program, model: np.ndarray, *, sampling: bool = True) -> None:
+        """A1 shadow 采样 uniforms 统一写入（terrain/mech program 共用）。
+
+        u_model = 世界位矩阵（terrain=identity / mech=model matrix）；sampling
+        开关分域（地形 = 官方 pak 会话关/程序化开；机甲恒开）；本帧深度图未
+        绘制（_shadow_drawn=False）或资源缺失 → u_shadow_on=0（逐位旧口径）。
+        texture unit 1 = 深度图（unit 0 = 各 pass 自身贴图）。"""
+        import moderngl
+
+        u_model = program["u_model"]
+        assert isinstance(u_model, moderngl.Uniform)
+        u_model.write(model.T.astype(np.float32).tobytes())
+        pass_ = self._shadow
+        u_shadow_on = program["u_shadow_on"]
+        assert isinstance(u_shadow_on, moderngl.Uniform)
+        if not sampling or pass_ is None or not self._shadow_drawn or pass_.light_vp is None:
+            u_shadow_on.value = 0.0
+            return
+        assert pass_.light_vp is not None
+        u_light_mvp = program["u_light_mvp"]
+        assert isinstance(u_light_mvp, moderngl.Uniform)
+        u_light_mvp.write(pass_.light_vp.T.astype(np.float32).tobytes())
+        u_texel = program["u_shadow_texel"]
+        assert isinstance(u_texel, moderngl.Uniform)
+        u_texel.value = pass_.texel
+        # 采样器显式绑 unit 1（uniform 缺省 0 = 主贴图——首版漏绑 → 全屏误判阴影，
+        # 实测留痕：草地 r≈0.235 < reference 恒真）
+        u_shadow_map = program["u_shadow_map"]
+        assert isinstance(u_shadow_map, moderngl.Uniform)
+        u_shadow_map.value = 1
+        u_shadow_on.value = 1.0
+        pass_.texture.use(1)
 
     def read_pixels(self, components: int = 3) -> bytes:
         """离屏 FBO readback（断言/截图消费；standalone 路径，T3-1 起像素钉沿用）。"""
