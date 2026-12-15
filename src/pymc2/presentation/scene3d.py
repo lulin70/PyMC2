@@ -124,14 +124,22 @@ _DEPTH_VERTEX_SHADER = """
 #version 330
 in vec3 in_position;
 uniform mat4 u_mvp;
+out float v_depth;
 void main() {
     gl_Position = u_mvp * vec4(in_position, 1.0);
+    v_depth = gl_Position.z / gl_Position.w * 0.5 + 0.5;
 }
 """
 
+# 深度编码进 f4 颜色附件（gl_FragCoord.z 直出）——llvmpipe 深度纹理着色器
+# 采样恒 0（写入正常、readback 伪通过，CI 实测留痕 2026-12-15）；颜色纹理
+# 采样路径与普通纹理一致，双栈行为统一。背景 clear = 1.0（最远 = 无遮挡）。
 _DEPTH_FRAGMENT_SHADER = """
 #version 330
+in float v_depth;
+out vec4 frag_color;
 void main() {
+    frag_color = vec4(v_depth, 0.0, 0.0, 1.0);
 }
 """
 
@@ -328,20 +336,24 @@ def _video_driver() -> str:
 
 
 class _ShadowPass:
-    """A1 深度图 pass 资源（depth-only FBO + 深度纹理 + 地形深度 VAO）。
+    """A1 深度图 pass 资源（f4 颜色编码深度 FBO + 地形深度 VAO）。
 
-    GL 4.1 内 API（ctx.depth_texture + 无色附件 framebuffer——macOS Metal 转译
-    GL 4.1 / CI mesa llvmpipe 双栈实证，2026-12-15 S1 考证）。构造失败（驱动缺
-    深度纹理）→ 上层置 None → u_shadow_on=0 优雅降级（GLScene 降级先例）。
-    深度图内容 = 地形高度场 only（机甲/装饰官方 blob 物影链保留——零双重变暗）。"""
+    深度编码进 f4 颜色纹理（_DEPTH_FRAGMENT_SHADER gl_FragCoord 直出口径）——
+    llvmpipe 深度纹理着色器采样恒 0（写入正常、readback 伪通过，CI 实测留痕
+    2026-12-15）；颜色纹理采样路径与普通纹理一致，GL 4.1 Metal / mesa llvmpipe
+    双栈行为统一。构造失败（驱动缺 f4 纹理）→ 上层置 None → u_shadow_on=0
+    优雅降级（GLScene 降级先例）。深度图内容 = 地形高度场 only（机甲/装饰
+    官方 blob 物影链保留——零双重变暗）。"""
 
     def __init__(self, ctx: _moderngl.Context, size: int = 1024) -> None:
         self.program = ctx.program(vertex_shader=_DEPTH_VERTEX_SHADER, fragment_shader=_DEPTH_FRAGMENT_SHADER)
-        self.texture = ctx.depth_texture((size, size))
-        # NEAREST 强制（float 深度纹理 LINEAR 在 llvmpipe 不可滤 → 采样恒 0 →
-        # 全屏误判阴影——CI 实测留痕 2026-12-15；PCF = 9 tap 近邻采样等价口径）
-        self.texture.filter = (0x2600, 0x2600)  # GL_NEAREST / GL_NEAREST
-        self.fbo = ctx.framebuffer(depth_attachment=self.texture)
+        self.texture = ctx.texture((size, size), 1, dtype="f4")
+        self.texture.filter = (0x2600, 0x2600)  # GL_NEAREST（f4 线性滤波可滤性栈间不保证）
+        # 深度 renderbuffer 仅服务 pass 内最近片元裁决（陡坡 tile 光视投影重叠——
+        # 无深度测试后写覆盖前写 = 影子错）；不可采样（零栈间分歧）。
+        self.fbo = ctx.framebuffer(
+            color_attachments=[self.texture], depth_attachment=ctx.depth_renderbuffer((size, size))
+        )
         self.size = size
         self.texel = 1.0 / float(size)
         self.light_vp: np.ndarray | None = None
@@ -1229,7 +1241,7 @@ class GLScene:
 
         pass_.fbo.use()
         self.ctx.viewport = (0, 0, pass_.size, pass_.size)
-        self.ctx.clear(depth=1.0)
+        self.ctx.clear(1.0, 0.0, 0.0, 0.0, depth=1.0)  # 颜色 1.0 = 最远（无遮挡）
         self.ctx.disable(moderngl.CULL_FACE)
         self.ctx.enable(moderngl.DEPTH_TEST)
         self.ctx.depth_mask = True  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
