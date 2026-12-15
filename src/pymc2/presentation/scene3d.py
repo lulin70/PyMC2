@@ -266,17 +266,19 @@ def light_view_proj(
     max_z: float,
     light_dir: tuple[float, float, float],
     *,
-    distance: float = 1500.0,
-    far: float = 3000.0,
+    pad: float = 64.0,
+    pad_z: float = 200.0,
 ) -> np.ndarray:
     """A1 方向光正交深度图矩阵（view×proj 合成；column-major 上传口径同 Camera3D）。
 
-    eye = 地形中心沿 +L ×distance（**光侧**——深度沿光线递增：遮挡物浅、
-    阴影接收面深，shader ``reference > stored`` 判据直读）；look = −L 单位化；
-    right/up = cross 正交基（与 Camera3D lookAt 同族）；正交盒半宽 = 地形
-    半对角 + max_z×3 + 64——影子拉伸余量（L 仰角 20.5° → 拉伸比 |L_xy|/L_z
-    ≈ 2.68 直源）；near=0/far=3000 → 中心点 ndc_z=0、地形全域 z_view ∈
-    (−far, 0) 内。"""
+    **逐轴紧致光视锥**：场景 8 角投影到光系 right/up 轴分别取包络 + pad。
+    首版两轴共用 XY 半对角——地面沿光系 up 轴被压缩 ~20×（v texel ≈ 20 世界
+    px、平地深度梯度 0.0019/texel 吃穿 0.002 bias → 受光区 PCF 误判半影，
+    实测留痕 2026-12-15）；紧致后 v texel ≈ 0.7px、梯度降 ~30×，bias 裕度
+    充足且深度精度同步提升。
+    eye = 中心沿 +L ×distance（**光侧**——深度沿光线递增：遮挡物浅、接收面
+    深，shader ``reference > stored`` 判据直读）；near/far = 角点 z_view 域
+    ± pad_z。"""
     light = np.asarray(light_dir, dtype=np.float64)
     light = light / float(np.linalg.norm(light))
     center = np.array(
@@ -287,11 +289,22 @@ def light_view_proj(
         ],
         dtype=np.float64,
     )
+    right = np.cross(light, np.array([0.0, 0.0, 1.0]))
+    right = right / float(np.linalg.norm(right))
+    up = np.cross(right, light)
+    corners = np.array(
+        [(x, y, z) for x in (world_min[0], world_max[0]) for y in (world_min[1], world_max[1]) for z in (0.0, max_z)],
+        dtype=np.float64,
+    )
+    rel = corners - center
+    u_half = float(np.max(np.abs(rel @ right))) + pad
+    v_half = float(np.max(np.abs(rel @ up))) + pad
+    distance = 1500.0
     eye = center + light * distance
     look = -light
-    right = np.cross(look, np.array([0.0, 0.0, 1.0]))
-    right = right / float(np.linalg.norm(right))
-    up = np.cross(right, look)
+    z_views = light @ (corners - eye).T  # 各角点 z_view = light·(p−eye)（负 = 眼前）
+    near = float(-np.max(z_views)) - pad_z  # 最浅角点（靠光侧）
+    far = float(-np.min(z_views)) + pad_z
     view = np.identity(4, dtype=np.float64)
     view[0, 0:3] = right
     view[1, 0:3] = up
@@ -300,12 +313,11 @@ def light_view_proj(
     view[1, 3] = -float(up @ eye)
     view[2, 3] = float(look @ eye)
     view[3, 3] = 1.0
-    half = 0.5 * math.hypot(world_max[0] - world_min[0], world_max[1] - world_min[1]) + max_z * 3.0 + 64.0
     proj = np.zeros((4, 4), dtype=np.float64)
-    proj[0, 0] = 1.0 / half
-    proj[1, 1] = 1.0 / half
-    proj[2, 2] = -2.0 / far
-    proj[2, 3] = -1.0
+    proj[0, 0] = 1.0 / u_half
+    proj[1, 1] = 1.0 / v_half
+    proj[2, 2] = -2.0 / (far - near)
+    proj[2, 3] = -(far + near) / (far - near)
     proj[3, 3] = 1.0
     return (proj @ view).astype(np.float32)
 
@@ -326,6 +338,9 @@ class _ShadowPass:
     def __init__(self, ctx: _moderngl.Context, size: int = 1024) -> None:
         self.program = ctx.program(vertex_shader=_DEPTH_VERTEX_SHADER, fragment_shader=_DEPTH_FRAGMENT_SHADER)
         self.texture = ctx.depth_texture((size, size))
+        # NEAREST 强制（float 深度纹理 LINEAR 在 llvmpipe 不可滤 → 采样恒 0 →
+        # 全屏误判阴影——CI 实测留痕 2026-12-15；PCF = 9 tap 近邻采样等价口径）
+        self.texture.filter = (0x2600, 0x2600)  # GL_NEAREST / GL_NEAREST
         self.fbo = ctx.framebuffer(depth_attachment=self.texture)
         self.size = size
         self.texel = 1.0 / float(size)

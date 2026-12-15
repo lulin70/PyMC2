@@ -149,6 +149,17 @@ class TestShadowMapPipeline:
         self._scene.upload_terrain(_plateau_mesh(), grass, road)
         camera = _shadow_camera()
         try:
+            self._scene.render_frame()
+            self._scene.render_shadow_map()
+            # 深度图内容诊断钉：地形深度已写入（非全 0/全 1——llvmpipe 采样
+            # 诊断锚：min < 0.5 < max = 高台浅/地面深双域分布）
+            shadow = self._scene._shadow
+            assert shadow is not None and shadow.light_vp is not None
+            depth = np.frombuffer(shadow.texture.read(), dtype=shadow.texture.dtype).reshape(1024, 1024)
+            # 双域钉：地形深度已写入（min < 0.5 = 高台浅域）且清屏生效（背景 1.0）
+            assert float(depth.min()) < 0.5 < float(depth.max()), (
+                f"深度图内容异常（min={depth.min():.4f} max={depth.max():.4f}）"
+            )
             lit = green_at(camera, *LIT_PT, with_shadow=True)
             shadowed = green_at(camera, *SHADOW_PT, with_shadow=True)
             lit_off = green_at(camera, *LIT_PT, with_shadow=False)

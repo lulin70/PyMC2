@@ -814,3 +814,20 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     yaw −90 机位 face-on（西面恒 ambient——首版机位/面判定双错留痕）；
     off-screen 探针 3×3 均值除零（视锥半宽 139px 口径——控制点须在画内）。
   * 基线 1367（1356 + 11），四门禁全绿。A1 收口 → 下一项 A3 纹理超分。
+* 2026-12-15 T6-1 CI 修复波（CI llvmpipe 失败 2 例 + 本地 NEAREST 后受光区
+  半影误判——三根因同日收敛）：
+  * **根因 1（CI 全屏误判阴影）**：float 深度纹理（DEPTH_COMPONENT32F）LINEAR
+    滤波在 llvmpipe 不可滤 → 采样恒 0 → ``reference - bias > 0`` 恒真（Metal
+    LINEAR 正常——双栈行为分叉）。修复 = 深度纹理强制 NEAREST（0x2600——深度
+    纹理滤波全栈保证口径；PCF = 9 tap 近邻采样等价）。
+  * **根因 2（受光区半影带）**：NEAREST 暴露光视锥几何缺陷——首版两轴共用 XY
+    半对角半宽（1113px），而地面沿光系 up 轴被压缩 ~20×（up 轴 z 分量 0.874
+    主导）→ v texel ≈ 20 世界 px、平地深度梯度 0.0019/texel > bias 0.002 →
+    受光点 ±1 texel PCF tap 误判（G=77 半影带扫描线实证）。修复 =
+    **逐轴紧致光视锥**：场景 8 角投影 right/up 轴分别取包络 + pad64/pad_z200
+    ——v texel ≈ 0.7px、梯度降 ~30×，深度精度同步提升（深度图 stored≈analytic
+    对照钉 -0.0006..-0.0017 = texel 量化域）。
+  * **根因 3（紧致视锥首版 near/far 反转）**：z_views 符号笔误（−light 应为
+    +light——view 第 2 行 = −look = +light 口径）→ near/far 域翻转 → 影子
+    全失效。单测 4 例当场拦截（本地绿 CI 前修复）。
+  * 修复后：单测 24/24（t61 8 + scene3d_gl 16）；四门禁全绿重跑。
