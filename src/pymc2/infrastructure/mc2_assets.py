@@ -480,6 +480,7 @@ class MC2AssetPack:
         self._ground_sequences = ground_sequences if ground_sequences is not None else {}
         # M2 四轮：Random_Maps JPG 整图连续源（load 后注入；渲染整幅连续铺贴用）。
         self._biome_sheets: dict[str, pygame.Surface] = {}
+        self._burnin_cache: dict[str, pygame.Surface | None | bool] = {}  # T5-11（False=未查）
         self.tga_count = (
             len(sprites) + len(self._ground_tiles) + sum(len(frames) for frames in self._overlay_sequences.values())
         )  # pack 统计：成功索引的 TGA 数量
@@ -618,6 +619,28 @@ class MC2AssetPack:
             if keyword in stem:
                 return sheet
         return None
+
+    def mission_burnin(self, mission_name: str) -> pygame.Surface | None:
+        """任务 colormap burnin 全图（T5-11：官方 TerrainColorMap::burnInShadows
+        产物——terrtxm2.cpp:960 ``<mission>.burnin`` 缓存语义；零售 jpg 实证 =
+        阴影/光照烧入的地形全图纹理，T5-5「简报图」判定勘误留痕）。
+
+        ``Data/Textures/<mission>.burnin.jpg``；缺失/加载失败 → None（biome
+        近似回退——无 burnin 资产任务兼容）。"""
+        if not mission_name:
+            return None
+        cached = self._burnin_cache.get(mission_name, False)
+        if cached is not False:
+            return cached if isinstance(cached, pygame.Surface) else None
+        path = self.root / "Data" / "Textures" / f"{mission_name}.burnin.jpg"
+        surface: pygame.Surface | None = None
+        if path.exists():
+            try:
+                surface = pygame.image.load(str(path)).convert()
+            except pygame.error:
+                surface = None
+        self._burnin_cache[mission_name] = surface  # type: ignore[assignment]
+        return surface
 
     def resolve_mech_sprite(self, chassis_kind: str, *, damaged: bool = False) -> pygame.Surface | None:
         """机甲模板/名 → 精灵：精确 stem → 包含匹配（大小写不敏感）→ None；结果缓存。

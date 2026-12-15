@@ -245,6 +245,7 @@ def create_game(
     mission_terrain: MissionTerrain | None = None,  # 验收波：pak 纹理/水域注入透传（None 恒等）
     water_params: WaterParams | None = None,  # T4-1：fit [Water] 参数（true3d 水面；None 恒等）
     mission_crop: tuple[int, int] = (0, 0),  # T4-1：pak 裁剪窗原点（true3d 网格切片对齐逻辑层）
+    mission_name: str = "",  # T5-11：任务名（colormap burnin 全图纹理链）
 ) -> Game:
     """组装一局战斗（service/commander/asset_pack 可注入以便测试固定随机源与 AI/资产开关）。
 
@@ -266,6 +267,7 @@ def create_game(
             mission_terrain=mission_terrain,
             water_params=water_params,
             mission_crop=mission_crop,
+            mission_name=mission_name,
         )
     else:
         renderer = Renderer(
@@ -858,6 +860,7 @@ def _run_mission_pak_session(
         # T4-1：pak 战局 fit [Water] 参数 + 裁剪窗原点注入（true3d 水面/网格对齐）。
         water_params=load_mission_water(fit_path) if args.projection == "true3d" else None,
         mission_crop=result.crop_origin,
+        mission_name=args.mission_pak.stem,  # T5-11：colormap burnin 全图纹理链
     )
     game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 2.28 雷达三态（HUD 呈现）
     game.renderer.fall_enabled = True  # 2.20 Fall 倒地动画（注入式激活，回归钉默认关口径）

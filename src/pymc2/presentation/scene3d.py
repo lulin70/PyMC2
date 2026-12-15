@@ -306,6 +306,8 @@ class GLScene:
         water_alpha_depth_px: float = 0.0,
         water_alpha_levels: tuple[float, float, float] = (63.0 / 255.0, 175.0 / 255.0, 1.0),
         grass_continuous: bool = False,
+        grass_uv_per_tile: float = 0.125,
+        grass_uv_origin: tuple[float, float] = (0.0, 0.0),
         atlas_surface: object | None = None,
         uv_rects: tuple[np.ndarray | None, np.ndarray | None] | None = None,
         road_alpha: bool = False,
@@ -321,13 +323,21 @@ class GLScene:
         T5-1c-2 真链：atlas_surface 提供时**道路/overlay 子集**换用 txm 图集
         纹理（road_alpha=True → 渲染走 alpha 叠加 pass，透明区透出草地底图；
         quad.cpp:290 直源），uv_rects = (grass_rects, road_rects) per-tile UV
-        （None = 该子集走默认/连续 UV）。"""
+        （None = 该子集走默认/连续 UV）。
+        T5-11：grass_uv_per_tile/origin = burnin 全图 UV 口径（每 tile
+        1/tiles_per_side + crop 偏移——continuous 分支消费）。"""
         grass = self.create_texture_from_surface(grass_surface)
         road = self.create_texture_from_surface(atlas_surface if atlas_surface is not None else road_surface)
         program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_TERRAIN_FRAGMENT_SHADER)
         grass_rects, road_rects = uv_rects if uv_rects is not None else (None, None)
         grass_vao = self._build_tile_vao(
-            program, mesh, road=False, grass_continuous=grass_continuous, uv_rects=grass_rects
+            program,
+            mesh,
+            road=False,
+            grass_continuous=grass_continuous,
+            uv_per_tile=grass_uv_per_tile,
+            uv_origin=grass_uv_origin,
+            uv_rects=grass_rects,
         )
         # 0-tile 子集跳过建 VAO（GL Buffer 不允许空——实测留痕）。
         road_vao = (
@@ -430,16 +440,25 @@ class GLScene:
         *,
         road: bool,
         grass_continuous: bool = False,
+        uv_per_tile: float = 0.125,
+        uv_origin: tuple[float, float] = (0.0, 0.0),
         uv_rects: np.ndarray | None = None,
     ) -> _moderngl.VertexArray:
         """单纹理 tile 集 VAO（road=True 取道路 tile 子集；顶点数据网格级共享）。
 
         grass_continuous（T5-1b）：草地走整图连续 UV（uv_per_tile=0.125——每 8
-        tile 重复一次大图）；道路保持每 tile 平铺（cement 单块纹理）；
+        tile 重复一次大图；T5-11 burnin 全图 = 1/tiles_per_side + uv_origin
+        crop 偏移）；道路保持每 tile 平铺（cement 单块纹理）；
         uv_rects（T5-1c-2 图集链）优先级最高。"""
         positions = mesh.quad_positions(road=road)
         normals = mesh.quad_normals(road=road)
-        uvs = mesh.quad_uvs(road=road, continuous=grass_continuous and not road, uv_rects=uv_rects)
+        uvs = mesh.quad_uvs(
+            road=road,
+            continuous=grass_continuous and not road,
+            uv_per_tile=uv_per_tile,
+            uv_origin=uv_origin,
+            uv_rects=uv_rects,
+        )
         # 本版 moderngl 的 _vertex_array 不自动包装 numpy 数组（实测 AttributeError.mglo）
         # → 顶点/索引统一显式建 Buffer。
         vao = self.ctx.vertex_array(
@@ -1169,14 +1188,15 @@ class TerrainMesh:
         road: bool,
         continuous: bool = False,
         uv_per_tile: float = 0.125,
+        uv_origin: tuple[float, float] = (0.0, 0.0),
         uv_rects: np.ndarray | None = None,
     ) -> np.ndarray:
         """tile UV：默认每 tile 0..1 平铺（旧口径恒等）；continuous=True → 全局
         连续 UV（T5-1b：相邻 tile 共享边界 UV + REPEAT 平铺——拼缝从 tiles² 量级
         降到大图重复次数量级，观感对齐原版大区块连续纹理；uv_per_tile = 每 tile
-        占纹理的 UV 步长，0.125 = 每 8 tile 重复一次）；uv_rects = (count, 4)
-        per-tile (u0,v0,u1,v1) 矩形（T5-1c-2 图集链，行序对齐 _quad_corners
-        nonzero 序）。"""
+        占纹理的 UV 步长，0.125 = 每 8 tile 重复一次；T5-11 uv_origin = burnin
+        全图 crop 偏移原点）；uv_rects = (count, 4) per-tile (u0,v0,u1,v1) 矩形
+        （T5-1c-2 图集链，行序对齐 _quad_corners nonzero 序）。"""
         _rows, _cols, _corners = self._quad_corners(road)
         rows, cols = np.nonzero(self._tile_mask(road))
         if uv_rects is not None:
@@ -1185,8 +1205,9 @@ class TerrainMesh:
                 raise ValueError(f"uv_rects {len(rects)} != tile count {len(rows)}")
             u0, v0, u1, v1 = (rects[:, i] for i in range(4))
         elif continuous:
-            u0 = cols.astype(np.float32) * uv_per_tile
-            v0 = rows.astype(np.float32) * uv_per_tile
+            ox, oy = uv_origin
+            u0 = cols.astype(np.float32) * uv_per_tile + np.float32(ox)
+            v0 = rows.astype(np.float32) * uv_per_tile + np.float32(oy)
             step = np.float32(uv_per_tile)
             u1 = u0 + step
             v1 = v0 + step

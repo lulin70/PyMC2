@@ -347,10 +347,11 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
      多材质分批、实例朝向；uat\_t53 两张目检；**载具/炮塔 T5-4 已收敛**
      （2026-12-13 kind stem 分派 + ASE BITMAP 纹理回退，uat\_t54 目检）；
      帐篷散件后续波）；
-  3b. **colormap 路线 T5-5 裁定关闭**（零售数据无 colormap 文件——46 jpg 全为
-      任务 burnin 简报图；官方 colormap = 运行时合成，T5-1b biome 连续 UV =
-      官方等价实现）；undefined.tga 零售版同款洋红占位（原版即如此——差异
-      考证项关闭）；
+  3b. **colormap 路线 T5-5 裁定关闭 → T5-11 勘误重开并收敛**（2026-12-15
+      burnin jpg 内容实证 = TerrainColorMap::burnInShadows 阴影烧入的地形
+      全图 colormap（非简报图——T5-5「简报图」判定勘误）；base pass 换
+      burnin 真源 + 全图 UV，uat\_t511 目检；详见 §8 T5-11）；undefined.tga
+      零售版同款洋红占位（原版即如此——差异考证项关闭）；
   4. **色调**：原版暖褐/沙色饱和；我方 grass 裁块偏灰绿（部分 = 取景 biome 差异，
      部分 = 贴图源差异，随 1 收敛）——**T5-8 已收敛**（2026-12-15 Data/Cameras/
      Cameras.fit 官方标定直源：Light 0xff/Ambient 0x1f/方向 pitch 22.5° yaw
@@ -742,3 +743,30 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     instance_count 恒定钉）；实测坑留痕：取证相机被鼠标边缘滚动拉偏
     （_frame 居中封装）、alt=160 低空钻地形（特写不可行回退缺省）；
   * 基线 1354（1344 + 8 + 2），四门禁全绿。
+* 2026-12-15 T5-11 收口（colormap burnin 全图真链——DevSquad 五步，用户指令
+  「下一步三项都完成」之三；原「任务简报 burnin jpg UI」立项前提勘误改向）：
+  * **考证（S1）反转**：46 张 jpg 命名 = ``<mission>.burnin.jpg``（mc2_01..18
+    + e3demo）→ 消费链官方全库 grep = terrtxm2.cpp TerrainColorMap
+    （L1271-1278 burnin 缓存 open 直用 / L1322-1356 writeIdULong 系 / :960
+    burnInShadows）→ 内容实证 mc2_04.burnin.jpg = **阴影/光照烧入的地形
+    全图 colormap**（草地/平台纹理 + 树影/物影阵列清晰可见）——T5-5
+    「任务简报图」判定勘误留痕（简报 UI 任务作废，改向 colormap 真链）；
+    uv = 全图网格（numTexturesAcross × fractionPerTexture——terrtxm2.h:49-56），
+    每 tile UV = 1/tiles_per_side + crop 偏移（m04 burnin 1536²、119 tile）；
+  * **裁决（S2）**：base pass 换 burnin 全图（官方 colormap 真源，含烧入
+    阴影/光照）替代 biome sheet 近似；overlay/cement 子集保留 T5-1c-2 图集
+    链（独立 pass 不动）；T5-2 顶点 shadow 链保留（官方双层：colormap 烧入
+    影 + 顶点 shadow 光照——uat_t511 目检无过曝）；无 burnin 任务 → biome
+    回退（零破坏）；原简报 UI 立项作废（S1 前提推翻，文档留痕）；
+  * **实现（S3）**：mc2_assets.mission_burnin（jpg load + 缓存）；
+    renderer3d.mission_name 字段 + _terrain_textures burnin 优先（UV
+    per_tile=1/119 + origin=crop/119——u=col/v=row 口径，首版断言写反实测
+    修正）；scene3d upload_terrain/_build_tile_vao/quad_uvs uv_per_tile/
+    uv_origin 透传（continuous 分支消费）；main.create_game/CLI mission_name
+    透传；
+  * **门禁（S4）**：e2e +2（uat_t511：base 接管结构钉——burnin 1536² 非
+    tile 面 + UV 1/119 + crop 偏移钉 + 城镇全景截图目检 = 水泥平台真纹理 +
+    烧入阴影自然 + 树影阵列还原（左下斜带 = burnin 原图真实内容）+ UV 无
+    错位）；全量回归无断言破坏（target_z 取景修正后同帧对照）；
+  * 基线 1356（1354 + 2），四门禁全绿。差异清单 3b 重开即收敛——1/2/3/3b/4/5
+    全部收敛。

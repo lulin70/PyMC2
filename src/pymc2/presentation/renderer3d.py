@@ -69,6 +69,7 @@ class Renderer3D:
     # pak 裁剪窗原点（MC2 tile (row, col)）：3D 网格切片对齐逻辑层 40×40 世界
     # （2D 纹理按逻辑 tile 索引全图数组同口径；不切则机甲/地形跨坐标系错位）。
     mission_crop: tuple[int, int] = (0, 0)
+    mission_name: str = ""  # T5-11：任务名（colormap burnin 全图链 <mission>.burnin.jpg）
 
     size: tuple[int, int] = field(init=False)
     sensor_radius_tiles: int = 6  # 2.28 雷达三态（HUD 呈现口径；main 直赋）
@@ -396,7 +397,7 @@ class Renderer3D:
         mesh = self._mesh
         if gl is None or mesh is None:
             return
-        grass, road, water_frames = self._terrain_textures()
+        grass, road, water_frames, uv_per_tile, uv_origin = self._terrain_textures()
         plane = self._water_plane_z()
         depth_px = self._water_alpha_depth_px()
         levels = self._water_alpha_levels()
@@ -412,6 +413,8 @@ class Renderer3D:
                 water_alpha_depth_px=depth_px,
                 water_alpha_levels=levels,
                 grass_continuous=True,
+                grass_uv_per_tile=uv_per_tile,
+                grass_uv_origin=uv_origin,
                 atlas_surface=atlas.surface,
                 uv_rects=(None, self._atlas_uv_rects(atlas)),
                 road_alpha=True,
@@ -426,6 +429,8 @@ class Renderer3D:
                 water_alpha_depth_px=depth_px,
                 water_alpha_levels=levels,
                 grass_continuous=True,
+                grass_uv_per_tile=uv_per_tile,
+                grass_uv_origin=uv_origin,
             )
 
     def _atlas_uv_rects(self, atlas: TerrainAtlas) -> np.ndarray:
@@ -456,24 +461,41 @@ class Renderer3D:
             rects[index] = atlas.uv_by_key[(type_info, overlay)]
         return rects
 
-    def _terrain_textures(self) -> tuple[object, object, tuple[object, ...]]:
-        """地块纹理源：官方 biome/64 族（资产包）→ 程序化纯色回退。"""
+    def _terrain_textures(self) -> tuple[object, object, tuple[object, ...], float, tuple[float, float]]:
+        """地块纹理源（T5-11：mission burnin colormap 全图优先 → biome sheet 近似
+        → 程序化纯色回退）+ base UV 步长/原点（burnin = 全图 1/tiles_per_side
+        + crop 偏移；biome = 0.125 每 8 tile 重复）。"""
         pack = self.asset_pack
+        burnin = pack.mission_burnin(self.mission_name) if pack is not None and self.mission_name else None
         if pack is None:
             return (
                 self._solid_surface(_FALLBACK_GRASS),
                 self._solid_surface(_FALLBACK_ROAD),
                 (self._solid_surface((50, 90, 150)),) * 4,
+                0.125,
+                (0.0, 0.0),
             )
         sheet = pack.biome_sheet("grass")
         # T5-1b：草地 = biome sheet 整图（1024px 连续源）+ 整图连续 UV——每 tile
         # 平铺单裁块的网格拼缝消除（原版大区块连续纹理观感；真链 txm 资产到位后切换）。
+        # T5-11：burnin 全图（官方 colormap 真源，含烧入影/光照）→ 全图 UV 口径
+        # （每 tile 1/tiles_per_side + crop 偏移原点）；无 burnin → biome sheet 近似。
+        if burnin is not None and self.mission_terrain is not None:
+            tiles_full = self.mission_terrain.terrain.tiles_per_side
+            crop_row, crop_col = self.mission_crop
+            return (
+                burnin,
+                pack._ground_tiles.get("cement_1") or self._solid_surface(_FALLBACK_ROAD),
+                tuple(pack.ground_pool("water")[:4]) or (self._solid_surface((50, 90, 150)),) * 4,
+                1.0 / float(tiles_full),
+                (crop_col / float(tiles_full), crop_row / float(tiles_full)),
+            )
         grass = sheet if sheet is not None else self._solid_surface(_FALLBACK_GRASS)
         road = pack._ground_tiles.get("cement_1") or self._solid_surface(_FALLBACK_ROAD)
         water = tuple(pack.ground_pool("water")[:4])
         if not water:
             water = (self._solid_surface((50, 90, 150)),) * 4
-        return grass, road, water
+        return grass, road, water, 0.125, (0.0, 0.0)
 
     @staticmethod
     def _solid_surface(color: tuple[int, int, int]) -> pygame.Surface:
