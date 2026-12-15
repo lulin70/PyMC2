@@ -1489,6 +1489,7 @@ class Renderer:
         mission_id: str | None = None,
         requisition_points: int | None = None,
         paused: bool = False,
+        time_scale: float = 1.0,  # T6-3 变速：经典 2.5D 路径接受但忽略（Renderer 同协议）
     ) -> None:
         """绘制一帧：地形 → 水域动画 → 移动标记 → 弹丸 → 机甲（按 y 排序，血条/选中框）→ 攻击高亮 → 框选矩形 → UI。
 

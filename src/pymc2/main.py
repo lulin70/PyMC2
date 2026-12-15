@@ -78,6 +78,11 @@ FIRE_MODE_KEY = pygame.K_f
 AUTO_COMMAND_KEY = pygame.K_q  # 托管开关（用户反馈：Q 键，A 回归左移；交互模式专属；--demo 双侧 AI 已就位，无效）
 PAUSE_KEY = pygame.K_SPACE  # 2.16 暂停切换（结算 overlay 独立循环先消费空格=继续，互斥）
 JUMP_KEY = pygame.K_j  # 2.29 JumpJet（原版按钮 ID=4 语义；键位空闲已核：J 未绑定）
+# T6-3 变速（RTT 时间控制——原版仅暂停，REPLICATION_REVIEW §3 D1）：[ 减速 / ] 加速
+# （键位空闲已核：方括号未绑定）；档位序列含 1.0 = 原速复位。
+TIME_SCALE_DOWN_KEY = pygame.K_LEFTBRACKET
+TIME_SCALE_UP_KEY = pygame.K_RIGHTBRACKET
+TIME_SCALES = (0.25, 0.5, 1.0, 2.0, 4.0)
 FORMATION_KEY_FIRST = pygame.K_1  # 2.14 编队：K_1..K_9（Ctrl+数字创建 / 裸数字召回；现无 K_1-9 绑定）
 FORMATION_KEY_LAST = pygame.K_9
 FORMATION_INDEX_FIRST = 1
@@ -218,6 +223,9 @@ class Game:
     command_buffer: list[TacticalOrder] = field(default_factory=list)
     # 2.14 编队快捷键（M2）：Ctrl+1-9 创建（存选中 ID 集），1-9 召回全选。
     formations: dict[int, list[str]] = field(default_factory=dict)
+    # T6-3 变速（RTT 时间控制）：战场时间流倍率（0.25..4.0 档位）——只缩放
+    # 模拟段 dt（run_frame）；相机/输入/暂停/结算 UI 全用真实时间。
+    time_scale: float = 1.0
 
 
 def _bind_combat_hook(game: Game) -> None:
@@ -639,6 +647,10 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             _issue_jump_order(game)  # 2.29 JumpJet（J 键；互斥路由经 dispatcher/jump_mech）
         elif event.key == pygame.K_m:
             game.audio.toggle_mute()  # W7 静音开关（FR-3.4，键位空闲已核）
+        elif event.key == TIME_SCALE_DOWN_KEY:
+            _shift_time_scale(game, -1)  # T6-3 减速
+        elif event.key == TIME_SCALE_UP_KEY:
+            _shift_time_scale(game, +1)  # T6-3 加速
         elif event.key == PAUSE_KEY:
             game.paused = not game.paused  # 2.16 暂停切换（结算 overlay 路径先于本路由，互斥）
         elif (index := _formation_index(event.key)) is not None:
@@ -653,6 +665,18 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
                 _dispatch_formation_move(game.service, game.dispatcher, dx, dy, sink=game.command_buffer.append)
             else:
                 _dispatch_formation_move(game.service, game.dispatcher, dx, dy)
+
+
+def _shift_time_scale(game: Game, direction: int) -> None:
+    """T6-3 变速档位步进（``[`` 减速 / ``]`` 加速；钳于 TIME_SCALES 序列两端）。
+
+    只改战场时间流倍率（run_frame 模拟段 dt 缩放）；相机/输入/暂停/结算 UI
+    全用真实时间（手感不随变速——现代 RTS 惯例）。非法当前值回退 1.0。"""
+    try:
+        index = TIME_SCALES.index(game.time_scale)
+    except ValueError:
+        index = TIME_SCALES.index(1.0)
+    game.time_scale = TIME_SCALES[max(0, min(len(TIME_SCALES) - 1, index + direction))]
 
 
 def _toggle_pilot_panel(game: Game) -> None:
@@ -755,6 +779,7 @@ def run_frame(game: Game, dt: float) -> None:
             mission_id=game.mission_id,
             requisition_points=game.requisition_points,
             paused=True,
+            time_scale=game.time_scale,
         )
         pygame.display.flip()
         game.frames += 1
@@ -768,9 +793,10 @@ def run_frame(game: Game, dt: float) -> None:
         game.commander.update(game.service, game.dispatcher)
     if game.player_commander is not None:  # Q 键托管：玩家侧 AI 与敌方 AI 同源同路径
         game.player_commander.update(game.service, game.dispatcher)
-    game.service.tick(dt)
-    game.fx.update(game.service, dt)  # W7：拖尾/烟雾/火焰自持发射 + 池推进（D6，tick 前 hook 已挂）
-    game.renderer.advance_animation(dt * 1000.0)  # M1 渲染层唯一时钟（水域/热量/闪烁）
+    dt_sim = dt * game.time_scale  # T6-3：变速只缩放战场时间流（相机下行走真实 dt）
+    game.service.tick(dt_sim)
+    game.fx.update(game.service, dt_sim)  # W7：拖尾/烟雾/火焰自持发射 + 池推进（D6，tick 前 hook 已挂）
+    game.renderer.advance_animation(dt_sim * 1000.0)  # M1 渲染层唯一时钟（水域/热量/闪烁）
     update_camera(game, dt)  # W7 自由相机：边缘滚动/拖拽（dt=帧时长）+ 钳制
     drag_rect: tuple[float, float, float, float] | None = None
     if game.drag_start is not None and game.drag_current is not None:
@@ -786,6 +812,7 @@ def run_frame(game: Game, dt: float) -> None:
         show_hints=not game.demo_mode,
         mission_id=game.mission_id,
         requisition_points=game.requisition_points,
+        time_scale=game.time_scale,
     )
     pygame.display.flip()
     game.frames += 1

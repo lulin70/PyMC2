@@ -860,5 +860,23 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     env 关/显式覆盖/纯色渲染不变式 G=86±2）；e2e +2（test_t62——m04 真链
     结构钉：burnin 1536 不变 + 图集 512×448→2048×1792 + 截图目检）。
     回归：t61/scene3d_gl 全绿（超分不改纯色内容——既有像素钉零扰动）。
-  * 基线 1373（1367 + 6 单测 + 2 e2e 中 1 单测 1 e2e 计入——见提交），四门禁
-    全绿。A3 收口 → 下一项 C1 任务编辑器。
+  * 基线 1375（1367 + 6 单测 + 2 e2e），四门禁全绿。A3 收口（commit c849a8d）。
+* 2026-12-15 T6-3 收口（D1 变速——DevSquad 五步，优先级 A1 > A3 > C1 > D1
+  的第 4 项；S1 考证 = run_frame 时钟链）：
+  * **裁决（S2）**：``Game.time_scale`` 战场时间流倍率，档位 = (0.25, 0.5, 1.0,
+    2.0, 4.0)；键位 ``[``/``]``（TIME_SCALE_DOWN/UP——键位空闲已核）。缩放点 =
+    run_frame 模拟段入口 ``dt_sim = dt × time_scale``（service.tick/fx/
+    advance_animation 全随战场时间——walk 相位与移动同步）；``update_camera(dt)``
+    保持真实 dt（相机手感不随变速——现代 RTS 惯例）；暂停/结算 overlay/UI
+    计时不缩放。HUD 提示条非原速显示倍速（``2x``/``0.25x``——玩家可知状态）。
+  * **实现（S3）**：main.py——TIME_SCALES/TIME_SCALE_*_KEY 常量 + Game
+    .time_scale 字段 + handle_event 路由 + _shift_time_scale（非法值回退 1.0）
+    + run_frame dt_sim 缩放 + render(time_scale=) 透传；renderer.py 经典
+    Renderer.render 接受 kwarg 忽略（Renderer 同协议）；renderer3d.py
+    render(time_scale) 注入 _time_scale → hint。
+  * **门禁（S4）**：单测 +5（test_t63——档位步进/两端钳制/非法回退/键位路由/
+    4× 位移钉：同指令同帧数 4× 位移 > 1× 的 2 倍宽阈容 combat 扰动/渲染注入
+    钉）。测试坑留痕：TacticalOrder 构造 = 位置参数（order_type, unit_ids,
+    origin, target, target_id, tick）——keyword target 无此形参。
+  * 基线 1380（1375 + 5），四门禁全绿。D1 收口 → 复现度 review 四优先级
+    （A1 > A3 > C1 > D1）中 C1 任务编辑器待立项（体量大，独立波）。

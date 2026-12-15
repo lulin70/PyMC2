@@ -75,6 +75,7 @@ class Renderer3D:
     sensor_radius_tiles: int = 6  # 2.28 雷达三态（HUD 呈现口径；main 直赋）
     fall_enabled: bool = False  # 2.20 Fall 倒地（v1 存储即接口——domain falling 态接线留痕）
     terrain_atlas_active: bool = False  # T5-1c-2：per-quad 真链图集是否接管地形纹理
+    _time_scale: float = 1.0  # T6-3 变速 HUD 显示（render 注入，非 init 字段）
 
     def __post_init__(self) -> None:
         import pygame as _pygame
@@ -262,10 +263,12 @@ class Renderer3D:
         mission_id: str | None = None,
         requisition_points: int | None = None,
         paused: bool = False,
+        time_scale: float = 1.0,  # T6-3 变速（HUD 提示显示；默认 1.0 恒等）
     ) -> None:
         """单帧渲染：3D 世界 → NDC HUD 叠加（窗口路径直绘 screen / CI 路径 FBO）。"""
         # 2D 相机口径映射：cam_x/cam_y = 视口左上角世界像素 → 3D target = 视口中心。
         self._camera.target = (cam_x + self.size[0] / 2.0, cam_y + self.size[1] / 2.0)
+        self._time_scale = time_scale
         self._ensure_mesh(service)
         self._sync_target_z()  # T5-10 焦点贴地形面（对焦高程区取景锚定）
         # T5-10 摧毁签名比对：对象摧毁集变化 → 装饰重建（_ensure_mesh 已建时早退
@@ -682,6 +685,8 @@ class Renderer3D:
         pygame.draw.rect(overlay, _HUD_BAR, pygame.Rect(0, self.size[1] - _HUD_BAR_H, self.size[0], _HUD_BAR_H))
         pygame.draw.rect(overlay, _HUD_TOP, pygame.Rect(0, 0, self.size[0], _HUD_TOP_H))
         hint = f"[PyMC2 3D] {'PAUSED ' if paused else ''}{mission_id or ''} SEL:{len(selected)}"
+        if self._time_scale != 1.0:  # T6-3：非原速显示倍速（变速观感提示）
+            hint = f"{hint} {self._time_scale:g}x"
         self._draw_text(overlay, hint, (8, 8))
         if requisition_points is not None:
             self._draw_text(overlay, f"RP: {requisition_points}", (self.size[0] - 120, 8))
