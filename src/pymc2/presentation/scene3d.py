@@ -35,12 +35,13 @@ CLEAR_COLOR = (0.16, 0.25, 0.14, 1.0)  # 清屏底色（草绿基调，地形接
 
 TERRAIN_TILE_PX = 32  # tile 世界边长（逻辑层 TILE_SIZE_PX 口径；避免 domain 导入链）
 ELEVATION_STEP_PX = 16.0  # 1 高程级世界高（renderer.py 同常量，浮点口径）
-TERRAIN_LIGHT_DIR = (0.35, 0.5, 0.78)  # 方向光（首版固定太阳；归一化在 shader 内做）
-# Lambert 系数（T3-5 终审轮校准：2D 顶面观感为原版观感代理——M2 六轮校准链，
-# 2D 平地实测 ≈ 纹理原生 ×1.9-2.3（uat 色调差取证），3D flat = 1.1+0.9×0.79 ≈ 1.81
-# 对齐；坡面域 [1.1, 2.0] 保山体明暗对比）。
-TERRAIN_AMBIENT = 1.1
-TERRAIN_DIFFUSE = 0.9
+# T5-8 官方标定（Data/Cameras/Cameras.fit 直源 + Camera.cpp:266-268/2965-2977）：
+# 方向 = (cos(yaw+45°), sin(yaw+45°), sin(pitch°)) **不归一**（官方 dot 语义），
+# yaw=-61.25 / pitch=22.5；亮度 = intensity×light(0xff) + ambient(0x1f)——
+# getLightRed(intensity) 直源（intensity≤0 → 纯 ambient）。平地 = 0.122+0.357 ≈ 0.48。
+TERRAIN_LIGHT_DIR = (0.9601, -0.2798, 0.3827)
+TERRAIN_AMBIENT = 31.0 / 255.0
+TERRAIN_DIFFUSE = 1.0
 SHADOW_ALPHA = 63.0 / 255.0  # T5-6 物影 alpha（官方 argb 0x3f000000——tgl.cpp:3079）
 
 _TERRAIN_VERTEX_SHADER = """

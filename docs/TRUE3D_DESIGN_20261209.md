@@ -352,7 +352,10 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
       官方等价实现）；undefined.tga 零售版同款洋红占位（原版即如此——差异
       考证项关闭）；
   4. **色调**：原版暖褐/沙色饱和；我方 grass 裁块偏灰绿（部分 = 取景 biome 差异，
-     部分 = 贴图源差异，随 1 收敛）；
+     部分 = 贴图源差异，随 1 收敛）——**T5-8 已收敛**（2026-12-15 Data/Cameras/
+     Cameras.fit 官方标定直源：Light 0xff/Ambient 0x1f/方向 pitch 22.5° yaw
+     −61.25°——平地亮度 0.48 替换旧 1.81 观感代理系数，uat\_t58 目检 muted
+     暖灰 + 低角度长影子 = 官方观感）；
   5. **水面**：原版浅水白泡沫 → 深水蓝渐变（与 T4-5 三档 alpha 实装同语义，
      uat\_t41 取景未含水域——岸线截图沿用 uat\_t35）；
      尺度注：原版宣传图 zoom 档与机甲屏占比均与我方 alt=300 缺省不同（同 zoom
@@ -642,3 +645,29 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     逐点回退 merge 产出一致钉）；e2e test_t57 +2（逐帧影批捕获断言
     shadow=True + 南缘机甲 alt 250 特写截图 uat_t57 人工终审 = 机甲脚下
     斜影与装饰影同向）。基线 1334（1330 + 2 + 2），四门禁全绿。
+* 2026-12-15 T5-8 收口（官方色调标定——DevSquad 五步，用户指令「推进源码
+  资源的使用，继续下一步，再次用截图验证」）：
+  * **考证（S1）**：官方亮度公式 = quad.cpp:786-796（intensity =
+    vertexNormal·eye->lightDirection；shadow 旗标钳 0.2——T5-2 已直源）+
+    Camera.cpp:2965-2977 getLightRed（``intensity×light + ambient``，intensity
+    ≤0 → 纯 ambient）；系数真值 = **Data/Cameras/Cameras.fit**（light 0xff /
+    ambient 0x1f / LightDirPitch 22.5 / LightDirYaw −61.25）+ 方向公式
+    Camera.cpp:266-268（cos(yaw+45°), sin(yaw+45°), sin(pitch°) **不归一**——
+    |L|=1.071，平地 dot=0.357）；
+  * **裁决（S2）**：TGL LOD 候选波论证关闭——L1 面数差仅 ~30%（树 31→21）、
+    1000wu 阈值 ×0.25px 换算 = 250px 在我方相机标度（alt≥300px）恒超阈 →
+    全场景恒 LOD1（净视觉增益≈0）+ 全量构建 3312ms 逐帧重建不可行；
+    转差异 4 色调校准（我方旧系数 = T3-5 2D 观感代理 1.1+0.9×dot ≈ 1.81，
+    为官方真值 0.48 的 **3.8× 过亮**——「偏灰绿偏亮」根因实证）；
+  * **实现（S3）**：scene3d 三常量替换——TERRAIN_LIGHT_DIR=(0.9601,−0.2798,
+    0.3827) / TERRAIN_AMBIENT=31/255 / TERRAIN_DIFFUSE=1.0（全 pass 地形/水/
+    贴花/机甲/物影统一继承——影子方向随官方低角度太阳自动变长影带）；
+    测试钉同源化（test_scene3d_gl 两处 Lambert 系数改常量推导 + 机甲两钉
+    新像素值留痕：背光面 = 纯 ambient (24,5,5)、受光面 ≈96）；
+  * **留痕**：test_t31 灰调判据 r>150→>40（cement 120×0.479≈57——判据语义
+    = 防彩色误入非亮度）；T3-1 起的 2D/3D 色调差观察正式关闭（2D 渲染器
+    自有管线不在本波范围）；
+  * 单测 +2（test_t58：Cameras.fit 常量真值钉 + 平地亮度 0.4789 钉）；
+    e2e +2（同文件：标定来源自证 + m04 城镇全景截图 uat\_t58 人工终审 =
+    muted 暖灰 + 墙体/建筑低角度长影带）。基线 1336（1334 + 2 + 2），四门禁
+    全绿。

@@ -19,6 +19,7 @@ from pymc2.presentation.scene3d import (
     CLEAR_COLOR,
     TERRAIN_AMBIENT,
     TERRAIN_DIFFUSE,
+    TERRAIN_LIGHT_DIR,
     TERRAIN_TILE_PX,
     GLScene,
     TerrainMesh,
@@ -123,8 +124,8 @@ class TestTerrainRenderPipeline:
         scene.render_terrain(camera)
         data = scene.read_pixels()
         red, green, _blue = _pixel_at(data, _SIZE, _SIZE[0] // 2, _SIZE[1] // 2)
-        norm = math.sqrt(0.35**2 + 0.5**2 + 0.78**2)
-        factor = TERRAIN_AMBIENT + TERRAIN_DIFFUSE * (0.78 / norm)  # n=(0,0,1)：dot = L.z/|L|
+        norm = math.sqrt(sum(c * c for c in TERRAIN_LIGHT_DIR))
+        factor = TERRAIN_AMBIENT + TERRAIN_DIFFUSE * (TERRAIN_LIGHT_DIR[2] / norm)  # n=(0,0,1)：dot = L.z/|L|
         expected = round(60 * factor)
         assert abs(red - expected) <= 2  # Lambert 调制精确命中（±2 容差）
 
@@ -197,7 +198,9 @@ class TestMechRenderPipeline:
         data = scene.read_pixels()
         px = _pixel_at(data, _SIZE, _SIZE[0] // 2, _SIZE[1] // 2)
         red, green, blue = px
-        assert red > green + 40 and red > blue + 40  # 机甲贴图红色基调命中
+        # 机甲贴图红色基调命中（T5-8 官方标定：屏心命中背光侧面 → 纯 ambient
+        # 0.1216×(200,40,40)=(24,5,5)——色相比不变，裕度 +15）
+        assert red > green + 15 and red > blue + 15
 
     def test_mech_heading_rotation_changes_silhouette(self) -> None:
         """朝向旋转：heading 0 vs 180 的地面足迹不同（任意角 model matrix 生效钉）。"""
@@ -226,7 +229,8 @@ class TestMechRenderPipeline:
             scene.render_frame()
             scene.render_mech(camera, (320.0, 320.0), heading_deg=heading)
             data = scene.read_pixels()
-            return sum(1 for i in range(0, len(data), 3) if data[i] > 150 and data[i + 1] < 80)
+            # T5-8 官方标定：受光面 red ≈ 200×0.479 ≈ 96（阈值 40；背光面 24 排除）
+            return sum(1 for i in range(0, len(data), 3) if data[i] > 40 and data[i + 1] < 40)
 
         north_south = red_count(0.0)  # 长条南北向 → 高屏占比
         east_west = red_count(90.0)  # 旋转 90 → 东西向（远小近大被透视压缩）
@@ -371,8 +375,8 @@ class TestHudCursorPipeline:
         red, green, blue = px_top
         assert green > red and green > blue  # 透明区场景主导
         # 面板色 = alpha 220 混合（HUD 0.863 × (40,40,48) + 0.137 × 提亮草地）
-        norm = math.sqrt(0.35**2 + 0.5**2 + 0.78**2)
-        factor = TERRAIN_AMBIENT + TERRAIN_DIFFUSE * (0.78 / norm)  # 平地 Lambert 系数
+        norm = math.sqrt(sum(c * c for c in TERRAIN_LIGHT_DIR))
+        factor = TERRAIN_AMBIENT + TERRAIN_DIFFUSE * (TERRAIN_LIGHT_DIR[2] / norm)  # 平地 Lambert 系数
         terr = tuple(min(255.0, c * factor) for c in (60, 180, 60))
         alpha = 220 / 255
         expected = tuple(round(alpha * h + (1 - alpha) * t) for h, t in zip((40, 40, 48), terr, strict=True))
