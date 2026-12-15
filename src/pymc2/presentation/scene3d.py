@@ -33,6 +33,11 @@ if TYPE_CHECKING:
 
 CLEAR_COLOR = (0.16, 0.25, 0.14, 1.0)  # 清屏底色（草绿基调，地形接管前占位）
 
+# ---- A3 纹理超分（T6-2）：≤128px 源 ×4 smoothscale——4K 无马赛克（裁决留痕 §8 T6-2）----
+_SUPERSAMPLE_MAX_SOURCE_PX = 128  # 源尺寸门控（官方 base/txm/overlay/水帧/贴花/sprite 全命中）
+_SUPERSAMPLE_FACTOR = 4  # 64→256：4× 纹素密度（mipmap 三线性链不变）
+_SUPERSAMPLE_MAX_UPLOAD_PX = 4096  # 上传上限（防极端放大——128×4=512 域内恒真，防御口径）
+
 TERRAIN_TILE_PX = 32  # tile 世界边长（逻辑层 TILE_SIZE_PX 口径；避免 domain 导入链）
 ELEVATION_STEP_PX = 16.0  # 1 高程级世界高（renderer.py 同常量，浮点口径）
 # T5-8 官方标定（Data/Cameras/Cameras.fit 直源 + Camera.cpp:266-268/2965-2977）：
@@ -394,6 +399,8 @@ class GLScene:
         self._shadow: _ShadowPass | None = None  # A1 深度图 pass（upload_terrain 惰性建）
         self._shadow_drawn = False  # A1 本帧深度图是否已绘制（render_frame 复位）
         self._terrain_shadow_sampling = True  # A1 地形 fragment 采样开关（upload_terrain 注入）
+        # A3 纹理超分场景级开关（env PYMC2_TEXTURE_SUPERSAMPLE=0 回退对照）
+        self.texture_supersample = os.environ.get("PYMC2_TEXTURE_SUPERSAMPLE", "1") != "0"
         ctx.viewport = (0, 0, size[0], size[1])
         # standalone（CI/无头）无 screen 默认帧缓冲 → 离屏 FBO 承载渲染与 readback；
         # 真实窗口路径直绘 screen（moderngl 5.13 无 Framebuffer.blit——API 实测留痕）。
@@ -437,15 +444,37 @@ class GLScene:
 
     # ---------------------------------------------------------------- 纹理
 
-    def create_texture_from_surface(self, surface: object) -> _moderngl.Texture:
-        """pygame Surface → GL 纹理（RGB、翻转 Y——GL 原点左下；REPEAT 支持平铺）。"""
+    def create_texture_from_surface(self, surface: object, *, supersample: bool | None = None) -> _moderngl.Texture:
+        """pygame Surface → GL 纹理（RGB、翻转 Y——GL 原点左下；REPEAT 支持平铺）。
+
+        A3 纹理超分（T6-2）：≤128px 源（官方 base/txm tile/overlay/水帧/贴花/
+        单位 sprite）×4 smoothscale 上传——4K 下 64px tile 无马赛克；资产零入库
+        （运行时插值，不改 pak/txm 内容）、色调不变（smoothscale 无色彩偏移）。
+        burnin 1536²/biome 1024² 整图跳过（本身高清）；HUD/光标走
+        _create_sprite_texture 不经此处。``supersample`` 显式覆盖场景级开关
+        （env ``PYMC2_TEXTURE_SUPERSAMPLE=0`` 回退对照）。图集 UV 不变式：UV
+        归一化 + 64px 口径半纹素内缩——放大后实际半纹素 4× 更小、内缩裕度更大。"""
         import pygame
 
         assert isinstance(surface, pygame.Surface)
-        rgba = pygame.image.tobytes(surface.convert_alpha(), "RGBA")
-        np_rgba = np.frombuffer(rgba, dtype=np.uint8).reshape(surface.get_height(), surface.get_width(), 4)
+        rgba_surface = surface.convert_alpha()
+        effective = self.texture_supersample if supersample is None else supersample
+        if effective:
+            width, height = rgba_surface.get_size()
+            # 门控 = 自动判定护栏（默认不大图）；显式 supersample=True = 操作者
+            # 覆盖（图集 64px 低清 tile 拼合语义确定——T6-2 e2e 实测留痕）。
+            auto_ok = (
+                max(width, height) <= _SUPERSAMPLE_MAX_SOURCE_PX
+                and max(width, height) * _SUPERSAMPLE_FACTOR <= _SUPERSAMPLE_MAX_UPLOAD_PX
+            )
+            if auto_ok or supersample is True:
+                rgba_surface = pygame.transform.smoothscale(
+                    rgba_surface, (width * _SUPERSAMPLE_FACTOR, height * _SUPERSAMPLE_FACTOR)
+                )
+        rgba = pygame.image.tobytes(rgba_surface, "RGBA")
+        np_rgba = np.frombuffer(rgba, dtype=np.uint8).reshape(rgba_surface.get_height(), rgba_surface.get_width(), 4)
         flipped = np.flipud(np_rgba).copy()  # GL 纹理原点左下
-        texture = self.ctx.texture((surface.get_width(), surface.get_height()), 4, flipped.tobytes())
+        texture = self.ctx.texture((rgba_surface.get_width(), rgba_surface.get_height()), 4, flipped.tobytes())
         texture.repeat_x = texture.repeat_y = True  # 地形平铺（T3-1 grass/cement 口径）
         # mipmap + 三线性：掠射角缩小采样无 mipmap → moiré 条带伪影（实测留痕）
         texture.build_mipmaps()
@@ -492,7 +521,12 @@ class GLScene:
         ——实测大面积过暗留痕；程序化地形无烘焙 → 采样开启补位）。机甲侧
         采样独立（受影 = 官方「机甲采样地形光」语义等价，两会话均开）。"""
         grass = self.create_texture_from_surface(grass_surface)
-        road = self.create_texture_from_surface(atlas_surface if atlas_surface is not None else road_surface)
+        # 图集显式强制超分：atlas = 64px 低清 tile 预拼合（512px 级）——尺寸门控
+        # 会把它误判为高清整图跳过（T6-2 e2e 实测留痕）；tile 低清语义确定。
+        road = self.create_texture_from_surface(
+            atlas_surface if atlas_surface is not None else road_surface,
+            supersample=True if atlas_surface is not None else None,
+        )
         program = self.ctx.program(vertex_shader=_TERRAIN_VERTEX_SHADER, fragment_shader=_TERRAIN_FRAGMENT_SHADER)
         grass_rects, road_rects = uv_rects if uv_rects is not None else (None, None)
         grass_vao, grass_pos_buf, grass_idx_buf = self._build_tile_vao(

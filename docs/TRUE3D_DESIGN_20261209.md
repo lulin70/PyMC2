@@ -831,3 +831,34 @@ domain/services/   # 零改动（逻辑/物理/AI/存档与渲染解耦——设
     +light——view 第 2 行 = −look = +light 口径）→ near/far 域翻转 → 影子
     全失效。单测 4 例当场拦截（本地绿 CI 前修复）。
   * 修复后：单测 24/24（t61 8 + scene3d_gl 16）；四门禁全绿重跑。
+* 2026-12-15 T6-1 终收口（CI 1da37da success——颜色编码深度根因）：
+  * CI 诊断钉实证：深度图内容正常（min<0.5<max 过）但采样全判影 → llvmpipe
+    **深度纹理写入正常、着色器采样恒 0**（readback 伪通过——24bit 整数误读
+    f4 也可能过钉，非真证据）。裁决 = 绕开深度纹理采样语义分歧：深度编码进
+    **f4 颜色附件**（_DEPTH_FRAGMENT_SHADER gl_FragCoord.z 顶点插值直出）+
+    深度 renderbuffer 仅服务 pass 内最近片元裁决（不可采样、零栈间分歧）。
+    NEAREST 保留（f4 线性滤波可滤性栈间不保证）。中间坑留痕：framebuffer
+    kwarg = ``color_attachments``（列表）非 ``color_attachment``——构造抛错被
+    降级吞掉 → 全关采样（mypy stub 单独拦截）。
+  * CI success（1da37da）；本地全量 1367。A1 正式收口（三提交链
+    6c5e5bc → b433e80 → 1da37da）。
+* 2026-12-15 T6-2 收口（A3 纹理超分——DevSquad 五步，优先级 A1 > A3）：
+  * **裁决（S2）**：挂点 = ``create_texture_from_surface`` 上传前 ×4 smoothscale
+    （单挂点覆盖地形/水面/图集/机甲/装饰/贴花全链）；门控 = max(w,h) ≤128px
+    自动判定（官方 base/txm 单 tile/overlay/水帧/贴花/单位 sprite 全命中）；
+    burnin 1536²/biome 1024² 整图跳过；HUD/光标走 _create_sprite_texture 不经
+    此处；env ``PYMC2_TEXTURE_SUPERSAMPLE=0`` 回退对照；显式 supersample=True =
+    操作者覆盖（图集 64px 低清 tile 预拼合语义确定——自动门控会误判 512px 级
+    图集为高清整图，e2e 实测留痕）。资产零入库（运行时插值，不改 pak/txm）；
+    色调不变（smoothscale 无色彩偏移）；mipmap 三线性链不变；图集 UV 归一化 +
+    64px 口径半纹素内缩裕度放大后更安全。
+  * **实现（S3）**：scene3d.py——常量三件（_SUPERSAMPLE_MAX_SOURCE_PX=128/
+    _FACTOR=4/_MAX_UPLOAD_PX=4096）+ GLScene.texture_supersample（env 读）
+    + create_texture_from_surface(supersample kwarg)（convert_alpha 后
+    smoothscale 再 tobytes）；upload_terrain 图集分支显式 True。
+  * **门禁（S4）**：单测 +6（test_t62——64→256/128→512 门控/1536 整图跳过/
+    env 关/显式覆盖/纯色渲染不变式 G=86±2）；e2e +2（test_t62——m04 真链
+    结构钉：burnin 1536 不变 + 图集 512×448→2048×1792 + 截图目检）。
+    回归：t61/scene3d_gl 全绿（超分不改纯色内容——既有像素钉零扰动）。
+  * 基线 1373（1367 + 6 单测 + 2 e2e 中 1 单测 1 e2e 计入——见提交），四门禁
+    全绿。A3 收口 → 下一项 C1 任务编辑器。
