@@ -511,6 +511,7 @@ class MC2AssetPack:
         # Music/Pilots 子目录排除——音乐/语音不入战斗 SFX 池）。
         self._sfx_index: dict[str, Path] | None = None
         self._voice_index: dict[str, Path] | None = None
+        self._pilots_index: dict[str, Path] | None = None
         self._ground_pools: dict[str, tuple[pygame.Surface, ...]] = {}
         self._ground_scaled_cache: dict[tuple[str, int, int], pygame.Surface | None] = {}
         self._env_resolve_cache: dict[str, pygame.Surface | None] = {}
@@ -1157,6 +1158,26 @@ class MC2AssetPack:
                         index[path.stem.lower()] = path
             self._voice_index = index
         return self._voice_index
+
+    def pilots_index(self) -> dict[str, Path]:
+        """G1 无线电语音索引：``Data/Sound/Pilots/Pilot*/plt{N}_{event}*.wav``。
+
+        键 = ``p{N}:{event}``（event = 去 plt{N}_ 前缀 + 尾变体字母，如
+        plt1_acknowledgeA → p1:acknowledge；radio.cpp messageInfo 表语义近似）。
+        返回内部字典引用（消费方只读）。"""
+        if self._pilots_index is None:
+            root = self.root / "Data" / "Sound" / "Pilots"
+            index: dict[str, Path] = {}
+            if root.is_dir():
+                for path in sorted(root.glob("Pilot*/*.wav")) + sorted(root.glob("Pilot*/*.WAV")):
+                    stem = path.stem.lower()
+                    parts = stem.split("_", 1)
+                    if len(parts) == 2 and parts[0].startswith("plt"):
+                        pilot = parts[0].removeprefix("plt")
+                        event = parts[1].rstrip("abc")  # 尾变体 A/B/C 收敛基事件
+                        index[f"p{pilot}:{event}"] = path
+            self._pilots_index = index
+        return self._pilots_index
 
     def _ase_frame_set(self, stem: str) -> tuple[pygame.Surface, ...] | None:
         """stem → 16 朝向原生帧（lazy 解析 + 预渲染，结果/负缓存均驻留）。"""

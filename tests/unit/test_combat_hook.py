@@ -59,7 +59,7 @@ def test_impact_and_destroy_events() -> None:
     assert service.fire_at("a", "b")
     for _ in range(60):
         service.tick(1 / 60)
-    kinds = [kind for kind, _payload in events]
+    kinds = [kind for kind, _payload in events if kind != "radio"]  # G1 deathscream 走 radio 通道
     assert kinds == ["fire", "impact", "destroy"]
     impact = events[1][1]
     assert impact["will_hit"] is True

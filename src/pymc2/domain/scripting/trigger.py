@@ -27,6 +27,7 @@ from pymc2.domain.entities.pilot import Pilot
 from pymc2.domain.entities.turret import Turret
 from pymc2.domain.entities.unit import Unit
 from pymc2.domain.entities.vehicle import Vehicle
+from pymc2.domain.mission_systems import GATE_OPEN_RADIUS_PX, ArtilleryStrike, Gate
 
 if TYPE_CHECKING:
     from pymc2.domain.scripting.mission_script import ScriptContext
@@ -35,7 +36,21 @@ if TYPE_CHECKING:
 CONDITION_KINDS: frozenset[str] = frozenset(
     {"tick_reached", "enemy_destroyed", "unit_below_hull", "unit_in_region", "allies_destroyed"}
 )
-ACTION_KINDS: frozenset[str] = frozenset({"spawn_reinforcement", "victory", "defeat", "grant_rp", "show_message"})
+ACTION_KINDS: frozenset[str] = frozenset(
+    {
+        "spawn_reinforcement",
+        "victory",
+        "defeat",
+        "grant_rp",
+        "show_message",
+        # G1 任务内容系统（docs/G123_MISSION_SYSTEMS_PLAN_20261217.md §2 G1）——
+        # 脚本动作为主触发路径（非孤儿契约：触发即调用）。
+        "set_weather",  # weather.cpp 语义 MVP（clear/rain）
+        "add_minefield",  # 布雷场（tile 武装）
+        "artillery_strike",  # artlry.cpp 弹幕召唤
+        "spawn_gate",  # gate.cpp 建筑门
+    }
+)
 
 REQUIRED_CONDITION_PARAMS: dict[str, tuple[str, ...]] = {
     "tick_reached": ("tick",),
@@ -50,6 +65,11 @@ REQUIRED_ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "defeat": (),
     "grant_rp": ("amount",),
     "show_message": ("text",),
+    # G1：必需/可选参数（可选走 .get 缺省——loader 只校验必需）。
+    "set_weather": ("mode",),
+    "add_minefield": ("rect",),
+    "artillery_strike": ("x", "y"),
+    "spawn_gate": ("tiles",),
 }
 
 OUTCOME_VICTORY = "victory"
@@ -151,6 +171,35 @@ def apply_action(action: TriggerAction, context: ScriptContext) -> None:
         return
     if kind == "show_message":
         context.messages.append(str(params["text"]))
+        return
+    if kind == "set_weather":  # G1：weather.cpp 语义 MVP
+        context.battle.systems.set_weather(str(params["mode"]))
+        return
+    if kind == "add_minefield":  # G1：布雷场（rect = [x0, y0, x1, y1] tile 闭区间）
+        x0, y0, x1, y1 = (int(v) for v in params["rect"])
+        context.battle.systems.add_minefield(frozenset((x, y) for x in range(x0, x1 + 1) for y in range(y0, y1 + 1)))
+        return
+    if kind == "artillery_strike":  # G1：artlry.cpp 弹幕（可选 shells/delay/interval/seed）
+        context.battle.systems.strikes.append(
+            ArtilleryStrike(
+                target=(float(params["x"]), float(params["y"])),
+                shells=int(params.get("shells", 6)),
+                delay_s=float(params.get("delay", 1.0)),
+                interval_s=float(params.get("interval", 0.4)),
+                seed=int(params.get("seed", 0)),
+            )
+        )
+        return
+    if kind == "spawn_gate":  # G1：gate.cpp 建筑门（可选 faction/open_radius）
+        tiles = frozenset((int(t[0]), int(t[1])) for t in params["tiles"])
+        context.battle.systems.spawn_gate(
+            Gate(
+                gate_id=f"gate-{len(context.battle.systems.gates) + 1}",
+                tiles=tiles,
+                faction=params.get("faction"),
+                open_radius_px=float(params.get("open_radius", GATE_OPEN_RADIUS_PX)),
+            )
+        )
         return
     raise ValueError(f"unknown action kind: {kind!r}")
 

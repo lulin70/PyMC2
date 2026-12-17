@@ -105,7 +105,8 @@ class TestRegressionPins:
         assert hooked.fire_at("a", "b")
         for _ in range(60):
             hooked.tick(1 / 60)
-        assert [kind for kind, _payload in events] == ["fire", "impact", "destroy"]
+        # G1 deathscream 走 radio 通道（combat_hook 同帧双分发）
+        assert [kind for kind, _payload in events if kind != "radio"] == ["fire", "impact", "destroy"]
         assert events[0][1]["attacker_id"] == "a"
         assert events[1][1]["will_hit"] is True
         assert events[2][1]["target_id"] == "b"

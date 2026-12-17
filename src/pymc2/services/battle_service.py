@@ -49,6 +49,7 @@ from pymc2.domain.elevation import (
     MutableElevationGrid,
 )
 from pymc2.domain.entities.mech import (
+    FALL_DURATION_S,
     HEADING_STEPS,
     JUMP_MAX_TILES,
     TILE_SIZE_PX,
@@ -65,6 +66,7 @@ from pymc2.domain.entities.pilot import Pilot
 from pymc2.domain.entities.turret import Turret
 from pymc2.domain.entities.unit import Unit
 from pymc2.domain.entities.vehicle import VEHICLE_HEADING_STEPS, Vehicle
+from pymc2.domain.mission_systems import CRIPPLED_HULL_RATIO, MissionSystems
 from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType, TacticalOrder
 from pymc2.domain.systems.ballistic import (
     DEFAULT_PROJECTILE_SPEED_PX_S,
@@ -199,9 +201,18 @@ class BattleService:
         self.dispatcher: OrderDispatcher | None = None
         # 让路协商（MC2-05）：mech.id → 连续被阻帧数；清零时机见 _advance_with_yield。
         self._yield_ticks: dict[str, int] = {}
+        # G1 任务内容系统容器（docs/G123_MISSION_SYSTEMS_PLAN_20261217.md §2 G1）：
+        # 天气/雷场/炮击/门/无线电——脚本动作与战斗事件驱动，tick 尾编排（非孤儿
+        # 契约：触发即调用）。缺省空态 = 存量战局零影响。
+        self.systems: MissionSystems = MissionSystems()
+        # G1 重创/阵亡报告去重（每单位一次——deathscream 单发语义，防逐帧刷屏）
+        self._crippled_reported: set[str] = set()
+        self._death_reported: set[str] = set()
 
     def add_mech(self, mech: Unit) -> None:
         self.mechs[mech.id] = mech
+        if not mech.alive:
+            self._death_reported.add(mech.id)  # G1：入场即毁（读档残骸）不入击杀扫描
 
     def add_object(self, obj: BattleObject) -> None:
         self.objects[obj.index] = obj
@@ -477,8 +488,10 @@ class BattleService:
         """
         self._cratered_tiles_this_tick.clear()
         snapshot = self._occupancy_snapshot(dt)
+        pre_tiles = {uid: unit.tile for uid, unit in self.mechs.items()}
         for mech in self.mechs.values():
             self._advance_with_yield(mech, dt, snapshot)
+        self._gate_block_correction(pre_tiles)  # G1：关闭门 tile 阻挡（末位校正回退）
         self._auto_engage()
         self._update_attack_headings()  # P4：锁定目标后朝向目标（移动方向优先，见下）
         still_flying: list[Projectile] = []
@@ -488,12 +501,57 @@ class BattleService:
             else:
                 still_flying.append(projectile)
         self.projectiles = still_flying
+        self._tick_mission_systems(dt)  # G1：炮击落弹/触雷/门/无线电
         if self._terrain_dirty:
             self._terrain_dirty = False
             if self.terrain_changed_hook is not None:
                 self.terrain_changed_hook(self.elevation)
         if self.tick_hook is not None:
             self.tick_hook(self)
+
+    def _gate_block_correction(self, pre_tiles: dict[str, tuple[int, int]]) -> None:
+        """G1 门阻挡（gate.cpp 语义）：进入关闭门占 tile → 回退本帧前位置。
+
+        末位校正口径（不动 Mech._advance_move 内核——tester S2 条件项）：自然
+        让路/弹坑逻辑不受影响；开启门 tile = 可通行（OpenRadius 接近即开）。"""
+        blocked = self.systems.blocked_tiles()
+        if not blocked:
+            return
+        for unit in self.mechs.values():
+            if not unit.alive or unit.tile not in blocked:
+                continue
+            pre = pre_tiles.get(unit.id)
+            if pre is None or pre in blocked:
+                continue  # 出生即门内（脚本布点）不校正
+            unit.x = pre[0] * 32.0 + 16.0
+            unit.y = pre[1] * 32.0 + 16.0
+
+    def _tick_mission_systems(self, dt: float) -> None:
+        """G1 编排（tick 尾）：systems.tick_systems（炮击/触雷/门）→ 击杀扫描
+        （Fall + deathscream）→ 重创报告 → 无线电事件经 combat_hook 分发。"""
+        systems = self.systems
+        systems.tick_systems(dt, list(self.mechs.values()), self._combat_event)
+        # 击杀扫描（任何来源致死——弹道/炮击/触雷同口径；_death_reported 去重
+        # 单发；Fall 已武装/已收口不重播）。destroy 仍由弹道结算单点发出。
+        for uid, unit in self.mechs.items():
+            if unit.alive or uid in self._death_reported:
+                continue
+            self._death_reported.add(uid)
+            if isinstance(unit, Mech) and not unit.falling and unit.fall_elapsed_s < FALL_DURATION_S:
+                unit.begin_fall()
+            systems.call_radio("deathscream", uid)
+        # 重创报告（一次每单位——同构近似阈值 CRIPPLED_HULL_RATIO）
+        for uid, unit in self.mechs.items():
+            if unit.alive and uid not in self._crippled_reported and unit.hull_ratio < CRIPPLED_HULL_RATIO:
+                self._crippled_reported.add(uid)
+                systems.call_radio("mechcrippled", uid)
+        for event in systems.drain_radio():
+            self._combat_event("radio", event)
+
+    def _combat_event(self, kind: str, payload: dict) -> None:
+        """combat_hook 咽喉（G1 新增 kind：radio；既有 fire/impact/destroy 直通）。"""
+        if self.combat_hook is not None:
+            self.combat_hook(kind, payload)
 
     def _update_attack_headings(self) -> None:
         """P4 攻击朝向 + 2.30 载具/炮塔朝向：锁定目标且无移动意图的存活单位转向目标

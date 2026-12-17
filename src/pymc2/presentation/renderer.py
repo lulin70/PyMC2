@@ -1511,6 +1511,7 @@ class Renderer:
             self.screen.blit(self._terrain, (-int(cam_x), -int(cam_y) - self._terrain_y_offset))
         self._draw_water_tiles(cam_x, cam_y)
         self._draw_forest_tiles(cam_x, cam_y)  # 2.22 森林树丛（W9 目检返工缺陷 1）
+        self._draw_gates(service, cam_x, cam_y)  # G1：建筑门（关闭实心/开启描边）
         self._draw_decorations(cam_x, cam_y)
         for uid in service.selected_ids:
             mech = service.get(uid)
@@ -1537,6 +1538,7 @@ class Renderer:
             self._draw_drag_rect(drag_rect, cam_x, cam_y)
         if self._particle_layer is not None:
             self._particle_layer.draw(self)  # W7 特效尾段：场景之后、UI 之前（UI 不被覆盖）
+        self._draw_weather(service)  # G1：雨幕 overlay（粒子之后、UI 之前）
         if self._panel is not None and self._layout is not None:
             self._draw_panel(
                 service,
@@ -1938,6 +1940,40 @@ class Renderer:
         资产缺失恒 None——预热前后渲染输出不变（D7 回退语义）。"""
         if self._assets is not None:
             self._assets.preload_mech_frames(kinds, MECH_SPRITE_PX)
+
+    def _draw_gates(self, service: BattleService, cam_x: float, cam_y: float) -> None:
+        """G1 建筑门可视化（gate.cpp 语义）：关闭 = 实心障碍块，开启 = 描边空门框。
+        无门战局零绘制（存量输出逐字节不变）。"""
+        gates = getattr(service, "systems", None)
+        if gates is None or not gates.gates:
+            return
+        for gate in gates.gates:
+            color = self._GATE_OPEN_COLOR if gate.opened else self._GATE_CLOSED_COLOR
+            for tile_x, tile_y in gate.tiles:
+                rect = pygame.Rect(
+                    int(tile_x * TILE_SIZE_PX - cam_x), int(tile_y * TILE_SIZE_PX - cam_y), TILE_SIZE_PX, TILE_SIZE_PX
+                )
+                pygame.draw.rect(self.screen, color, rect, width=1 if gate.opened else 0)
+
+    def _draw_weather(self, service: BattleService) -> None:
+        """G1 雨幕 overlay（weather.cpp 语义 MVP）：rain 模式确定性斜线雨丝
+        （33ms 帧种子动画），画在粒子之后、UI 之前。clear 模式零绘制（存量
+        输出逐字节不变）。"""
+        systems = getattr(service, "systems", None)
+        if systems is None or systems.weather != "rain":
+            return
+        rng = random.Random(pygame.time.get_ticks() // 33)
+        width, height = self.screen.get_size()
+        for _ in range(self._RAIN_STREAK_COUNT):
+            x = rng.uniform(0, width)
+            y = rng.uniform(0, height)
+            pygame.draw.line(self.screen, self._RAIN_COLOR, (x, y), (x - 6.0, y - 18.0), 1)
+
+    # G1 建筑门/雨幕配色与密度（docs/G123_MISSION_SYSTEMS_PLAN_20261217.md §2 G1）
+    _GATE_CLOSED_COLOR = (110, 72, 40)
+    _GATE_OPEN_COLOR = (70, 96, 62)
+    _RAIN_COLOR = (170, 190, 220)
+    _RAIN_STREAK_COUNT = 140
 
     def _draw_decorations(self, cam_x: float, cam_y: float) -> None:
         """环境点缀（Wave V1）：非道路空 tile 的树/房精灵，画在地形之上、机甲之下。
