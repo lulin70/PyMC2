@@ -50,9 +50,18 @@ from pymc2.domain.scripting.mission_script import (
 from pymc2.domain.terrain_rules import default_road_tiles
 from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
 from pymc2.infrastructure.mission_pak import MissionTerrain, WaterParams, load_mission_pak, load_mission_water
+from pymc2.infrastructure.prefs import DEFAULT_VIEW as DEFAULT_CAMERA_VIEW
+from pymc2.infrastructure.prefs import load_camera_views, load_volumes, save_camera_views
 from pymc2.presentation.audio import AudioBus
 from pymc2.presentation.briefing import BriefingData, build_briefing_data, draw_briefing, is_confirm_key
 from pymc2.presentation.camera_ctl import CameraController
+from pymc2.presentation.main_menu import (
+    MainMenuState,
+    MissionSelectState,
+    draw_main_menu,
+    draw_mission_select,
+    mission_titles,
+)
 from pymc2.presentation.mech_lab import MechLabState, draw_mech_lab, handle_mech_lab_event
 from pymc2.presentation.particles import FXDirector
 from pymc2.presentation.pilot_panel import PilotPanelState, draw_pilot_panel, handle_pilot_event
@@ -73,6 +82,10 @@ SAVE_KEY = pygame.K_o  # W4 快存（交互模式专属，--demo 忽略）
 LOAD_KEY = pygame.K_i  # W4 快读
 ROSTER_KEY = pygame.K_r  # W8 驾驶员面板（D6；键位冲突核对：WASD/方向键/F/Q/L/O/I/M 已占，R 空闲）
 _SAVE_SERVICE = SaveService()
+
+# F-B 相机视图预设（官方 F2-F5 召回 / CTRL+F2-F5 赋槽——missiongui.cpp:2413-2434
+# setCameraView(0-3) + cameraAssign0-3 直源；键位空闲已核：F2-F5 未绑定）。
+CAMERA_VIEW_KEYS = (pygame.K_F2, pygame.K_F3, pygame.K_F4, pygame.K_F5)
 
 FIRE_MODE_KEY = pygame.K_f
 AUTO_COMMAND_KEY = pygame.K_q  # 托管开关（用户反馈：Q 键，A 回归左移；交互模式专属；--demo 双侧 AI 已就位，无效）
@@ -241,6 +254,12 @@ class Game:
     # T6-3 变速（RTT 时间控制）：战场时间流倍率（0.25..4.0 档位）——只缩放
     # 模拟段 dt（run_frame）；相机/输入/暂停/结算 UI 全用真实时间。
     time_scale: float = 1.0
+    # F-B 相机视图预设四槽 (altitude_px, pitch_deg)——F2-F5 召回 / CTRL+F2-F5
+    # 赋槽（官方 View0-3Zoom/Tilt 语义，MechCmd2.cpp:1359-1389）；组合根读档，
+    # IO 不入默认工厂（缺省槽 = 官方缺省 300px/35°）。
+    camera_views: list[tuple[float, float]] = field(
+        default_factory=lambda: [DEFAULT_CAMERA_VIEW for _ in range(len(CAMERA_VIEW_KEYS))]
+    )
 
 
 def _bind_combat_hook(game: Game) -> None:
@@ -331,6 +350,10 @@ def create_game(
     # T-C2 官方帧预热（FC：lazy bake ~200ms/族 → 战前一次性前置，首帧零卡顿；
     # 无资产包零操作，资产缺失输出不变）。renderer 委托内部判空，此处无条件调用。
     game.renderer.preload_mech_frames(sorted(mech.id for mech in battle.mechs.values()))
+    # F-B 相机视图预设读档（官方 View0-3Zoom/Tilt；缺档/损坏回缺省不炸）。
+    game.camera_views = load_camera_views()
+    # F-C 双音量读档（官方 MusicVolume/BettyVolume 键；缺档回缺省）。
+    game.audio.set_volumes(*load_volumes())
     return game
 
 
@@ -666,6 +689,9 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             _shift_time_scale(game, -1)  # T6-3 减速
         elif event.key == TIME_SCALE_UP_KEY:
             _shift_time_scale(game, +1)  # T6-3 加速
+        elif (view_num := _camera_view_num(event.key)) is not None:
+            # F-B 视图预设：F2-F5 召回 / CTRL+F2-F5 赋槽（仅 true3d 消费）。
+            _handle_camera_view(game, view_num, bool(event.mod & pygame.KMOD_CTRL))
         elif event.key == PAUSE_KEY:
             game.paused = not game.paused  # 2.16 暂停切换（结算 overlay 路径先于本路由，互斥）
         elif (index := _formation_index(event.key)) is not None:
@@ -692,6 +718,28 @@ def _shift_time_scale(game: Game, direction: int) -> None:
     except ValueError:
         index = TIME_SCALES.index(1.0)
     game.time_scale = TIME_SCALES[max(0, min(len(TIME_SCALES) - 1, index + direction))]
+
+
+def _camera_view_num(key: int) -> int | None:
+    """F2-F5 → 槽位 0-3（CAMERA_VIEW_KEYS 序号）；其余键 None 不消费。"""
+    for num, view_key in enumerate(CAMERA_VIEW_KEYS):
+        if key == view_key:
+            return num
+    return None
+
+
+def _handle_camera_view(game: Game, view_num: int, assign: bool) -> None:
+    """F-B 相机视图预设（官方语义）：F2-F5 召回槽位（Camera::setCameraView）；
+    CTRL+F2-F5 赋槽 = 当前 altitude/pitch 写槽并落盘 prefs（missiongui.cpp
+    cameraAssign0-3 + MechCmd2.cpp prefs 键）。仅 true3d 相机消费（classic 无
+    3D 眼——非 true3d 静默忽略，不挡后续键路由）。"""
+    if not isinstance(game.renderer, Renderer3D):
+        return
+    if assign:
+        game.camera_views[view_num] = game.renderer.camera_view_state()
+        save_camera_views(game.camera_views)
+    else:
+        game.renderer.apply_view_preset(view_num, game.camera_views[view_num])
 
 
 def _toggle_pilot_panel(game: Game) -> None:
@@ -1106,6 +1154,57 @@ def _run_editor_map_session(
     return 0
 
 
+def _load_campaign_state_from_save() -> CampaignState | None:
+    """F-A 菜单读档：恢复战役指针（mission_index/RP/名册），从存档任务重开该关
+    （战局中 I 键快读仍走 _quickload 战局全量恢复——两路分工留痕）。失败回 None
+    （菜单不阻塞，可重选）。"""
+    try:
+        save = _SAVE_SERVICE.load()
+    except SaveError as exc:
+        print(f"[PyMC2] 读档失败（{exc.code}）：{exc.detail}")
+        return None
+    return CampaignState.from_dict(save.campaign)
+
+
+def _run_main_menu(screen: pygame.Surface, clock: pygame.time.Clock, chain: MissionChain) -> CampaignState | None:
+    """F-A 主菜单（MainMenu→MissionSelection 官方语义 MVP）：独立事件循环
+    （_show_settlement 先例——handle_event/run_frame 存量路由零扰动）。
+
+    新战役 → 任务选择（战役链任务列表，选中 i → state.mission_index = i，战役
+    循环从该关起跑）；读档 → 战役指针恢复（失败打印并留在菜单）；退出/QUIT →
+    None。返回继续战役用的 CampaignState。"""
+    menu = MainMenuState()
+    select: MissionSelectState | None = None
+    while True:
+        origin = draw_main_menu(screen, menu) if select is None else draw_mission_select(screen, select)
+        pygame.display.flip()
+        clock.tick(60)
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+            if select is None:
+                action = menu.handle(event, origin, 40)
+                if action == "quit":
+                    return None
+                if action == "campaign":
+                    select = MissionSelectState(mission_titles(chain.missions))
+                elif action == "load":
+                    loaded = _load_campaign_state_from_save()
+                    if loaded is not None:
+                        print(f"[PyMC2] 战役已读取：任务 {loaded.mission_index + 1} 起跑")
+                        return loaded
+            else:
+                picked = select.handle(event, origin, 36)
+                if picked is None:
+                    continue
+                if picked < 0:  # ESC 返回主菜单
+                    select = None
+                    continue
+                state = start_campaign()
+                state.mission_index = picked  # 官方 MissionSelection 语义：选中即起跑关
+                return state
+
+
 def main(argv: Sequence[str] = ()) -> int:
     """默认交互模式：玩家手操己方机甲 vs 敌方 AI 指挥官；``--demo`` 切双侧 AI 自动演示。"""
     args = parse_args(argv)
@@ -1124,6 +1223,13 @@ def main(argv: Sequence[str] = ()) -> int:
         pygame.display.set_caption(f"PyMC2 - M5 Campaign / M6 Mission Script ({mode_label})")
         state = start_campaign()
         chain = MissionChain()
+        # F-A 战役菜单（交互模式；--demo 双侧 AI 无人交互直进跳过）：主菜单 →
+        # 新战役（任务选择）/ 读档 / 退出——返回继续战役用的 CampaignState。
+        if not args.demo:
+            menu_state = _run_main_menu(screen, clock, chain)
+            if menu_state is None:
+                return 0
+            state = menu_state
         refit = RefitService()
         script = load_mission_script(_default_script_path())
         # 交互模式玩家侧不挂指挥官（指令仅来自真人输入 origin=PLAYER）；--demo 保留双侧 AI。
@@ -1153,6 +1259,11 @@ def main(argv: Sequence[str] = ()) -> int:
             game.renderer.fall_enabled = True  # 2.20 Fall 倒地动画（注入式激活，回归钉默认关口径）
             game.campaign = state  # W4 存档引用（RP/名册/任务指针）
             game.mission_id = mission.mission_id  # V3 面板任务名槽位
+            # F-C：任务 BGM（官方任务曲 mc2_XX 命名按任务序映射；缺曲静音）+
+            # Betty 目标简报语音（--demo 无人值守跳过防叠音）。
+            game.audio.start_bgm(f"mc2_{state.mission_index + 1:02d}")
+            if not args.demo:
+                game.audio.play_voice("mission_start")
             if not args.demo:  # 2.33 开局简报（交互模式；--demo 无人确认，跳过防阻塞）
                 _open_briefing(game, mission, script.objectives, state.requisition_points)
             while (
@@ -1173,8 +1284,12 @@ def main(argv: Sequence[str] = ()) -> int:
             for message in context.messages:
                 print(f"   [战报] {message}")
             result = chain.complete_mission(state, battle, rng=battle._rng)  # 2.19+D7：战利品入结算单一入口
+            # F-C：任务结束停 BGM + Betty 结果语音（胜/负官方 cmp_res_win/lose）。
+            game.audio.stop_bgm()
+            game.audio.play_voice("victory" if result.victory else "defeat")
             if result.loot:
                 print(f"   战利品入库：{'、'.join(result.loot)}")
+                game.audio.play_voice("loot")  # F-C：战利品入账语音
             _print_settlement(state, result)
             _show_settlement(game, *_settlement_overlay(state, result), clock)
             if not game.running:

@@ -9,13 +9,13 @@
 | 维度 | 复现度 | 达成项（证据） | 主要缺口 |
 |---|---|---|---|
 | 相机 | 高 | Camera.cpp 语义全链：连续 yaw/pitch/alt、透视/正交双模式、AltitudeMinimum 560、动态海拔上界、tilt/rotate 复位（camera3d.py 带源码行号留痕） | MC2_VIEW 预设/持久化（后续波留痕） |
-| 地形 | 高 | 顶点级 f32 高程（pak 32B/顶点直源）、txm LZW 变体解码（lzdecomp asm 直源移植）、burnin 全图 colormap（T5-11，uat_t511 目检）、Cameras.fit 官方光照标定（T5-8，平地 0.48）、shadow@30 顶点光钳制（T5-2，uat_t52 A/B） | base tile 纹理公开渠道仅 100/283——资产制约，非代码缺口 |
+| 地形 | 高 | 顶点级 f32 高程（pak 32B/顶点直源）、txm LZW 变体解码（lzdecomp asm 直源移植）、burnin 全图 colormap（T5-11，uat_t511 目检）、Cameras.fit 官方光照标定（T5-8，平地 0.48）、shadow@30 顶点光钳制（T5-2，uat_t52 A/B） | —（原记「公开渠道仅 100/283」已过时：T5-1c FastFile 破译后 4055 txm 全量在库、5937 tile 解码 0 失败——2026-12-17 勘误） |
 | 水面 | 高 | waterElevation 全局平面、alpha 三档岸线渐变（T5-9，packed dword >>24 归一化修复）、4 帧波浪循环（W9） | — |
-| 机甲/物件 | 中高 | ASE 网格直绘、16 朝向实时任意角、walk CONTROL 轨迹相位、程序化 Fall、树/建筑 ASE+TGL 纹理（T5-3/3b）、载具/炮塔（T5-4）、TGLDamage 摧毁态（T5-10，uat_t510）、剪影片 alpha 0x3f（T5-6） | Getup/Hit 官方动画未接线（T4-4 留痕）；帐篷散件 |
+| 机甲/物件 | 中高 | ASE 网格直绘、16 朝向实时任意角、walk CONTROL 轨迹相位、程序化 Fall、树/建筑 ASE+TGL 纹理（T5-3/3b）、载具/炮塔（T5-4）、TGLDamage 摧毁态（T5-10，uat_t510）、剪影片 alpha 0x3f（T5-6）、重击击倒/起身状态机（F-D，model matrix 近似——gesture 轨迹解析留后续） | Getup/Hit 官方 gesture 骨架轨迹未解析（F-D 同构近似留痕）；帐篷散件 |
 | 玩法系统 | 中高 | 弹道+8 部位伤害+热+武器独立 CD、散布 miss 反馈、传感器三态、森林 ×0.8/道路 ×1.25、JumpJet、爆炸地形破坏、AI 指挥官 goal 分解+自动交战、战役链（任务链/RP/打捞/改装/战利品/驾驶员/存读档）、编队/暂停/散开/托管 | .arm 官方战役格式（手工链口径）；雷达逐机甲口径 |
 | 脚本 | 中 | 准 ABL：源文本 AST 解释器+FSM（trans/transback）+全局变量/符号表+宿主函数注册表；mc2_01/tut_01 事件链 0 tick 对齐 | 官方 238 函数仅接 P0 15 项（远期池）；官方 .abl 源不在 pak（S2 PoC 判定） |
 | UI | 中低 | 程序化 HUD：底栏/小地图（<1px 误差）/8 部位护甲图/目标进度面板、简报三区块、机甲装配 Lab（多武器槽）、驾驶员面板 | 全程序化绘制；官方 buttonlayout.fit 布局资产已可解析但未复用 |
-| 音频 | 低 | 程序化合成 SFX 四类（fire/explosion/hit/ui），事件同帧触发，M 键静音 | 官方 SFX/BGM/语音资产未接（远期池） |
+| 音频 | 中 | 程序化合成 SFX 四类回退 + 官方 SFX 映射优先（T-C5：370 sfx wav）、任务 BGM 官方曲 mc2_XX（F-C）、Betty 语音五事件（F-C：cmp_* 映射）、M 键静音（含停循环 BGM）、双音量 prefs（MusicVolume/BettyVolume 官方键） | 主菜单/过场曲未接（留痕）；Betty 全量 38 条仅接 5 事件 |
 | 资产链 | 高 | pak/fst/fit/ase/txm/lzdecomp 全直源解析；官方资产零入库；缺失优雅回退程序化绘制 | — |
 | 工程质量 | 高 | 1356 测试（unit+e2e）、四门禁（ruff format/check+mypy strict+pytest）、CI mesa 软渲染、e2e M1-M6 战役 slice+T3/T5 渲染系列截图 | — |
 

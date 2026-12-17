@@ -56,6 +56,18 @@ _SFX_EVENT_FILES: dict[str, str] = {
 }
 SFX_EVENT_FILES = _SFX_EVENT_FILES  # 公开契约别名（映射表文档留痕，测试消费）
 
+# F-C Betty 语音映射（docs/DEBT_REMEDIATION_PLAN_20261217.md §2 F-C）——
+# 官方 Betty 目录 cmp_* 语义实测直源：任务目标简报/胜/负/部署/战利品入账。
+# 未列 key/文件缺失 → 静默（语音是增强层，无合成回退语义）。
+_VOICE_EVENT_FILES: dict[str, str] = {
+    "mission_start": "cmp_mis_obj",
+    "victory": "cmp_res_win",
+    "defeat": "cmp_res_lose",
+    "deploy": "cmp_log_deploy",
+    "loot": "cmp_log_newstuff",
+}
+VOICE_EVENT_FILES = _VOICE_EVENT_FILES  # 公开契约别名（测试消费）
+
 
 def synthesize_sfx(kind: str, sample_rate: int = SFX_SAMPLE_RATE) -> array.array[int]:
     """合成一类音效：16bit 有符号单声道采样序列（长度 = 时长×采样率，四类一致）。
@@ -109,6 +121,13 @@ class AudioBus:
         self._checked = False  # 惰性初始化仅尝试一次（失败不再反复打扰音频设备）
         self._sounds: dict[str, pygame.mixer.Sound] = {}
         self._pack: MC2AssetPack | None = None  # T-C5 官方音效源（None=全合成）
+        # F-C：BGM 单声道通道（官方任务曲 mc2_XX，loops=-1 循环）+ Betty 语音池
+        # + 双音量（prefs MusicVolume/BettyVolume 官方键语义，0-1 浮点）。
+        self.music_volume = 0.8  # 缺省档（官方滑条语义留痕：prefs.cpp writeIdLong）
+        self.betty_volume = 0.9
+        self._voices: dict[str, pygame.mixer.Sound] = {}
+        self._bgm: pygame.mixer.Sound | None = None
+        self._bgm_stem: str | None = None
 
     def set_asset_pack(self, pack: MC2AssetPack | None) -> None:
         """官方音效资产注入（create_game 组合根调用；就绪前注入即可生效）。"""
@@ -151,9 +170,58 @@ class AudioBus:
             sound.play()
 
     def toggle_mute(self) -> bool:
-        """静音切换（FR-3.4）：返回切换后的 muted 状态；未初始化也可安全调用。"""
+        """静音切换（FR-3.4）：返回切换后的 muted 状态；未初始化也可安全调用。
+        静音即停 BGM（循环音持续放会盖过静音语义；SFX 单发自然结束）。"""
         self.muted = not self.muted
+        if self.muted:
+            self.stop_bgm()
         return self.muted
+
+    def set_volumes(self, music_volume: float, betty_volume: float) -> None:
+        """F-C 双音量注入（prefs 官方键语义；钳 0-1）。已加载 BGM 即时生效。"""
+        self.music_volume = max(0.0, min(1.0, music_volume))
+        self.betty_volume = max(0.0, min(1.0, betty_volume))
+        if self._bgm is not None:
+            self._bgm.set_volume(self.music_volume)
+
+    def start_bgm(self, stem: str) -> None:
+        """F-C 任务 BGM：官方曲 stem（sfx_index 根层，mc2_XX 任务曲命名）→
+        loops=-1 循环播放，music_volume 混音。缺曲/未启用 → 静默（宁缺勿错，
+        不复用他任务曲）。换曲先停旧曲（单 BGM 通道）。"""
+        self._ensure_ready()
+        if not self.enabled or self.muted or self._pack is None:
+            return
+        if self._bgm_stem == stem:
+            return
+        self.stop_bgm()
+        path = self._pack.sfx_index().get(stem)
+        if path is None:
+            return
+        try:
+            sound = pygame.mixer.Sound(file=str(path))
+        except Exception:  # noqa: BLE001 - 损坏 wav 静默（增强层零阻塞）
+            return
+        sound.set_volume(self.music_volume)
+        sound.play(loops=-1)
+        self._bgm = sound
+        self._bgm_stem = stem
+
+    def stop_bgm(self) -> None:
+        """停止 BGM（任务结束/静音/换曲）。"""
+        if self._bgm is not None:
+            self._bgm.stop()
+            self._bgm = None
+            self._bgm_stem = None
+
+    def play_voice(self, key: str) -> None:
+        """F-C Betty 语音（官方 cmp_* 语义映射表）：未列/缺失/未启用 → 静默。"""
+        self._ensure_ready()
+        if not self.enabled or self.muted:
+            return
+        sound = self._voices.get(key)
+        if sound is not None:
+            sound.set_volume(self.betty_volume)
+            sound.play()
 
     def _ensure_ready(self) -> None:
         """惰性初始化（首次触发，仅一次）：mixer 可用 → 按当前混音格式预合成全部音效。
@@ -175,6 +243,7 @@ class AudioBus:
                 raise pygame.error(f"unsupported mixer format: {init}")
             self._sounds = {kind: self._build_sound(synthesize_sfx(kind, frequency), channels) for kind in SFX_KINDS}
             self._load_official_sounds()
+            self._load_voices()
             self.enabled = True
         except Exception:  # noqa: BLE001 - dummy 驱动/无音频设备降级静默 no-op（FR-3.3）
             self.enabled = False
@@ -194,6 +263,20 @@ class AudioBus:
             try:
                 self._sounds[key] = pygame.mixer.Sound(file=str(path))
             except Exception:  # noqa: BLE001 - 单个损坏 wav 跳过，不阻断整池加载
+                continue
+
+    def _load_voices(self) -> None:
+        """F-C：官方 Betty wav → 语音池（voice_index；损坏单条跳过）。"""
+        if self._pack is None:
+            return
+        index = self._pack.voice_index()
+        for key, stem in _VOICE_EVENT_FILES.items():
+            path = index.get(stem)
+            if path is None:
+                continue
+            try:
+                self._voices[key] = pygame.mixer.Sound(file=str(path))
+            except Exception:  # noqa: BLE001 - 单个损坏 wav 跳过
                 continue
 
     @staticmethod

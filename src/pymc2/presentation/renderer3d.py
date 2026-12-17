@@ -21,12 +21,14 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pygame
 
+from pymc2.domain.entities.mech import FALL_ROTATION_DEG, HIT_PULSE_S
 from pymc2.domain.terrain_rules import water_tiles_from_grid
 from pymc2.infrastructure.mc2_assets import UNIT_SPRITE_NAMES
 from pymc2.infrastructure.mission_pak import load_object_types
@@ -54,6 +56,7 @@ _HUD_TOP = (24, 26, 30, 200)
 _HUD_BAR_H = 110
 _HUD_TOP_H = 34
 _WALK_PHASE_MS = 160.0  # walk 相位时长（mech3d.WalkPhaseClock fps 口径换算）
+_HIT_PULSE_AMP = 6.0  # F-D 受击脉冲幅度（deg，方向性抖动近似）
 
 
 @dataclass
@@ -149,6 +152,16 @@ class Renderer3D:
             self._keys.zoom_choice_in(self._camera, elapsed_ms)
         else:
             self._keys.zoom_choice_out(self._camera, elapsed_ms)
+
+    def camera_view_state(self) -> tuple[float, float]:
+        """当前视图状态 (altitude_px, pitch_deg)——CTRL+F2-F5 赋槽消费
+        （missiongui.cpp:2371-2400 cameraAssign 语义：cameraZoom/cameraTilt =
+        eye->cameraAltitude/getProjectionAngle）。"""
+        return (self._camera.altitude, self._camera.pitch_deg)
+
+    def apply_view_preset(self, view_num: int, saved: tuple[float, float]) -> None:
+        """F2-F5 召回槽位（Camera::setCameraView 语义，camera_keys 直源）。"""
+        self._keys.camera_view_preset(self._camera, view_num, saved)
 
     # ---------------------------------------------------------------- 逆变换
 
@@ -583,7 +596,19 @@ class Renderer3D:
             if texture is None:
                 continue
             moving = getattr(unit, "move_target", None) is not None
-            if moving and walk_meshes:
+            knock_p = getattr(unit, "knockdown_progress", None)  # F-D 击倒进度（float | None）
+            pitch_deg = 0.0
+            knocked = isinstance(knock_p, float)
+            if knock_p is not None and knocked:
+                # F-D：击倒翻滚（0→90°→0，复用 Fall 90° 旋转语义；同构近似留痕）。
+                pitch_deg = knock_p * FALL_ROTATION_DEG
+            pulse = getattr(unit, "hit_pulse_s", 0.0)  # F-D 受击方向脉冲
+            if isinstance(pulse, float) and pulse > 0.0:
+                amp = _HIT_PULSE_AMP * (pulse / HIT_PULSE_S)
+                pitch_deg += amp * math.sin(math.tau * pulse / 0.15)
+            if knocked:
+                mesh = static_mesh  # 倒地期不走 walk 相位（冻结语义渲染侧收口）
+            elif moving and walk_meshes:
                 phase = int(self._walk_clock_ms / _WALK_PHASE_MS) % WALK_PHASE_COUNT
                 mesh = walk_meshes[phase]
             else:
@@ -593,7 +618,7 @@ class Renderer3D:
             if self._mesh is not None:
                 z = self._mesh.height_at(unit.x, unit.y) + 0.5
             heading_deg = int(getattr(unit, "heading", 0)) * (360.0 / 16.0)
-            gl.render_mech(self._camera, (unit.x, unit.y), heading_deg=heading_deg, z=z)
+            gl.render_mech(self._camera, (unit.x, unit.y), heading_deg=heading_deg, z=z, pitch_deg=pitch_deg)
 
     def _render_mech_shadows(self, gl: GLScene, service: BattleService) -> None:
         """机甲物影逐帧批（T5-7：官方 mechShape->RenderShadows——mech3d.cpp:2848

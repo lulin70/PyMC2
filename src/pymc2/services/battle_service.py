@@ -677,6 +677,16 @@ class BattleService:
         killed = False
         if target is not None and will_hit:
             killed = target.apply_damage(projectile.location, projectile.damage)
+            if isinstance(target, Mech):
+                # F-D：受击四象限反馈 + 重击击倒（击毁走 Fall 不变——register_hit
+                # 内部按 alive/threshold 分流）。
+                origin_attacker = self.mechs.get(projectile.attacker_id)
+                origin = (
+                    (origin_attacker.x, origin_attacker.y)
+                    if origin_attacker is not None
+                    else (projectile.impact_x, projectile.impact_y)
+                )
+                target.register_hit(origin, projectile.damage)
             # M4 技能成长：击杀归属开火方驾驶员（kills 只增不减）。
             if killed:
                 attacker = self.mechs.get(projectile.attacker_id)

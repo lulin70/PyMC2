@@ -740,7 +740,14 @@ class GLScene:
         self.ctx.disable(moderngl.CULL_FACE)  # 与 render_terrain 同状态管理
         self._mech = _MechBatch(program=program, vao=vao, texture=texture, face_count=mesh.face_count)
 
-    def render_mech(self, camera: Camera3D, position: tuple[float, float], heading_deg: float, z: float = 0.0) -> None:
+    def render_mech(
+        self,
+        camera: Camera3D,
+        position: tuple[float, float],
+        heading_deg: float,
+        z: float = 0.0,
+        pitch_deg: float = 0.0,
+    ) -> None:
         """机甲绘制（T3-2：实时任意角 yaw 旋转 model matrix——mech3d.cpp:2503
         ``EulerAngles(0, rotation, 0)`` 语义；position 贴地 z 由调用方 height_at 供）。
 
@@ -755,7 +762,7 @@ class GLScene:
         self.ctx.disable(moderngl.CULL_FACE)
         self.ctx.enable(moderngl.DEPTH_TEST)
         self.ctx.depth_mask = True  # type: ignore[attr-defined]  # moderngl stub 缺声明（运行时存在）
-        model = _mech_model_matrix(position, heading_deg, z)
+        model = _mech_model_matrix(position, heading_deg, z, pitch_deg=pitch_deg)
         mvp = camera.proj_matrix() @ camera.view_matrix() @ model
         u_mvp = batch.program["u_mvp"]
         assert isinstance(u_mvp, moderngl.Uniform)
@@ -1787,15 +1794,26 @@ def water_wave_z(elevation_wu: float, frequency: float, amplitude_wu: float, ela
     return plane_z, wave_z
 
 
-def _mech_model_matrix(position: tuple[float, float], heading_deg: float, z: float = 0.0) -> np.ndarray:
+def _mech_model_matrix(
+    position: tuple[float, float], heading_deg: float, z: float = 0.0, pitch_deg: float = 0.0
+) -> np.ndarray:
     """机甲 model matrix：rotZ(−heading) × translate（列向量约定，numpy 行主序）。
 
     −heading：2D bucket 约定（mesh_render 北→东顺时针 = 绕 z 负角）；源码
-    EulerAngles(0, rotation, 0) 语义等价（yaw 进渲染矩阵）。"""
+    EulerAngles(0, rotation, 0) 语义等价（yaw 进渲染矩阵）。
+    pitch_deg（F-D）：局部 X 轴俯仰（击倒翻滚/受击脉冲近似——同构近似留痕，
+    官方 gesture 骨架轨迹解析留后续波）。"""
     angle = math.radians(-heading_deg)
     cos_a, sin_a = math.cos(angle), math.sin(angle)
     matrix = np.identity(4, dtype=np.float32)
     matrix[0, 0], matrix[0, 1] = cos_a, -sin_a
     matrix[1, 0], matrix[1, 1] = sin_a, cos_a
+    if pitch_deg != 0.0:
+        pitch = math.radians(pitch_deg)
+        cos_p, sin_p = math.cos(pitch), math.sin(pitch)
+        roll = np.identity(4, dtype=np.float32)
+        roll[1, 1], roll[1, 2] = cos_p, -sin_p
+        roll[2, 1], roll[2, 2] = sin_p, cos_p
+        matrix = matrix @ roll
     matrix[0, 3], matrix[1, 3], matrix[2, 3] = position[0], position[1], z
     return matrix

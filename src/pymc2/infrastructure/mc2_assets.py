@@ -510,6 +510,7 @@ class MC2AssetPack:
         # T-C5 官方音效：Data/Sound 根层 *.wav 索引（stem(lower) → Path，lazy 扫描；
         # Music/Pilots 子目录排除——音乐/语音不入战斗 SFX 池）。
         self._sfx_index: dict[str, Path] | None = None
+        self._voice_index: dict[str, Path] | None = None
         self._ground_pools: dict[str, tuple[pygame.Surface, ...]] = {}
         self._ground_scaled_cache: dict[tuple[str, int, int], pygame.Surface | None] = {}
         self._env_resolve_cache: dict[str, pygame.Surface | None] = {}
@@ -1140,6 +1141,22 @@ class MC2AssetPack:
                         index[path.stem.lower()] = path
             self._sfx_index = index
         return self._sfx_index
+
+    def voice_index(self) -> dict[str, Path]:
+        """F-C Betty 语音索引：``Data/Sound/Betty`` 层 ``*.wav``（stem 小写 → Path）。
+
+        官方 Betty = logistics/任务事件语音（cmp_* 命名，38 条实测）；与战斗
+        SFX 池（sfx_index 根层）分池——音量独立（prefs BettyVolume 官方键语义）。
+        返回内部字典引用（消费方只读）。"""
+        if self._voice_index is None:
+            directory = self.root / "Data" / "Sound" / "Betty"
+            index: dict[str, Path] = {}
+            if directory.is_dir():
+                for path in sorted(directory.iterdir()):
+                    if path.is_file() and path.suffix.lower() == ".wav":
+                        index[path.stem.lower()] = path
+            self._voice_index = index
+        return self._voice_index
 
     def _ase_frame_set(self, stem: str) -> tuple[pygame.Surface, ...] | None:
         """stem → 16 朝向原生帧（lazy 解析 + 预渲染，结果/负缓存均驻留）。"""

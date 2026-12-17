@@ -82,6 +82,16 @@ FALL_DURATION_S = 1.0
 FALL_ROTATION_DEG = 90.0
 FALL_SINK_PX = 12.0
 
+# F-D 击倒/起身（docs/DEBT_REMEDIATION_PLAN_20261217.md §2 F-D——同构近似留痕：
+# 官方 knockdown = 重击翻倒 → Getup 起身（gesture 骨架轨迹，解析留后续波）；
+# 本复刻 = 状态机时序 + 渲染层 model matrix 翻滚近似（复用 Fall 90° 旋转语义）。
+# 击毁 Fall（2.20）语义不变——击倒仅作用于存活机体；跳跃滞空期不击倒。
+KNOCKDOWN_DAMAGE_THRESHOLD = 25.0  # 单发重击阈值（同构近似参数，AC20/PPC 级）
+KNOCKDOWN_FALL_S = 0.5  # 翻倒段时长
+KNOCKDOWN_DOWN_S = 1.0  # 倒地停留段
+KNOCKDOWN_RISE_S = 0.5  # 起身段（Getup 窗口）
+HIT_PULSE_S = 0.3  # 受击脉冲时长（方向性抖动反馈）
+
 
 class WeaponType(Enum):
     """武器三分类（P2，MC2 武器体系简化）：弹速/伤害剖面差异见 ballistic 模块常量表。
@@ -161,6 +171,11 @@ class Mech:
         # 未击毁恒 False——存量路径零消费零改动。不入存档：读档即残骸终态）。
         self.falling: bool = False
         self.fall_elapsed_s: float = 0.0
+        # F-D 击倒/起身状态机 + 受击脉冲（同构近似留痕——模块头常量区）。
+        self.knock_state: str = "none"  # "none" | "falling" | "down" | "rising"
+        self.knock_elapsed_s: float = 0.0
+        self.hit_pulse_s: float = 0.0
+        self.hit_dir: str = "back"  # "front"|"back"|"left"|"right"（弹道来向四象限）
         # 2.29 JumpJet 状态机（elapsed 驱动；NONE 时全部字段零消费，存量路径零改动）。
         self.jump_phase = JumpPhase.NONE
         self.jump_height_px = 0.0
@@ -269,6 +284,50 @@ class Mech:
             return None
         return min(1.0, self.fall_elapsed_s / FALL_DURATION_S)
 
+    def register_hit(self, hit_from: tuple[float, float], damage: float) -> None:
+        """F-D 受击反馈：弹道来向四象限（官方 hitfront/back/left/right gesture 语义）
+        + 脉冲计时；重击（damage ≥ 阈值）且存活 → 击倒状态机（击毁 Fall 不变）。"""
+        east = hit_from[0] - self.x
+        north = -(hit_from[1] - self.y)  # 屏幕坐标 y 下向 → 北分量取负
+        bearing = math.degrees(math.atan2(east, north))  # 0=北、90=东（heading 同系）
+        rel = (bearing - self.heading * (360.0 / 16.0)) % 360.0
+        if rel <= 45.0 or rel >= 315.0:
+            self.hit_dir = "front"
+        elif 135.0 <= rel <= 225.0:
+            self.hit_dir = "back"
+        elif rel < 135.0:
+            self.hit_dir = "right"
+        else:
+            self.hit_dir = "left"
+        self.hit_pulse_s = HIT_PULSE_S
+        if (
+            not self.alive
+            or damage < KNOCKDOWN_DAMAGE_THRESHOLD
+            or self.falling
+            or self.knock_state != "none"
+            or self.jump_phase is not JumpPhase.NONE
+        ):
+            return
+        self.knock_state = "falling"
+        self.knock_elapsed_s = 0.0
+
+    @property
+    def knockdown_progress(self) -> float | None:
+        """F-D 击倒渲染进度：falling→0..1 翻倒、down→1.0、rising→1..0 起身；
+        未击倒 None（渲染层零扰动口径同 fall_progress）。"""
+        if self.knock_state == "none":
+            return None
+        if self.knock_state == "falling":
+            return min(1.0, self.knock_elapsed_s / KNOCKDOWN_FALL_S)
+        if self.knock_state == "down":
+            return 1.0
+        return max(0.0, 1.0 - self.knock_elapsed_s / KNOCKDOWN_RISE_S)
+
+    @property
+    def getup_active(self) -> bool:
+        """F-D Getup 起身段标记（渲染层起身姿态语义）。"""
+        return self.knock_state == "rising"
+
     def begin_jump(self, x: float, y: float) -> None:
         """起跳（battle 层落点校验通过后调用）：写入冷却，按距离定滞空时长。
 
@@ -302,6 +361,21 @@ class Mech:
             return
         self.weapon.tick(dt)
         self.heat.tick_cooling(dt)
+        if self.hit_pulse_s > 0.0:  # F-D：受击脉冲衰减（击倒期也照常衰减）
+            self.hit_pulse_s = max(0.0, self.hit_pulse_s - dt)
+        if self.knock_state != "none":
+            # F-D：击倒/起身期冻结移动/开火（2.20 倒地 Fall 冻结同款），只推进时序。
+            self.knock_elapsed_s += dt
+            if self.knock_state == "falling" and self.knock_elapsed_s >= KNOCKDOWN_FALL_S:
+                self.knock_state = "down"
+                self.knock_elapsed_s = 0.0
+            elif self.knock_state == "down" and self.knock_elapsed_s >= KNOCKDOWN_DOWN_S:
+                self.knock_state = "rising"
+                self.knock_elapsed_s = 0.0
+            elif self.knock_state == "rising" and self.knock_elapsed_s >= KNOCKDOWN_RISE_S:
+                self.knock_state = "none"  # Getup 收口 → 恢复行动
+                self.knock_elapsed_s = 0.0
+            return
         if self.jump_cd_remaining > 0.0:
             self.jump_cd_remaining = max(0.0, self.jump_cd_remaining - dt)
         if self.jump_phase is not JumpPhase.NONE:
