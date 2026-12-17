@@ -27,7 +27,12 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 MENU_TITLE = "MechCommander 2 — PyMC2"
-MENU_ITEMS = ("新战役", "读档", "退出")  # 官方 New Campaign/Load Game/Exit 语义子集
+MENU_ITEMS = (
+    "新战役",
+    "读档",
+    "选项",
+    "退出",
+)  # 官方 New Campaign/Load Game/Options/Exit 语义（Multiplayer 超出单机复刻范围留痕）
 _BACK = -1  # 任务选择 ESC 返回主菜单哨兵
 
 _PANEL_COLOR = (16, 24, 32)
@@ -55,8 +60,8 @@ class MainMenuState:
         self.selected = (self.selected + delta) % len(MENU_ITEMS)
 
     def activate(self) -> str:
-        """RETURN → 菜单项语义（"campaign" | "load" | "quit"）。"""
-        return ("campaign", "load", "quit")[self.selected]
+        """RETURN → 菜单项语义（"campaign" | "load" | "options" | "quit"）。"""
+        return ("campaign", "load", "options", "quit")[self.selected]
 
     def item_at(self, pos: tuple[int, int], origin: tuple[int, int], step: int) -> int | None:
         """鼠标命中菜单项序号（未命中 None）。"""

@@ -37,16 +37,21 @@ def _pump_key(key: int) -> None:
 
 
 def test_load_screen_full_run_and_skip_journey(screen: pygame.Surface) -> None:
-    """载入屏旅程：满时长自然收口（返回 True）→ 事件跳过（单帧收口）→ QUIT 退出。"""
+    """载入屏旅程：满时长自然收口（返回 True）→ 事件跳过（单帧收口）→ QUIT 退出。
+
+    墙上时钟断言只用于「跳过须显著快于满时长」（CI 时序抖动鲁棒：阈值放宽 1s）；
+    满时长收口以模拟进度为准（LoadScreenState.done 单测已钉 1.2s 语义）。"""
     import time
 
     started = time.monotonic()
     assert main_module._run_load_screen(screen, pygame.time.Clock(), "m1 渡河突破口", duration_s=0.15)
-    assert time.monotonic() - started >= 0.15  # ≥ 最短停留
+    assert time.monotonic() - started < 5.0  # 短时长收口（防死循环护栏）
+    started = time.monotonic()
     _pump_key(pygame.K_RETURN)  # 任意键跳过（官方载入等待语义）
-    assert main_module._run_load_screen(screen, pygame.time.Clock(), "m1", duration_s=5.0)  # 单帧收口
+    assert main_module._run_load_screen(screen, pygame.time.Clock(), "m1", duration_s=30.0)  # 单帧收口
+    assert time.monotonic() - started < 1.0, "跳过未生效（满时长阻塞）"  # 跳过快 vs 满时长 30s
     pygame.event.post(pygame.event.Event(pygame.QUIT))
-    assert main_module._run_load_screen(screen, pygame.time.Clock(), "m1", duration_s=5.0) is False
+    assert main_module._run_load_screen(screen, pygame.time.Clock(), "m1", duration_s=30.0) is False
     for _ in pygame.event.get():
         pass  # 清残余 QUIT（后续用例隔离）
 

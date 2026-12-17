@@ -51,10 +51,17 @@ from pymc2.domain.terrain_rules import default_road_tiles
 from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
 from pymc2.infrastructure.mission_pak import MissionTerrain, WaterParams, load_mission_pak, load_mission_water
 from pymc2.infrastructure.prefs import DEFAULT_VIEW as DEFAULT_CAMERA_VIEW
-from pymc2.infrastructure.prefs import load_camera_views, load_volumes, save_camera_views
+from pymc2.infrastructure.prefs import (
+    load_camera_views,
+    load_volumes,
+    save_camera_views,
+    save_volumes,
+)
 from pymc2.presentation.audio import AudioBus
 from pymc2.presentation.briefing import BriefingData, build_briefing_data, draw_briefing, is_confirm_key
 from pymc2.presentation.camera_ctl import CameraController
+from pymc2.presentation.force_group_bar import draw_force_group_bar
+from pymc2.presentation.keyboard_ref import draw_keyboard_ref
 from pymc2.presentation.load_screen import (
     LOAD_SCREEN_MIN_S,
     IntroScreenState,
@@ -70,6 +77,16 @@ from pymc2.presentation.main_menu import (
     mission_titles,
 )
 from pymc2.presentation.mech_lab import MechLabState, draw_mech_lab, handle_mech_lab_event
+from pymc2.presentation.mechlopedia import (
+    MechlopediaState,
+    draw_mechlopedia,
+    handle_mechlopedia_event,
+)
+from pymc2.presentation.options_menu import (
+    OptionsMenuState,
+    draw_options_menu,
+    handle_options_event,
+)
 from pymc2.presentation.particles import FXDirector
 from pymc2.presentation.pilot_panel import PilotPanelState, draw_pilot_panel, handle_pilot_event
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, Renderer, plan_decorations
@@ -88,6 +105,8 @@ from pymc2.services.sensor_service import DEFAULT_SENSOR_RADIUS_TILES
 SAVE_KEY = pygame.K_o  # W4 快存（交互模式专属，--demo 忽略）
 LOAD_KEY = pygame.K_i  # W4 快读
 ROSTER_KEY = pygame.K_r  # W8 驾驶员面板（D6；键位冲突核对：WASD/方向键/F/Q/L/O/I/M 已占，R 空闲）
+MECHLOPEDIA_KEY = pygame.K_p  # G3 机体百科（键位冲突核对：P 空闲；ESC 退）
+KEYBOARD_REF_KEY = pygame.K_h  # G3 键位帮助浮层（键位冲突核对：H 空闲；任意键关）
 _SAVE_SERVICE = SaveService()
 
 # F-B 相机视图预设（官方 F2-F5 召回 / CTRL+F2-F5 赋槽——missiongui.cpp:2413-2434
@@ -242,9 +261,11 @@ class Game:
     requisition_points: int | None = None
     # W2 装配编辑器：屏幕状态分派（FR-4.1 L 键切换；lab 激活时战斗输入/推进挂起，
     # 战局状态不变）。
-    screen_state: str = "battle"  # "battle" | "mech_lab" | "roster" | "briefing"（2.33）
+    screen_state: str = "battle"  # "battle" | "mech_lab" | "roster" | "briefing"（2.33）| "mechlopedia"（G3）
     mech_lab: MechLabState | None = None
     pilot_panel: PilotPanelState | None = None  # W8 驾驶员面板状态（R 键惰性创建）
+    mechlopedia: MechlopediaState | None = None  # G3 机体百科状态（P 键惰性创建）
+    show_keyboard_ref: bool = False  # G3 键位帮助浮层（H 键翻转；任意键关闭）
     # 2.33 任务简报（M2）：screen_state="briefing" 时渲染三区块；RETURN/空格确认进
     # battle。briefing 态事件路由先于暂停路由（handle_event 分派顺序），空格确认与
     # 2.16 暂停互斥零串扰（批 A 结算 overlay 先例同款）。
@@ -647,6 +668,15 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         if game.pilot_panel is not None:
             handle_pilot_event(game.pilot_panel, event)
         return
+    # G3 机体百科路由（复用 roster 拦截模式）：P/ESC 退出，其余交名册状态机。
+    if game.screen_state == "mechlopedia":
+        if event.type == pygame.KEYDOWN and event.key in (MECHLOPEDIA_KEY, pygame.K_ESCAPE):
+            game.screen_state = "battle"
+            game.mechlopedia = None
+            return
+        if game.mechlopedia is not None:
+            handle_mechlopedia_event(game.mechlopedia, event)
+        return
     # 2.33 任务简报事件路由（M2）：briefing 激活时拦截全部输入，仅放行确认键
     # （RETURN/小键盘回车/空格 → 进 battle）。路由先于暂停/战斗输入，空格确认与
     # 暂停互斥（结算 overlay 先例同款；QUIT 已在最前统一处理）。
@@ -676,6 +706,10 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         _finish_selection_drag(game, _world_pos(game, event.pos))
         return
     if event.type == pygame.KEYDOWN:
+        # G3 键位帮助浮层：显示中任意键关闭（消费本次按键——先于全部键路由）。
+        if game.show_keyboard_ref:
+            game.show_keyboard_ref = False
+            return
         # T4-1：SHIFT+方向键 = rotate/tilt、+/− = zoomIn/Out（先于 2D 语义消费；
         # 无 SHIFT 方向键保持 2D 队形移动——键位共存口径）。
         shift = bool(getattr(event, "mod", 0) & pygame.KMOD_SHIFT)
@@ -690,6 +724,10 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             _toggle_mech_lab(game)  # W2 装配编辑器（FR-4.1）
         elif event.key == ROSTER_KEY:
             _toggle_pilot_panel(game)  # W8 驾驶员面板（D6，键位空闲已核）
+        elif event.key == MECHLOPEDIA_KEY:
+            _toggle_mechlopedia(game)  # G3 机体百科（P 键；roster 同款拦截路由）
+        elif event.key == KEYBOARD_REF_KEY:
+            game.show_keyboard_ref = True  # G3 键位帮助（H 键开；任意键关——见路由首分支）
         elif event.key == SAVE_KEY and not game.demo_mode:
             _quicksave(game)  # W4 存档（FR-4.1）
         elif event.key == LOAD_KEY and not game.demo_mode:
@@ -793,6 +831,18 @@ def _toggle_pilot_panel(game: Game) -> None:
     game.screen_state = "roster"
 
 
+def _toggle_mechlopedia(game: Game) -> None:
+    """G3 机体百科开关：P 键进入/退出（roster 拦截路由同款）；退出战局状态不变。
+
+    名册 = 参战单位全量（Mech/Vehicle/Turret——百科语义：敌我皆可察看）。"""
+    if game.screen_state == "mechlopedia":
+        game.screen_state = "battle"
+        game.mechlopedia = None
+        return
+    game.mechlopedia = MechlopediaState(list(game.service.mechs.values()))
+    game.screen_state = "mechlopedia"
+
+
 def _toggle_mech_lab(game: Game) -> None:
     """W2 装配编辑器开关（FR-4.1）：L 键进入/退出；退出战局状态不变。
 
@@ -855,6 +905,12 @@ def run_frame(game: Game, dt: float) -> None:
     if game.screen_state == "roster" and game.pilot_panel is not None:
         draw_pilot_panel(game.screen, game.pilot_panel)
         return
+    # G3 机体百科分支（roster 同款）：mechlopedia 激活时战斗推进挂起，仅绘制百科屏。
+    if game.screen_state == "mechlopedia" and game.mechlopedia is not None:
+        draw_mechlopedia(game.screen, game.mechlopedia)
+        pygame.display.flip()
+        game.frames += 1
+        return
     # 2.33 简报分支（M2）：briefing 激活时战斗推进挂起，仅绘制三区块（确认进 battle）。
     if game.screen_state == "briefing" and game.briefing is not None:
         draw_briefing(game.screen, game.briefing)
@@ -880,6 +936,7 @@ def run_frame(game: Game, dt: float) -> None:
             paused=True,
             time_scale=game.time_scale,
         )
+        _draw_battle_overlays(game)  # G3：编队栏 + 键位帮助（暂停观察态同绘）
         pygame.display.flip()
         game.frames += 1
         return
@@ -913,8 +970,17 @@ def run_frame(game: Game, dt: float) -> None:
         requisition_points=game.requisition_points,
         time_scale=game.time_scale,
     )
+    _draw_battle_overlays(game)  # G3：编队栏（formations 数据驱动）+ 键位帮助浮层
     pygame.display.flip()
     game.frames += 1
+
+
+def _draw_battle_overlays(game: Game) -> None:
+    """G3 战场叠加层（渲染尾、flip 前）：编队栏（有编队即绘）+ 键位帮助（H 开启）。"""
+    if game.formations:
+        draw_force_group_bar(game.screen, game.formations, game.service)
+    if game.show_keyboard_ref:
+        draw_keyboard_ref(game.screen)
 
 
 def _apply_terrain(battle_service: BattleService, terrain: str, script_elevation: ElevationGrid | None) -> None:
@@ -1073,6 +1139,27 @@ def _open_briefing(
     """2.33 开局简报（M2）：战役任务入口（数据组装见 _open_briefing_state 单一入口）。
     战斗推进在确认前挂起（run_frame briefing 分支），AI 指令同样待确认后下发。"""
     _open_briefing_state(game, mission.mission_id, mission.title, objectives, c_bills)
+
+
+def _run_options(screen: pygame.Surface, clock: pygame.time.Clock, audio: AudioBus | None) -> bool:
+    """G3 选项屏（官方 MainMenu Options 项语义）：←→ 调 Music/Betty 音量
+    （0.1 步进）→ AudioBus 即时生效 + save_volumes 落盘（prefs 官方键）。
+    ESC 返回主菜单；QUIT 返回 False（菜单层收口退出）。"""
+    state = OptionsMenuState(*load_volumes())
+    while True:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            action = handle_options_event(state, event)
+            if action == "back":
+                return True
+            if action == "changed":
+                if audio is not None:
+                    audio.set_volumes(state.music_volume, state.betty_volume)
+                save_volumes(state.music_volume, state.betty_volume)
+        draw_options_menu(screen, state)
+        pygame.display.flip()
+        clock.tick(60)
 
 
 def _run_load_screen(
@@ -1273,6 +1360,9 @@ def _run_main_menu(
                     return None
                 if action == "campaign":
                     select = MissionSelectState(mission_titles(chain.missions))
+                elif action == "options":  # G3 选项屏（官方 Options 项语义；ESC 返回菜单）
+                    if not _run_options(screen, clock, audio):
+                        return None
                 elif action == "load":
                     loaded = _load_campaign_state_from_save()
                     if loaded is not None:
