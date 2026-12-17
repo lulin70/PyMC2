@@ -128,6 +128,8 @@ class AudioBus:
         self._voices: dict[str, pygame.mixer.Sound] = {}
         self._bgm: pygame.mixer.Sound | None = None
         self._bgm_stem: str | None = None
+        self._radio: dict[str, pygame.mixer.Sound] = {}  # G1：p{N}:{event} → 已加载语音
+        self._radio_failed: set[str] = set()  # 缺档负缓存（每帧重复查找防抖）
 
     def set_asset_pack(self, pack: MC2AssetPack | None) -> None:
         """官方音效资产注入（create_game 组合根调用；就绪前注入即可生效）。"""
@@ -150,6 +152,8 @@ class AudioBus:
                 self.play_event("impact_miss", _EVENT_FALLBACK_MISS)
         elif kind == "destroy":
             self.play_event("destroy", _EVENT_FALLBACK_DESTROY)
+        elif kind == "radio":  # G1：无线电语音（per-warrior，radio.cpp messageInfo 近似）
+            self.play_radio(str(payload.get("event", "")), int(payload.get("pilot", 1)))
 
     def play_event(self, key: str, fallback_kind: str) -> None:
         """官方 key 优先播放（缺失 → 合成回退 kind；均缺失静默）。"""
@@ -160,6 +164,22 @@ class AudioBus:
             sound = self._sounds.get(fallback_kind)
         if sound is not None:
             sound.play()
+
+    def play_cinematic(self, stem: str) -> None:
+        """G2 过场音轨（Data/Sound 根层 Cinema*.wav 直源，stem lower）：单发播放。
+        缺曲/未启用/静默 → no-op（宁缺勿错——不复用他音轨）。"""
+        self._ensure_ready()
+        if not self.enabled or self.muted or self._pack is None or not stem:
+            return
+        path = self._pack.sfx_index().get(stem.lower())
+        if path is None:
+            return
+        try:
+            sound = pygame.mixer.Sound(str(path))
+        except pygame.error:
+            return
+        sound.set_volume(self.music_volume)
+        sound.play()
 
     def play(self, kind: str) -> None:
         """播放一类音效（未启用/静音/未就绪 → 静默 no-op，FR-3.3）。"""
@@ -221,6 +241,44 @@ class AudioBus:
         sound = self._voices.get(key)
         if sound is not None:
             sound.set_volume(self.betty_volume)
+            sound.play()
+
+    def play_radio(self, event: str, pilot: int) -> None:
+        """G1 无线电语音（Pilots/plt{N}_{event} 真源）：频道优先指定 pilot，
+        缺档逐频道回退（1-14 全缺静默——增强层零阻塞）。"""
+        self._ensure_ready()
+        if not self.enabled or self.muted or self._pack is None or not event:
+            return
+        key = f"p{pilot}:{event}"
+        if key not in self._radio and key not in self._radio_failed:
+            path = self._pack.pilots_index().get(key)
+            if path is None:
+                self._radio_failed.add(key)
+            else:
+                try:
+                    self._radio[key] = pygame.mixer.Sound(file=str(path))
+                except Exception:  # noqa: BLE001 - 损坏 wav 负缓存
+                    self._radio_failed.add(key)
+        sound = self._radio.get(key)
+        if sound is None:
+            # 指定频道缺档 → 逐频道回退（其他驾驶员代播——官方 radio 槽位近似）
+            for num in range(1, 15):
+                fallback_key = f"p{num}:{event}"
+                if fallback_key in self._radio_failed:
+                    continue
+                if fallback_key not in self._radio:
+                    path = self._pack.pilots_index().get(fallback_key)
+                    if path is None:
+                        self._radio_failed.add(fallback_key)
+                        continue
+                    try:
+                        self._radio[fallback_key] = pygame.mixer.Sound(file=str(path))
+                    except Exception:  # noqa: BLE001
+                        self._radio_failed.add(fallback_key)
+                        continue
+                sound = self._radio[fallback_key]
+                break
+        if sound is not None:
             sound.play()
 
     def _ensure_ready(self) -> None:

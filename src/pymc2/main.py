@@ -55,6 +55,13 @@ from pymc2.infrastructure.prefs import load_camera_views, load_volumes, save_cam
 from pymc2.presentation.audio import AudioBus
 from pymc2.presentation.briefing import BriefingData, build_briefing_data, draw_briefing, is_confirm_key
 from pymc2.presentation.camera_ctl import CameraController
+from pymc2.presentation.load_screen import (
+    LOAD_SCREEN_MIN_S,
+    IntroScreenState,
+    LoadScreenState,
+    draw_intro_screen,
+    draw_load_screen,
+)
 from pymc2.presentation.main_menu import (
     MainMenuState,
     MissionSelectState,
@@ -435,6 +442,9 @@ def _issue_context_order(game: Game, world: tuple[float, float]) -> None:
     if not unit_ids:
         return
     tile = (int(world[0]) // TILE_SIZE_PX, int(world[1]) // TILE_SIZE_PX)
+    # G1 无线电（radio.cpp 语义）：玩家移动指令 → 首选单位 acknowledge 语音
+    # （经 systems.radio_events → tick 尾 combat_hook("radio") → AudioBus）。
+    game.service.systems.call_radio("acknowledge", unit_ids[0])
     _dispatch_or_buffer(
         game,
         TacticalOrder(
@@ -492,6 +502,7 @@ def _dispatch_formation_move(
     dy: int,
     *,
     sink: Callable[[TacticalOrder], None] | None = None,
+    radio_hook: Callable[[str], None] | None = None,  # G1：段首 acknowledge 注入（None = 测试直调静默）
 ) -> int:
     """键盘移动：选中组沿方向移动 KEYBOARD_MOVE_TILES 格（编队平行偏移）。
 
@@ -505,6 +516,7 @@ def _dispatch_formation_move(
     mechs = [m for m in candidates if m is not None and m.alive]
     if not mechs:
         return 0
+    first_moved: str | None = None  # G1 无线电：段首 acknowledge 频道来源
     perp_x, perp_y = dy, -dx  # 移动方向旋转 -90°：横向错开方向
     offsets = [0]
     for k in range(1, len(mechs)):
@@ -529,9 +541,14 @@ def _dispatch_formation_move(
         )
         if sink is None:
             dispatcher.dispatch(order, service)
+            if first_moved is None:
+                first_moved = mech.id
         else:
             sink(order)
         dispatched += 1
+    if dispatched and sink is None and first_moved is not None and radio_hook is not None:
+        # G1 无线电：键盘移动指令段首 acknowledge（一次每按键段——非逐单位轰炸）。
+        radio_hook(first_moved)
     return dispatched
 
 
@@ -703,9 +720,22 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             dx, dy = MOVE_KEY_DIRECTIONS[event.key]
             if game.paused:
                 # 2.16：暂停期键盘移动同样入缓冲（sink 收集，恢复逐帧出队）。
-                _dispatch_formation_move(game.service, game.dispatcher, dx, dy, sink=game.command_buffer.append)
+                _dispatch_formation_move(
+                    game.service,
+                    game.dispatcher,
+                    dx,
+                    dy,
+                    sink=game.command_buffer.append,
+                    radio_hook=lambda uid: game.service.systems.call_radio("acknowledge", uid),
+                )
             else:
-                _dispatch_formation_move(game.service, game.dispatcher, dx, dy)
+                _dispatch_formation_move(
+                    game.service,
+                    game.dispatcher,
+                    dx,
+                    dy,
+                    radio_hook=lambda uid: game.service.systems.call_radio("acknowledge", uid),
+                )
 
 
 def _shift_time_scale(game: Game, direction: int) -> None:
@@ -799,7 +829,13 @@ def _poll_held_move(game: Game) -> None:
     pressed = pygame.key.get_pressed()
     for key, (dx, dy) in MOVE_KEY_DIRECTIONS.items():
         if pressed[key]:
-            _dispatch_formation_move(game.service, game.dispatcher, dx, dy)
+            _dispatch_formation_move(
+                game.service,
+                game.dispatcher,
+                dx,
+                dy,
+                radio_hook=lambda uid: game.service.systems.call_radio("acknowledge", uid),
+            )
             return
 
 
@@ -1039,6 +1075,49 @@ def _open_briefing(
     _open_briefing_state(game, mission.mission_id, mission.title, objectives, c_bills)
 
 
+def _run_load_screen(
+    screen: pygame.Surface,
+    clock: pygame.time.Clock,
+    title: str,
+    *,
+    duration_s: float = LOAD_SCREEN_MIN_S,
+) -> bool:
+    """G2 载入屏（LoadScreen 官方语义）：任务确认 → 战场载入前 ≥1.2s 进度步进；
+    任意键/点击可跳过。独立事件循环（_show_settlement 先例——存量路由零扰动）。
+    返回 False = QUIT（调用方收口退出）。"""
+    state = LoadScreenState(title, duration_s)
+    while not state.done:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                state.skip()  # 可跳过（官方载入等待的用户主动语义）
+        state.update(1 / 60)
+        draw_load_screen(screen, state)
+        pygame.display.flip()
+        clock.tick(60)
+    return True
+
+
+def _run_intro(screen: pygame.Surface, clock: pygame.time.Clock, audio: AudioBus | None) -> bool:
+    """G2 开场叙事屏（新战役首关前）：Cinema1.wav 音轨 + 程序化标题卡
+    （Movies 实测无 bik——挂起留痕）；任意键/点击可跳过。返回 False = QUIT。"""
+    if audio is not None:
+        audio.play_cinematic("cinema1")  # 官方过场音轨（Data/Sound 直源；缺曲静默）
+    state = IntroScreenState()
+    while not state.done:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
+                state.skip()  # 可跳过（官方过场 cinematic skip 语义）
+        state.update(1 / 60)
+        draw_intro_screen(screen, state)
+        pygame.display.flip()
+        clock.tick(60)
+    return True
+
+
 def _show_settlement(
     game: Game,
     title: str,
@@ -1166,13 +1245,19 @@ def _load_campaign_state_from_save() -> CampaignState | None:
     return CampaignState.from_dict(save.campaign)
 
 
-def _run_main_menu(screen: pygame.Surface, clock: pygame.time.Clock, chain: MissionChain) -> CampaignState | None:
+def _run_main_menu(
+    screen: pygame.Surface,
+    clock: pygame.time.Clock,
+    chain: MissionChain,
+    audio: AudioBus | None = None,  # G2：开场叙事 Cinema1.wav（None = 静默叙事卡）
+) -> CampaignState | None:
     """F-A 主菜单（MainMenu→MissionSelection 官方语义 MVP）：独立事件循环
     （_show_settlement 先例——handle_event/run_frame 存量路由零扰动）。
 
     新战役 → 任务选择（战役链任务列表，选中 i → state.mission_index = i，战役
-    循环从该关起跑）；读档 → 战役指针恢复（失败打印并留在菜单）；退出/QUIT →
-    None。返回继续战役用的 CampaignState。"""
+    循环从该关起跑；选中首关 → 开场叙事屏 Cinema1.wav+标题卡——G2）；读档 →
+    战役指针恢复（失败打印并留在菜单）；退出/QUIT → None。返回继续战役用的
+    CampaignState。"""
     menu = MainMenuState()
     select: MissionSelectState | None = None
     while True:
@@ -1202,6 +1287,8 @@ def _run_main_menu(screen: pygame.Surface, clock: pygame.time.Clock, chain: Miss
                     continue
                 state = start_campaign()
                 state.mission_index = picked  # 官方 MissionSelection 语义：选中即起跑关
+                if picked == 0 and not _run_intro(screen, clock, audio):  # G2：新战役首关前开场叙事
+                    return None
                 return state
 
 
@@ -1226,7 +1313,9 @@ def main(argv: Sequence[str] = ()) -> int:
         # F-A 战役菜单（交互模式；--demo 双侧 AI 无人交互直进跳过）：主菜单 →
         # 新战役（任务选择）/ 读档 / 退出——返回继续战役用的 CampaignState。
         if not args.demo:
-            menu_state = _run_main_menu(screen, clock, chain)
+            menu_audio = AudioBus()
+            menu_audio.set_asset_pack(asset_pack)  # G2：开场叙事 Cinema1.wav 官方直源
+            menu_state = _run_main_menu(screen, clock, chain, audio=menu_audio)
             if menu_state is None:
                 return 0
             state = menu_state
@@ -1243,6 +1332,10 @@ def main(argv: Sequence[str] = ()) -> int:
                 retries = 0  # 换关重置重试计数
             roster_ids = " ".join(m.id for m in state.roster) or "无"
             print(f"== 任务开始 {mission.mission_id}: {mission.title}（名册 {roster_ids}）==")
+            if not args.demo and not _run_load_screen(  # G2 载入屏：任务确认 → 战场载入前（官方 LoadScreen 语义）
+                screen, clock, f"{mission.mission_id} {mission.title}"
+            ):
+                return 0
             battle = chain.start_mission(state)
             # 2.23 道路加速：默认地图道路十字（row10/col25）由组合根注入（判定规则
             # 统一 terrain_rules.is_road_tile；直构战局/测试缺省 None 零改动）。
