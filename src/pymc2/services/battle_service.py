@@ -401,7 +401,7 @@ class BattleService:
             mech.move_target = None
         return True
 
-    def fire_at(self, attacker_id: str, target_id: str) -> bool:
+    def fire_at(self, attacker_id: str, target_id: str, aim_location: MechLocation | None = None) -> bool:
         """直射开火：校验存活/火力姿态/强制关机/武器可用/冷却/射程/视线后判定命中。
 
         P1-B 视线复验（全路径击发咽喉）：视线被挡 → 不发射（无弹丸/无产热/不记技能/
@@ -410,6 +410,9 @@ class BattleService:
         —— BALLISTIC 缺省路径输出与存量逐字节一致）。
         T-B D6 跳跃互斥：起跳/滞空/落地三态期拒绝开火（指令路由互斥——零弹丸/零产热/
         零冷却写入，拒绝惯例与 move_mech 跳跃期一致）。
+        H2 部位瞄准（missiongui.cpp aimLeg/aimArm/aimHead 语义直源）：aim_location
+        给定 → 命中部位在开火瞬间锁定为瞄准部位（覆盖随机判定——原版部位随弹丸携带
+        同构；legs=双腿组取单侧 LL、arms=双臂组取单侧 RA，单弹丸部位近似留痕）。
         """
         attacker = self.mechs.get(attacker_id)
         target = self.mechs.get(target_id)
@@ -451,7 +454,12 @@ class BattleService:
         # 切换后多武器各实例独立 CD（FR-5.3 / 2.1 残留核销）。
         attacker.weapon = weapon
         # P2 武器三分类：BALLISTIC/ENERGY 单发，MISSILE 三发齐射（service 不感知剖面）。
-        self.projectiles.extend(build_projectiles(attacker, target, result, self._rng, self.projectile_speed_px_s))
+        # H2 部位瞄准：aim_location 给定 → 全部弹丸部位锁定为瞄准部位（覆盖随机判定）。
+        aimed = build_projectiles(attacker, target, result, self._rng, self.projectile_speed_px_s)
+        if aim_location is not None:
+            for projectile in aimed:
+                projectile.location = aim_location
+        self.projectiles.extend(aimed)
         attacker.weapon.cd_remaining = attacker.weapon.cooldown_s
         attacker.heat.add_heat(attacker.weapon.heat_per_shot)
         # W7 D5：fire 事件（弹丸入列后单点发出，起点/武器随载荷）。

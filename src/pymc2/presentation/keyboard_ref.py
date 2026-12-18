@@ -15,9 +15,10 @@ _TITLE_COLOR = (230, 220, 180)
 _KEY_COLOR = (150, 200, 240)
 _TEXT_COLOR = (210, 214, 222)
 
-# 键位表（与 main.py 常量同步——KEYBOARD_REF_LINES 单一来源留痕）。
+# 键位表（与 main.py 常量同步——KEYBOARD_REF_LINES 单一来源留痕；ALT 组 = 原版
+# commands 表 missiongui.cpp:197-290 语义 + Mac 键盘 Option 前缀重排，裁决 2026-12-18）。
 KEYBOARD_REF_LINES: tuple[tuple[str, str], ...] = (
-    ("左键拖拽 / 右键", "框选 / 上下文指令"),
+    ("左键拖拽 / 右键", "框选 / 上下文指令（touchpad 双指点按=右键）"),
     ("方向键 / WASD", "编队移动（长按连续）"),
     ("F / Q", "火力姿态 / 托管开关"),
     ("J / SPACE", "跳跃 / 暂停"),
@@ -25,6 +26,9 @@ KEYBOARD_REF_LINES: tuple[tuple[str, str], ...] = (
     ("O / I", "快存 / 快读"),
     ("R / P / M", "驾驶员面板 / 机体百科 / 静音"),
     ("CTRL+1-9 / 1-9", "创建编队 / 召回编队"),
+    ("ALT+S/M/L/A/D", "攻击模式：短/中/远程/能量/默认（原版 S/M/L/A/D）"),
+    ("ALT+2 / 5 / 8", "部位瞄准：腿 / 臂 / 头（原版小键盘 2/5/8）"),
+    ("ALT+U", "空袭：右键选弹着区（原版小键盘 *）"),
     ("F2-F5 / CTRL+F2-F5", "相机视图召回 / 赋槽（true3d）"),
     ("H", "本帮助（任意键关闭）"),
 )

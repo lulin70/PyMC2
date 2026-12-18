@@ -161,7 +161,7 @@ class OrderDispatcher:
             return False
         executed = False
         for uid in order.unit_ids:
-            if battle.fire_at(uid, order.target_unit_id):
+            if battle.fire_at(uid, order.target_unit_id, aim_location=order.aim_location):  # H2 部位瞄准透传
                 attacker = battle.get(uid)
                 if attacker is not None:
                     attacker.attack_target_id = order.target_unit_id

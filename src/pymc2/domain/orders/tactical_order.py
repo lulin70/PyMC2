@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from pymc2.domain.entities.mech_chassis import MechLocation
+
 
 class OrderOrigin(Enum):
     """指令来源三分类（MC2：玩家指令 / AI 指挥官 / 单位自主行为）。"""
@@ -47,6 +49,7 @@ class TacticalOrder:
     target_tile: tuple[int, int] | None
     target_unit_id: str | None
     issued_tick: int = 0
+    aim_location: Any | None = None  # H2 部位瞄准（官方 attackParams.aimLocation 同构；MechLocation）
 
     def __post_init__(self) -> None:
         if not self.unit_ids:
@@ -64,6 +67,7 @@ class TacticalOrder:
             "origin": self.origin.value,
             "target_tile": list(self.target_tile) if self.target_tile is not None else None,
             "target_unit_id": self.target_unit_id,
+            "aim_location": self.aim_location.value if self.aim_location is not None else None,
             "issued_tick": self.issued_tick,
         }
 
@@ -72,11 +76,14 @@ class TacticalOrder:
         """从 to_dict 产物还原指令（与原对象按值相等）。"""
         raw_tile = data.get("target_tile")
         target_tile = (int(raw_tile[0]), int(raw_tile[1])) if raw_tile is not None else None
+        raw_aim = data.get("aim_location")  # H2 部位瞄准（ MechLocation 值字符串还原）
+        aim = MechLocation(raw_aim) if raw_aim else None
         return cls(
             order_type=OrderType(data["order_type"]),
             unit_ids=tuple(data["unit_ids"]),
             origin=OrderOrigin(data["origin"]),
             target_tile=target_tile,
             target_unit_id=data.get("target_unit_id"),
+            aim_location=aim,
             issued_tick=int(data.get("issued_tick", 0)),
         )

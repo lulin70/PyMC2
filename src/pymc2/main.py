@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import random
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -39,7 +40,9 @@ import pygame
 
 from pymc2.domain.elevation import ElevationGrid, MutableElevationGrid, generate_hills
 from pymc2.domain.entities.mech import MAP_TILES, TILE_SIZE_PX, Faction, FireMode, Mech
+from pymc2.domain.entities.mech_chassis import MechLocation
 from pymc2.domain.loadout import LoadoutConfig
+from pymc2.domain.mission_systems import ArtilleryStrike
 from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType, TacticalOrder
 from pymc2.domain.save_game import build_save, restore_battle
 from pymc2.domain.scripting.mission_script import (
@@ -122,6 +125,42 @@ JUMP_KEY = pygame.K_j  # 2.29 JumpJet（原版按钮 ID=4 语义；键位空闲�
 TIME_SCALE_DOWN_KEY = pygame.K_LEFTBRACKET
 TIME_SCALE_UP_KEY = pygame.K_RIGHTBRACKET
 TIME_SCALES = (0.25, 0.5, 1.0, 2.0, 4.0)
+
+# H2 攻击模式键组（原版 commands 表 missiongui.cpp:198-209 直源；Mac 键盘裁决
+# 2026-12-18：WASD/方向键移动保留（用户反馈 touchpad 移动不便）→ 原版攻击模式
+# 组加 Option(ALT) 前缀重排——原版语义全保留 + 前缀留痕；全表进 H 帮助浮层）。
+ATTACK_MODE_KEYS: dict[int, str] = {
+    pygame.K_s: "short",  # 原版 KEY_S 短程攻击（mState_SHRTRNG_ATTACK）
+    pygame.K_m: "medium",  # 原版 KEY_M 中程攻击
+    pygame.K_l: "long",  # 原版 KEY_L 远程攻击
+    pygame.K_a: "energy",  # 原版 KEY_A 能量武器
+    pygame.K_d: "default",  # 原版 KEY_D 默认攻击
+}
+ATTACK_MODE_RANGE_FACTOR: dict[str, float] = {
+    "short": 1 / 3,  # 射程三档上界（原版 S/M/L 射程层语义的同构近似）
+    "medium": 2 / 3,
+    "long": 1.0,
+}
+ATTACK_MODE_LABELS: dict[str, str] = {
+    "short": "短程攻击",
+    "medium": "中程攻击",
+    "long": "远程攻击",
+    "energy": "能量武器",
+    "default": "默认攻击",
+}
+# H2 部位瞄准（原版小键盘 2/5/8 = 腿/臂/头，missiongui.cpp:219-221 aimLeg/aimArm/
+# aimHead；Mac 无小键盘 → ALT+2/5/8 重排；legs/arms 双侧组取单侧单弹丸近似）。
+AIM_MODE_KEYS: dict[int, MechLocation] = {
+    pygame.K_2: MechLocation.LL,
+    pygame.K_5: MechLocation.RA,
+    pygame.K_8: MechLocation.HEAD,
+}
+AIM_MODE_LABELS: dict[MechLocation, str] = {
+    MechLocation.LL: "腿部",
+    MechLocation.RA: "手臂",
+    MechLocation.HEAD: "头部",
+}
+AIRSTRIKE_KEY = pygame.K_u  # H2 空袭（原版小键盘 * sendAirstrike，missiongui.cpp:268；Mac 无小键盘重排）
 FORMATION_KEY_FIRST = pygame.K_1  # 2.14 编队：K_1..K_9（Ctrl+数字创建 / 裸数字召回；现无 K_1-9 绑定）
 FORMATION_KEY_LAST = pygame.K_9
 FORMATION_INDEX_FIRST = 1
@@ -266,6 +305,10 @@ class Game:
     pilot_panel: PilotPanelState | None = None  # W8 驾驶员面板状态（R 键惰性创建）
     mechlopedia: MechlopediaState | None = None  # G3 机体百科状态（P 键惰性创建）
     show_keyboard_ref: bool = False  # G3 键位帮助浮层（H 键翻转；任意键关闭）
+    # H2 攻击模式/瞄准/空袭状态（原版 mState_* 语义：按键选择状态 → 下一步点击执行）。
+    attack_mode: str | None = None  # "short"/"medium"/"long"/"energy"/"default"（ALT+S/M/L/A/D）
+    aim_mode: MechLocation | None = None  # 部位瞄准（ALT+2/5/8；下次攻击生效一次）
+    airstrike_mode: bool = False  # 空袭区域选择（ALT+U；右键地面落弹）
     # 2.33 任务简报（M2）：screen_state="briefing" 时渲染三区块；RETURN/空格确认进
     # battle。briefing 态事件路由先于暂停路由（handle_event 分派顺序），空格确认与
     # 2.16 暂停互斥零串扰（批 A 结算 overlay 先例同款）。
@@ -439,6 +482,82 @@ def _dispatch_or_buffer(game: Game, order: TacticalOrder) -> bool:
         game.command_buffer.append(order)
         return True
     return game.dispatcher.dispatch(order, game.service)
+
+
+def _handle_right_click(game: Game, world: tuple[float, float]) -> None:
+    """H2 右键模式路由（原版 mState_* 语义：按键选状态 → 右键执行）：空袭区域 >
+    攻击模式/部位瞄准 > 默认移动（存量语义——无模式时右键保持纯移动，用户反馈
+    「开火自动」不变）。"""
+    if game.airstrike_mode:
+        game.airstrike_mode = False
+        # 空袭（原版 sendAirstrike 同构近似）：G1 炮击系统直引——弹着/FX/音频走
+        # 既有 impact 钩（非孤儿）；seed 随机散布（脚本动作显式 seed 语义互补）。
+        game.service.systems.strikes.append(ArtilleryStrike(target=world, seed=random.randrange(2**31)))
+        return
+    if game.attack_mode is not None or game.aim_mode is not None:
+        _issue_mode_attack(game, world)
+        return
+    _issue_context_order(game, world)
+
+
+def _mode_distance_ok(mode: str, distance: float, weapon_range_px: float) -> bool:
+    """H2 攻击模式射程层校验（原版 S/M/L 射程层语义同构近似）：short/medium
+    按 1/3、2/3 上界钳制；long 全射程；default/energy 不校验距离。"""
+    factor = ATTACK_MODE_RANGE_FACTOR.get(mode)
+    if factor is None:
+        return True
+    return distance <= weapon_range_px * factor
+
+
+def _enemy_at(game: Game, world: tuple[float, float]) -> str | None:
+    """点击拾取敌单位（32px 内最近存活——右键目标语义与框选/选中口径互补）。"""
+    best: tuple[float, str] | None = None
+    for unit in game.service.mechs.values():
+        if not unit.alive or unit.faction is Faction.PLAYER:
+            continue
+        distance = math.hypot(unit.x - world[0], unit.y - world[1])
+        if distance <= 32.0 and (best is None or distance < best[0]):
+            best = (distance, unit.id)
+    return best[1] if best is not None else None
+
+
+def _issue_mode_attack(game: Game, world: tuple[float, float]) -> None:
+    """H2 攻击模式/部位瞄准执行（原版 TACTICAL_ORDER_ATTACK_OBJECT + attackParams
+    同构）：点击敌单位 → 逐选中单位校验射程层/能量武器 → ATTACK_OBJECT 下发
+    （aim_location 随指令携带——dispatcher 透传 fire_at；暂停期入 2.16 缓冲）。
+    校验不符 → 模式保持 + 语音 ack 静默（原版 mState 等待目标选择语义）。"""
+    target_id = _enemy_at(game, world)
+    if target_id is None:
+        return  # 无目标：模式保持（原版 mState 等待点击目标）
+    target = game.service.get(target_id)
+    mode = game.attack_mode
+    unit_ids: list[str] = []
+    for uid in game.service.selected_ids:
+        attacker = game.service.get(uid)
+        if attacker is None or not attacker.alive or target is None:
+            continue
+        distance = math.hypot(target.x - attacker.x, target.y - attacker.y)
+        if not _mode_distance_ok(mode or "default", distance, attacker.weapon.range_px):
+            continue  # 射程层不符（如短程模式下远距目标）——原版射程层语义
+        if mode == "energy" and attacker.weapon.heat_per_shot <= 0:
+            continue  # 能量武器模式：非能量武器机甲不参与（heat 直源语义）
+        unit_ids.append(uid)
+    if not unit_ids:
+        return  # 全体不符：模式保持
+    game.service.systems.call_radio("acknowledge", unit_ids[0])
+    _dispatch_or_buffer(
+        game,
+        TacticalOrder(
+            order_type=OrderType.ATTACK_OBJECT,
+            unit_ids=tuple(unit_ids),
+            origin=OrderOrigin.PLAYER,
+            target_tile=None,
+            target_unit_id=target_id,
+            aim_location=game.aim_mode,
+        ),
+    )
+    game.attack_mode = None  # 一次指令段收口（原版 mState 单次消费语义）
+    game.aim_mode = None
 
 
 def _issue_jump_order(game: Game) -> None:
@@ -700,7 +819,7 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             game.drag_start = _world_pos(game, event.pos)
             game.drag_current = game.drag_start
         elif event.button == 3:
-            _issue_context_order(game, _world_pos(game, event.pos))
+            _handle_right_click(game, _world_pos(game, event.pos))
         return
     if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
         _finish_selection_drag(game, _world_pos(game, event.pos))
@@ -710,6 +829,33 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         if game.show_keyboard_ref:
             game.show_keyboard_ref = False
             return
+        if event.key == pygame.K_ESCAPE and (
+            game.attack_mode is not None or game.aim_mode is not None or game.airstrike_mode
+        ):
+            # H2：ESC 清攻击/瞄准/空袭模式（原版 mState 取消语义近似）；无模式时
+            # ESC 保持存量行为（战斗态无绑定——落入后续分支）。
+            game.attack_mode = None
+            game.aim_mode = None
+            game.airstrike_mode = False
+            return
+        # H2 攻击模式键组（原版 commands 表直源 + Option 前缀重排——Mac 裁决留痕）。
+        # 攻击模式（射控层）与部位瞄准（部位层）正交共存（原版 attackParams 同构）；
+        # 空袭为独立目标层（右键单动作）→ 激活时清另两态。
+        # mod 容错读取（测试构造 KEYDOWN 常不带 mod 属性——存档先例 _camera_view_num 同款）。
+        if getattr(event, "mod", 0) & pygame.KMOD_ALT:
+            if event.key in ATTACK_MODE_KEYS:
+                mode = ATTACK_MODE_KEYS[event.key]
+                game.attack_mode = None if game.attack_mode == mode else mode  # 再按同键取消
+                return
+            if event.key in AIM_MODE_KEYS:
+                aim = AIM_MODE_KEYS[event.key]
+                game.aim_mode = None if game.aim_mode is aim else aim
+                return
+            if event.key == AIRSTRIKE_KEY:
+                game.airstrike_mode = not game.airstrike_mode
+                game.attack_mode = None
+                game.aim_mode = None
+                return
         # T4-1：SHIFT+方向键 = rotate/tilt、+/− = zoomIn/Out（先于 2D 语义消费；
         # 无 SHIFT 方向键保持 2D 队形移动——键位共存口径）。
         shift = bool(getattr(event, "mod", 0) & pygame.KMOD_SHIFT)
@@ -976,11 +1122,33 @@ def run_frame(game: Game, dt: float) -> None:
 
 
 def _draw_battle_overlays(game: Game) -> None:
-    """G3 战场叠加层（渲染尾、flip 前）：编队栏（有编队即绘）+ 键位帮助（H 开启）。"""
+    """G3 战场叠加层（渲染尾、flip 前）：编队栏（有编队即绘）+ 键位帮助（H 开启）+ H2 模式提示。"""
     if game.formations:
         draw_force_group_bar(game.screen, game.formations, game.service)
     if game.show_keyboard_ref:
         draw_keyboard_ref(game.screen)
+    _draw_mode_hint(game)
+
+
+_HUD_CJK_FONTS = "PingFang SC, Hiragino Sans GB, STHeiti, Microsoft YaHei, Noto Sans CJK SC, WenQuanYi Micro Hei"
+_HINT_COLOR = (255, 210, 80)
+
+
+def _draw_mode_hint(game: Game) -> None:
+    """H2 模式激活提示（原版 mState 光标提示语义近似）：顶栏中心黄字单行。"""
+    parts: list[str] = []
+    if game.attack_mode is not None:
+        parts.append(f"攻击模式：{ATTACK_MODE_LABELS[game.attack_mode]}（右键目标 · ESC 取消）")
+    if game.aim_mode is not None:
+        parts.append(f"部位瞄准：{AIM_MODE_LABELS[game.aim_mode]}（下次右键攻击生效）")
+    if game.airstrike_mode:
+        parts.append("空袭：右键选择弹着区（ESC 取消）")
+    if not parts:
+        return
+    font = pygame.font.SysFont(_HUD_CJK_FONTS, 18, bold=True)
+    hint = font.render("  |  ".join(parts), True, _HINT_COLOR)
+    surface = game.screen
+    surface.blit(hint, hint.get_rect(midtop=(surface.get_width() // 2, 8)))
 
 
 def _apply_terrain(battle_service: BattleService, terrain: str, script_elevation: ElevationGrid | None) -> None:
