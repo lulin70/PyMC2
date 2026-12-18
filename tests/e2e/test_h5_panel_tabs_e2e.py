@@ -61,7 +61,8 @@ def test_tab_highlight_with_assets(game: main_module.Game) -> None:
     from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
 
     root = default_pack_root()
-    assert root is not None
+    if root is None:
+        pytest.skip("无真实 MC2 资产环境（CI 跳过；本地全量取证）")
     game.renderer = main_module.Renderer(
         game.screen,
         asset_pack=MC2AssetPack.load(root),
