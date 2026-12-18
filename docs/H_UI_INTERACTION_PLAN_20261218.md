@@ -59,7 +59,7 @@
 | -- | -- | -- |
 | H2 | 完成（unit 9 + e2e 3 + uat_h2 3 张目检过；sensor strike 挪 H3——视野系统改造单独做透） | 见 §5 |
 | H3 | 完成（unit 21 + e2e 5 旅程 + uat_h3 5 张目检过：停机/弹射 Fall 残骸/占领驻留/传感器 blip/撤离离场） | 见 §5 |
-| H4 | 待实现 | — |
+| H4 | 完成（unit 15 + e2e 2 旅程 + uat_h4 3 张目检过：残骸回收 RP 入账/维修站驻留修满） | 见 §5 |
 | H1 | 待实现 | — |
 | H5 | 待实现 | — |
 | H6 | 待实现 | — |
@@ -80,3 +80,11 @@
   8s 脉冲 + 渲染层黄点 blip——blip.tga 直引挪 H1）+ 跑/走档（SHIFT+SPACE，
   dt_sim×1.5）；OrderType 扩 5 枚举 + dispatcher 5 case + Unit 协议扩 3 字段
   （Vehicle/Turret 恒 False 缺省）；键位浮层 18 行 + 指南 §3 同步。
+* 2026-12-18 H4 收口：右键后勤（tacordr.h TACTICAL_ORDER_RECOVER/GETFIXED 直源
+  warrior.cpp orderRecover/orderGetFixed）——右键残骸 → 单位进驻 → 残骸回收离场 +
+  object_recovered 事件（RP 按完好度即时入账，main 层 combat_hook 消费，与战后
+  SalvageService.salvage_value 同式）+ 右键维修站（BattleObject.refit）→ 驻留
+  恒速恢复 hull（REPAIR_HULL_PER_S=6，MechChassis.repair_hull 按出厂快照先装甲后
+  结构，摧毁部位不修——官方 mechBay 载具 bay 挪后续波留痕）；OrderType 扩 2 枚举
+  + dispatcher 2 case；键位浮层 19 行 + 指南 §3 同步；测试隔离：其他友军远置防
+  占位阻挡（px-02 默认站位 = 维修站选址冲突）。

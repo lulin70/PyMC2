@@ -113,7 +113,7 @@ class TestMechlopediaState:
 
 class TestKeyboardRefAndForceBar:
     def test_keyboard_ref_lines_and_draw(self, screen: pygame.Surface) -> None:
-        assert len(KEYBOARD_REF_LINES) == 18  # H2 三行 + H3 五行（跑走/停启机/弹射/传感器/撤离）
+        assert len(KEYBOARD_REF_LINES) == 19  # H2 三行 + H3 五行 + H4 右键后勤一行
         draw_keyboard_ref(screen)
         colors = {screen.get_at((x, y))[:3] for x in range(0, 400, 8) for y in range(0, 300, 8)}
         assert len(colors) > 4

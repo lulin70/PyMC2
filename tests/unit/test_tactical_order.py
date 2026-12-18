@@ -25,6 +25,9 @@ class TestEnums:
             "EJECT",
             "POWER_DOWN",
             "POWER_UP",
+            # H4 右键后勤（tacordr.h TACTICAL_ORDER_RECOVER/GETFIXED 直源）
+            "RECOVER",
+            "GETFIXED",
         }
 
     def test_three_origins(self) -> None:

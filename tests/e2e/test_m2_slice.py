@@ -121,12 +121,12 @@ def test_m2_full_chain_box_select_group_move_fire_mode_and_attack(game: main_mod
     assert player_a.fire_mode is FireMode.FREE
     assert player_b.fire_mode is FireMode.FREE
 
-    # --- 步骤 4：右键敌方机甲（已被自动交战击毁）→ MOVE_TO_POINT（新语义：右键不再攻击）---
+    # --- 步骤 4：右键敌方残骸（已被自动交战击毁）→ RECOVER（H4 后勤语义：残骸右键 = 打捞）---
     post_mouse_down(592, 336, button=3)
     post_mouse_up(592, 336, button=3)
     main_module.run_frame(game, 1 / 60)
-    assert player_a.move_target == (592.0, 336.0)  # tile(18,10) 中心
-    assert player_b.move_target == (592.0, 336.0)
+    assert any(o.origin is OrderOrigin.PLAYER and o.order_type is OrderType.RECOVER for o in game.dispatcher.order_log)
+    assert player_a.move_target == (592.0, 336.0)  # 首选中单位进驻残骸 tile(18,10) 中心
     assert not any(
         o.origin is OrderOrigin.PLAYER and o.order_type is OrderType.ATTACK_OBJECT for o in game.dispatcher.order_log
     )

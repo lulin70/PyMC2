@@ -127,6 +127,10 @@ class MechChassis:
     def __init__(self, parts: dict[MechLocation, BodyPart]) -> None:
         self.parts: dict[MechLocation, BodyPart] = parts
         self.slots: dict[MechLocation, list[Weapon]] = {location: [] for location in MechLocation}
+        # H4 维修上限快照（出厂态——repair_hull 恢复目标；damage 不回写快照）
+        self._part_maxima: dict[MechLocation, tuple[float, float]] = {
+            location: (part.armor, part.structure) for location, part in parts.items()
+        }
 
     @classmethod
     def from_total(cls, total: int) -> MechChassis:
@@ -187,6 +191,32 @@ class MechChassis:
         for part in self.parts.values():
             part.armor = max(0.0, part.armor * scale)
             part.structure = max(0.0, part.structure * scale)
+
+    def repair_hull(self, amount: float) -> float:
+        """H4 维修恢复（TACTICAL_ORDER_GETFIXED 同构近似）：按出厂快照上限逐部位
+        先装甲后结构恢复，返回实际消耗量（修满/摧毁部位跳过——官方 mechBay 全修
+        的 MVP 简化留痕）。"""
+        remaining = max(0.0, amount)
+        used = 0.0
+        for location, part in self.parts.items():
+            if remaining <= 0.0:
+                break
+            if part.destroyed:
+                continue
+            max_armor, max_structure = self._part_maxima[location]
+            if part.armor < max_armor:
+                add = min(max_armor - part.armor, remaining)
+                part.armor += add
+                remaining -= add
+                used += add
+            if remaining <= 0.0:
+                break
+            if part.structure < max_structure:
+                add = min(max_structure - part.structure, remaining)
+                part.structure += add
+                remaining -= add
+                used += add
+        return used
 
     def mount_weapon(self, weapon: Weapon) -> None:
         """把武器登记到其挂载部位的武器槽。"""

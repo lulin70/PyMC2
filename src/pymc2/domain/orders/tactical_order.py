@@ -25,7 +25,8 @@ class OrderOrigin(Enum):
 
 class OrderType(Enum):
     """战术指令类型（tacordr.h TACTICAL_ORDER_* 直源：H3 补全官方指令集——
-    CAPTURE/WITHDRAW/EJECT/POWER_DOWN/POWER_UP；STOP/GUARD/ATTACK 既有）。"""
+    CAPTURE/WITHDRAW/EJECT/POWER_DOWN/POWER_UP；H4 补 RECOVER/GETFIXED；
+    STOP/GUARD/ATTACK 既有）。"""
 
     MOVE_TO_POINT = "move_to_point"
     ATTACK_OBJECT = "attack_object"
@@ -39,10 +40,12 @@ class OrderType(Enum):
     EJECT = "eject"
     POWER_DOWN = "power_down"
     POWER_UP = "power_up"
+    RECOVER = "recover"
+    GETFIXED = "getfixed"
 
 
-_NEEDS_TARGET_TILE = frozenset({OrderType.MOVE_TO_POINT})
-_NEEDS_TARGET_UNIT = frozenset({OrderType.ATTACK_OBJECT})
+_NEEDS_TARGET_TILE = frozenset({OrderType.MOVE_TO_POINT, OrderType.GETFIXED})
+_NEEDS_TARGET_UNIT = frozenset({OrderType.ATTACK_OBJECT, OrderType.RECOVER})
 
 
 @dataclass(frozen=True)

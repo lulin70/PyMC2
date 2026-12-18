@@ -150,6 +150,15 @@ class OrderDispatcher:
                 return self._dispatch_power(order, battle, powered=False)
             case OrderType.POWER_UP:
                 return self._dispatch_power(order, battle, powered=True)
+            # H4 后勤指令（tacordr.h TACTICAL_ORDER_RECOVER/GETFIXED 直源）。
+            case OrderType.RECOVER:
+                if order.target_unit_id is None or not order.unit_ids:
+                    return False
+                return battle.recover_mech(order.unit_ids[0], order.target_unit_id)
+            case OrderType.GETFIXED:
+                if order.target_tile is None or not order.unit_ids:
+                    return False
+                return battle.get_fixed(order.unit_ids[0], order.target_tile)
         return False  # 未知类型（预留扩展位）
 
     def _dispatch_move(self, order: TacticalOrder, battle: BattleService) -> bool:

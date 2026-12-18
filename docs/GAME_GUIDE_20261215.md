@@ -54,6 +54,8 @@
 | SHIFT+SPACE | 跑 / 走切换（原版 SPACE；跑速 1.5×，作用于战场时间） |
 | PageUp / PageDown | 启机 / 停机（tacordr POWERUP/DOWN；停机后移动/跳跃/开火全拒） |
 | End | 弹射（tacordr EJECT；驾驶员离机，机体留残骸） |
+| 右键残骸 | 打捞回收：单位进驻残骸 tile 即回收，按完好度折算 RP 即时入账（tacordr RECOVER） |
+| 右键维修站 | 驻留维修：单位进驻 refit 建筑后 hull 恒速恢复至满（tacordr GETFIXED；摧毁部位不修） |
 | CTRL+SHIFT+W | 撤离战场：移向最近地图边缘，抵达离场（原版走 GUI，Mac 重排留痕） |
 | M | 静音开关（含停掉循环 BGM） |
 | [ / ] | 战场时间减速/加速（0.25×/0.5×/1×/2×/4×；相机手感不变） |

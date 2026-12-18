@@ -102,6 +102,7 @@ from pymc2.services.mission_chain import MissionChain, MissionDef, MissionResult
 from pymc2.services.mission_pak_builder import MissionPakBuildError, build_battle_from_mission_pak
 from pymc2.services.order_dispatcher import OrderDispatcher
 from pymc2.services.refit_service import HIRE_COST_RP, RefitService, assign_pilot
+from pymc2.services.salvage_service import SALVAGE_BASE_RP
 from pymc2.services.save_service import SaveError, SaveService
 from pymc2.services.sensor_service import DEFAULT_SENSOR_RADIUS_TILES
 
@@ -349,6 +350,10 @@ def _bind_combat_hook(game: Game) -> None:
     def _dispatch(kind: str, payload: dict) -> None:
         game.fx.on_event(kind, payload)
         game.audio.on_event(kind, payload)
+        # H4 战场打捞（TACTICAL_ORDER_RECOVER）：残骸按完好度折算 RP 即时入账
+        # （折算口径与战后 SalvageService.salvage_value 同式——单一公式两处消费）。
+        if kind == "object_recovered" and game.requisition_points is not None:
+            game.requisition_points += round(float(payload["hull_ratio"]) * SALVAGE_BASE_RP)
 
     game.service.combat_hook = _dispatch
 
@@ -541,6 +546,44 @@ def _handle_right_click(game: Game, world: tuple[float, float]) -> None:
                 unit_ids=(game.service.selected_ids[0],),
                 origin=OrderOrigin.PLAYER,
                 target_tile=(int(obj.x) // TILE_SIZE_PX, int(obj.y) // TILE_SIZE_PX),
+                target_unit_id=None,
+            ),
+        )
+        return
+    # H4 打捞（TACTICAL_ORDER_RECOVER 直源 warrior.cpp orderRecover：目标 = 残骸）。
+    wrecks = [(math.hypot(u.x - world[0], u.y - world[1]), u.id) for u in game.service.mechs.values() if not u.alive]
+    wreck = min(wrecks) if wrecks else None
+    if wreck is not None and wreck[0] <= 32.0 and game.service.selected_ids:
+        game.service.systems.call_radio("acknowledge", game.service.selected_ids[0])
+        _dispatch_or_buffer(
+            game,
+            TacticalOrder(
+                order_type=OrderType.RECOVER,
+                unit_ids=(game.service.selected_ids[0],),
+                origin=OrderOrigin.PLAYER,
+                target_tile=None,
+                target_unit_id=wreck[1],
+            ),
+        )
+        return
+    # H4 维修（TACTICAL_ORDER_GETFIXED 直源 warrior.cpp orderGetFixed：目标 = 维修站）。
+    bay = next(
+        (
+            o
+            for o in game.service.objects.values()
+            if o.refit and not o.destroyed and math.hypot(o.x - world[0], o.y - world[1]) <= 32.0
+        ),
+        None,
+    )
+    if bay is not None and game.service.selected_ids:
+        game.service.systems.call_radio("acknowledge", game.service.selected_ids[0])
+        _dispatch_or_buffer(
+            game,
+            TacticalOrder(
+                order_type=OrderType.GETFIXED,
+                unit_ids=(game.service.selected_ids[0],),
+                origin=OrderOrigin.PLAYER,
+                target_tile=(int(bay.x) // TILE_SIZE_PX, int(bay.y) // TILE_SIZE_PX),
                 target_unit_id=None,
             ),
         )

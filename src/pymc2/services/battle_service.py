@@ -118,6 +118,9 @@ class BattleObject:
     # H3 占领（TACTICAL_ORDER_CAPTURE 直源）：captureable 建筑可被玩家单位驻留占领。
     captureable: bool = False
     captured: bool = False
+    # H4 维修站（TACTICAL_ORDER_GETFIXED 直源 warrior.cpp:6644 mechBay 语义同构）：
+    # refit 建筑可承接友军单位驻留维修。
+    refit: bool = False
 
 
 @dataclass
@@ -129,6 +132,11 @@ class SensorStrike:
     y: float
     radius_px: float = 300.0
     remaining_s: float = 8.0
+
+
+# H4 维修速率（TACTICAL_ORDER_GETFIXED 同构近似：官方 mechBay 驻留全修——本复刻
+# 按 hull 派生口径恒速恢复，摧毁部位不修，MVP 留痕）。
+REPAIR_HULL_PER_S = 6.0
 
 
 def _predicted_move_pos(unit: Unit, target: tuple[float, float], speed_scale: float, dt: float) -> tuple[float, float]:
@@ -227,6 +235,9 @@ class BattleService:
         self._capture_pending: list[tuple[str, int]] = []
         self.sensor_strikes: list[SensorStrike] = []
         self.withdrawn_units: dict[str, Unit] = {}
+        # H4 后勤驻留待判：维修（mech_id → refit 建筑 index）/ 打捞（mech_id → 残骸 id）
+        self._refit_pending: dict[str, int] = {}
+        self._recover_pending: dict[str, str] = {}
 
     def add_mech(self, mech: Unit) -> None:
         self.mechs[mech.id] = mech
@@ -485,6 +496,37 @@ class BattleService:
         self.sensor_strikes.append(SensorStrike(x=world[0], y=world[1]))
         return None
 
+    def get_fixed(self, mech_id: str, tile: tuple[int, int]) -> bool:
+        """H4 维修（tacordr.h TACTICAL_ORDER_GETFIXED + warrior.cpp orderGetFixed
+        直源：目标 = 维修建筑；机甲需 mechBay——载具维修 bay 挪后续波留痕）：
+        单位移向 refit 建筑，驻留即逐 tick 恢复 hull。"""
+        mech = self.mechs.get(mech_id)
+        if not isinstance(mech, Mech) or not mech.alive:
+            return False
+        obj = next(
+            (o for o in self.objects.values() if o.refit and not o.destroyed and _tile_of(o.x, o.y) == tile),
+            None,
+        )
+        if obj is None:
+            return False
+        if not self.move_mech(mech_id, obj.x, obj.y):
+            return False
+        self._refit_pending[mech_id] = obj.index
+        return True
+
+    def recover_mech(self, mech_id: str, wreck_id: str) -> bool:
+        """H4 打捞（tacordr.h TACTICAL_ORDER_RECOVER + warrior.cpp orderRecover
+        直源：目标 = 击毁机甲残骸）：单位移向残骸，驻留即回收——残骸离场 +
+        object_recovered 事件（rp 折算由主层按完好度入账）。"""
+        mech = self.mechs.get(mech_id)
+        wreck = self.mechs.get(wreck_id)
+        if mech is None or wreck is None or not mech.alive or wreck.alive:
+            return False
+        if not self.move_mech(mech_id, wreck.x, wreck.y):
+            return False
+        self._recover_pending[mech_id] = wreck_id
+        return True
+
     def fire_at(self, attacker_id: str, target_id: str, aim_location: MechLocation | None = None) -> bool:
         """直射开火：校验存活/火力姿态/强制关机/武器可用/冷却/射程/视线后判定命中。
 
@@ -595,6 +637,7 @@ class BattleService:
         self.projectiles = still_flying
         self._tick_mission_systems(dt)  # G1：炮击落弹/触雷/门/无线电
         self._tick_withdraw_capture(dt)  # H3：撤离抵达离场 + 占领驻留判定 + 脉冲计时
+        self._tick_logistics(dt)  # H4：维修驻留恢复 + 打捞驻留入账
         if self._terrain_dirty:
             self._terrain_dirty = False
             if self.terrain_changed_hook is not None:
@@ -645,6 +688,42 @@ class BattleService:
             tx, ty = mech.tile
             if (tx in (0, MAP_TILES - 1) or ty in (0, MAP_TILES - 1)) and mech.move_target is None:
                 self.withdrawn_units[uid] = self.mechs.pop(uid)  # 离场（数据保留不结算）
+
+    def _tick_logistics(self, dt: float) -> None:
+        """H4 tick 尾编排：维修驻留逐 tick 恢复（修满收口）+ 打捞驻留回收
+        （残骸离场 + object_recovered 事件——rp 折算主层消费）。"""
+        for mech_id, obj_index in list(self._refit_pending.items()):
+            mech = self.mechs.get(mech_id)
+            obj = self.objects.get(obj_index)
+            if not isinstance(mech, Mech) or obj is None or not mech.alive or obj.destroyed:
+                self._refit_pending.pop(mech_id, None)
+                continue
+            if _tile_of(mech.x, mech.y) != _tile_of(obj.x, obj.y):
+                continue  # 在途（抵达后开始恢复）
+            if mech.hull >= mech.max_hull - 1e-6:
+                self._refit_pending.pop(mech_id, None)  # 修满收口
+                continue
+            mech.chassis.repair_hull(REPAIR_HULL_PER_S * dt)
+        for mech_id, wreck_id in list(self._recover_pending.items()):
+            mech = self.mechs.get(mech_id)
+            wreck = self.mechs.get(wreck_id)
+            if mech is None or wreck is None or not mech.alive:
+                self._recover_pending.pop(mech_id, None)
+                continue
+            if _tile_of(mech.x, mech.y) != _tile_of(wreck.x, wreck.y):
+                continue  # 在途（抵达后回收）
+            self.mechs.pop(wreck_id)  # 残骸离场（回收拿走）
+            self._recover_pending.pop(mech_id)
+            self._combat_event(
+                "object_recovered",
+                {
+                    "unit_id": mech_id,
+                    "wreck_id": wreck_id,
+                    "hull_ratio": wreck.hull_ratio,
+                    "x": wreck.x,
+                    "y": wreck.y,
+                },
+            )
 
     def _tick_mission_systems(self, dt: float) -> None:
         """G1 编排（tick 尾）：systems.tick_systems（炮击/触雷/门）→ 击杀扫描
