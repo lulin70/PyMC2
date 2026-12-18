@@ -1958,22 +1958,22 @@ class Renderer:
 
     def _draw_sensor_blips(self, service: BattleService, cam_x: float, cam_y: float) -> None:
         """H3 传感器打击显形（missiongui.cpp:269 sendSensorStrike 语义近似）：
-        脉冲激活期内，各脉冲半径内存活敌方单位画黄色 blip（官方 Data/Art/blip.tga
-        直引挪 H1 UI 位图波——程序化圆点留痕）。无脉冲零绘制（存量输出不变）。"""
+        脉冲激活期内，各脉冲半径内存活敌方单位画 blip——官方 Data/Art/blip.tga
+        直引（H1 收口），无资产回退程序化黄点。无脉冲零绘制（存量输出不变）。"""
         strikes = getattr(service, "sensor_strikes", None)
         if not strikes:
             return
+        blip = self._assets.blip_sprite if self._assets is not None else None
         for strike in strikes:
             for unit in service.mechs.values():
                 if not unit.alive or unit.faction.value != "enemy":
                     continue
                 if math.hypot(unit.x - strike.x, unit.y - strike.y) <= strike.radius_px:
-                    pygame.draw.circle(
-                        self.screen,
-                        (255, 210, 80),
-                        (int(unit.x - cam_x), int(unit.y - cam_y)),
-                        5,
-                    )
+                    pos = (int(unit.x - cam_x), int(unit.y - cam_y))
+                    if blip is not None:
+                        self.screen.blit(blip, blip.get_rect(center=pos))
+                    else:
+                        pygame.draw.circle(self.screen, (255, 210, 80), pos, 5)
 
     def _draw_weather(self, service: BattleService) -> None:
         """G1 雨幕 overlay（weather.cpp 语义 MVP）：rain 模式确定性斜线雨丝

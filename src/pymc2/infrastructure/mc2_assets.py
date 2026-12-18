@@ -175,6 +175,8 @@ BUTTON_LAYOUT_FIT_RELPATH = Path("Art/buttonlayout1280.fit")
 _BUTTON_SECTION_RE = re.compile(r"^\[(\w+)\]")
 _BUTTON_ENTRY_RE = re.compile(r"^(?:l|st)\s+(\w+)\s*=\s*(.*)$")
 _BUTTON_STATIC_PREFIX = "Static"
+_BUTTON_PREFIX = "Button"  # H1 命令按钮段（官方 Button0..N——UNormal UV 正常态直绘）
+_TAB_RECT_PREFIX = "TabRect"  # H1 三页签高亮区（官方 TabRect0..2 直源——H5 页签消费）
 _DROPTEAM_FIRST = "Static10"  # 首个 dropteam palette（选中机甲槽位锚点）
 _DROPTEAM_SECOND = "Static11"  # 相邻槽位（推算 stride）
 
@@ -203,6 +205,8 @@ class ButtonLayout:
     pieces 空元组视为解析失败（渲染层回退现状 HUD）；canvas_origin/size 为部件
     bbox（预合成画布）；dropteam_origin 为首个 palette 槽位、stride 为相邻槽位
     x 间距（缺锚点时槽位为 None，渲染层逐槽跳过）。
+    H1 扩展：button_helps 与 pieces 中 Button 段部件对齐（官方 HelpCaption/HelpDesc
+    资源 id——H5 悬停说明消费）；tab_rects 为三页签高亮区（官方 TabRect0..2 直源）。
     """
 
     pieces: tuple[PanelPiece, ...]
@@ -213,6 +217,8 @@ class ButtonLayout:
     dropteam_origin: tuple[int, int] | None
     dropteam_stride: int
     compalette_top_pos: tuple[int, int] | None
+    button_helps: tuple[tuple[int, int], ...] = ()
+    tab_rects: tuple[tuple[int, int, int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -260,10 +266,15 @@ def parse_fit_sections(text: str) -> dict[str, dict[str, int | str]]:
 
 def _static_sections(sections: dict[str, dict[str, int | str]]) -> list[dict[str, int | str]]:
     """按 Static0..N 连续编号收集静态部件段（官方布局编号无空洞，遇缺即止）。"""
+    return _numbered_sections(sections, _BUTTON_STATIC_PREFIX)
+
+
+def _numbered_sections(sections: dict[str, dict[str, int | str]], prefix: str) -> list[dict[str, int | str]]:
+    """按 {prefix}0..N 连续编号收集段（官方布局编号无空洞，遇缺即止）。"""
     result: list[dict[str, int | str]] = []
     index = 0
     while True:
-        section = sections.get(f"{_BUTTON_STATIC_PREFIX}{index}")
+        section = sections.get(f"{prefix}{index}")
         if section is None:
             return result
         result.append(section)
@@ -278,40 +289,67 @@ def _section_pos(section: dict[str, int | str], x_key: str, y_key: str) -> tuple
     return None
 
 
+def _piece_from_section(
+    section: dict[str, int | str],
+    sheets: dict[str, pygame.Surface],
+    name: str,
+) -> PanelPiece | None:
+    """段 → 面板部件（零部件级容错：零尺寸/缺 FileName/图集未命中/UV 越界跳过）。"""
+    width, height = section.get("Width"), section.get("Height")
+    file_name = section.get("FileName")
+    dest = _section_pos(section, "XLocation", "YLocation")
+    if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+        return None
+    if not isinstance(file_name, str) or dest is None:
+        return None
+    stem = file_name.lower().removesuffix(".tga")
+    sheet = sheets.get(stem)
+    if sheet is None:
+        return None
+    u, v = section.get("UNormal", 0), section.get("VNormal", 0)
+    u_width = section.get("UWidth", width)
+    v_height = section.get("VHeight", height)
+    if not isinstance(u, int) or not isinstance(v, int):
+        return None
+    if not isinstance(u_width, int) or not isinstance(v_height, int):
+        return None
+    area = pygame.Rect(u, v, u_width, v_height).clip(pygame.Rect(0, 0, sheet.get_width(), sheet.get_height()))
+    if area.width <= 0 or area.height <= 0:
+        return None
+    return PanelPiece(name=name, dest=dest, surface=sheet.subsurface(area))
+
+
 def _build_button_layout(
     sections: dict[str, dict[str, int | str]],
     sheets: dict[str, pygame.Surface],
 ) -> ButtonLayout | None:
     """布局段字典 + 图集索引 → ButtonLayout；零部件不可解析 → None（渲染层回退）。
 
-    部件级容错：零尺寸/缺 FileName/图集未命中/UV 越界逐个跳过；FileName 归一化
-    （剥 ``.tga`` 后缀 + 小写）对齐官方布局里的大小写混排引用。"""
+    H1：Static 段（托盘/面板）+ Button 段（命令按钮正常态）统一进 pieces；
+    HelpCaption/HelpDesc 与 TabRect0..2 随段解析（H5 页签/悬停说明消费）。"""
     pieces: list[PanelPiece] = []
-    for index, section in enumerate(_static_sections(sections)):
-        width, height = section.get("Width"), section.get("Height")
-        file_name = section.get("FileName")
-        dest = _section_pos(section, "XLocation", "YLocation")
-        if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+    button_helps: list[tuple[int, int]] = []
+    for index, section in enumerate(_numbered_sections(sections, _BUTTON_STATIC_PREFIX)):
+        piece = _piece_from_section(section, sheets, f"{_BUTTON_STATIC_PREFIX}{index}")
+        if piece is not None:
+            pieces.append(piece)
+    for index, section in enumerate(_numbered_sections(sections, _BUTTON_PREFIX)):
+        piece = _piece_from_section(section, sheets, f"{_BUTTON_PREFIX}{index}")
+        if piece is None:
+            button_helps.append((-1, -1))  # 占位对齐 pieces（H5 按索引消费）
             continue
-        if not isinstance(file_name, str) or dest is None:
-            continue
-        stem = file_name.lower().removesuffix(".tga")
-        sheet = sheets.get(stem)
-        if sheet is None:
-            continue
-        u, v = section.get("UNormal", 0), section.get("VNormal", 0)
-        u_width = section.get("UWidth", width)
-        v_height = section.get("VHeight", height)
-        if not isinstance(u, int) or not isinstance(v, int):
-            continue
-        if not isinstance(u_width, int) or not isinstance(v_height, int):
-            continue
-        area = pygame.Rect(u, v, u_width, v_height).clip(pygame.Rect(0, 0, sheet.get_width(), sheet.get_height()))
-        if area.width <= 0 or area.height <= 0:
-            continue
-        pieces.append(PanelPiece(name=f"{_BUTTON_STATIC_PREFIX}{index}", dest=dest, surface=sheet.subsurface(area)))
+        pieces.append(piece)
+        caption, desc = section.get("HelpCaption"), section.get("HelpDesc")
+        button_helps.append((caption if isinstance(caption, int) else -1, desc if isinstance(desc, int) else -1))
     if not pieces:
         return None
+    tab_rects: list[tuple[int, int, int, int]] = []
+    for section in _numbered_sections(sections, _TAB_RECT_PREFIX):
+        dest = _section_pos(section, "XLocation", "YLocation")
+        width, height = section.get("Width"), section.get("Height")
+        if dest is None or not isinstance(width, int) or not isinstance(height, int):
+            continue
+        tab_rects.append((dest[0], dest[1], width, height))
     xs = [piece.dest[0] for piece in pieces]
     ys = [piece.dest[1] for piece in pieces]
     min_x, min_y = min(xs), min(ys)
@@ -333,6 +371,8 @@ def _build_button_layout(
         dropteam_origin=dropteam_origin,
         dropteam_stride=stride,
         compalette_top_pos=_section_pos(sections.get("Static8", {}), "XLocation", "YLocation"),
+        button_helps=tuple(button_helps),
+        tab_rects=tuple(tab_rects),
     )
 
 
@@ -518,6 +558,8 @@ class MC2AssetPack:
         self._env_scaled_cache: dict[tuple[str, int], pygame.Surface | None] = {}
         self._button_layout: ButtonLayout | None = None
         self._button_layout_loaded = False
+        self._blip: pygame.Surface | None = None
+        self._blip_loaded = False
         # W1 任务 1：pak texture_id → Textures/64/*.tga 路径索引（triple fallback）
         self._texture_index: dict[int, Path] = {}
         self._undefined_tga_path: Path | None = None  # undefined.tga fallback sprite
@@ -1243,6 +1285,16 @@ class MC2AssetPack:
         sections = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace"))
         self._button_layout = _build_button_layout(sections, self._sprites)
         return self._button_layout
+
+    @property
+    def blip_sprite(self) -> pygame.Surface | None:
+        """官方传感器 blip 位图（Data/Art/blip.tga 直引，H1——H3 程序化黄点收口）。"""
+        if not self._blip_loaded:
+            self._blip_loaded = True
+            path = self.root / "Data" / "Art" / "blip.tga"
+            if path.is_file():
+                self._blip = _load_surface(path)
+        return self._blip
 
     def _family_pool(self, family: str) -> tuple[pygame.Surface, ...]:
         """族 → 候选帧元组（V11）：该族生物群系 JPG 派生帧（stem 排序 + 帧行主序）在前，
