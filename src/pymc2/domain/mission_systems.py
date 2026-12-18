@@ -28,7 +28,16 @@ from pymc2.domain.entities.mech_chassis import MechLocation
 if TYPE_CHECKING:
     from pymc2.domain.entities.unit import Unit
 
-WEATHER_MODES: tuple[str, ...] = ("clear", "rain")
+WEATHER_MODES: tuple[str, ...] = ("clear", "rain", "storm")  # H6 雷暴（weather.cpp rainLevel≥2.0 档直源）
+
+# H6 闪电链常量（weather.cpp 同构近似直源：官方 BASE_* 数值定义不在资产内——
+# check 间隔取官方 lighteningCheck 缺省 1.0；level 区间 64+RandomNumber(192) 直源；
+# falloff/闪概率 MVP 取值留痕）。
+LIGHTENING_CHECK_S = 1.0
+LIGHTENING_FLASH_CHANCE = 0.5
+LIGHTENING_LEVEL_MIN = 64.0  # weather.cpp:291 lighteningLevel = 64.0 + RandomNumber(192)
+LIGHTENING_LEVEL_SPAN = 192.0
+LIGHTENING_FALLOFF_PER_S = 60.0  # flicker 衰减（weather.cpp:323-336 同构）
 MINE_DAMAGE = 20.0  # 触雷伤害（同构近似：官方 mine 伤害随 objtype，未逆明留痕）
 ARTILLERY_SHELL_DAMAGE = 15.0  # 单发炮击伤害（同构近似留痕）
 ARTILLERY_RADIUS_PX = 96.0  # 落弹伤害半径（3 tile）
@@ -119,9 +128,15 @@ class MissionSystems:
     """G1 五系统容器（BattleService 挂单实例）：天气 / 雷场 / 炮击 / 门 / 无线电。
 
     tick_systems 由 BattleService.tick 尾编排（接线点）；脚本动作（trigger.py）
-    与战斗事件（击毁/重创/触雷）为主驱动路径（非孤儿契约：触发即调用）。"""
+    与战斗事件（击毁/重创/触雷）为主驱动路径（非孤儿契约：触发即调用）。
+    H6 天气光：storm 态推进 lightening 判定链（weather.cpp:280-336 直源）——
+    lighteningLevel 64..255 影响环境光（渲染层闪帧消费）。"""
 
-    weather: str = "clear"  # "clear" | "rain"（weather.cpp 二态 MVP）
+    weather: str = "clear"  # "clear" | "rain" | "storm"（weather.cpp rainLevel 档位 MVP 直源）
+    # H6 闪电状态（weather.h:69-73 字段直源）：level 0..255（64+RandomNumber(192)），
+    # check 间隔 BASE_LIGHTENING_FLASH_CHECK 官方缺省 1.0s。
+    lightening_level: float = 0.0
+    lightening_check_s: float = LIGHTENING_CHECK_S
     mine_tiles: dict[tuple[int, int], bool] = field(default_factory=dict)  # tile → 武装态
     strikes: list[ArtilleryStrike] = field(default_factory=list)
     gates: list[Gate] = field(default_factory=list)
@@ -190,6 +205,7 @@ class MissionSystems:
                     },
                 )
         self.strikes = [s for s in self.strikes if not s.done]
+        self._tick_lightening(dt)
         for gate in self.gates:
             gate.update([(u.x, u.y, u.faction.value) for u in units if u.alive])
         for unit in units:
@@ -208,6 +224,27 @@ class MissionSystems:
                     },
                 )
                 self.call_radio("hittingmines", unit.id)
+
+    def _tick_lightening(self, dt: float) -> None:
+        """H6 闪电判定链（weather.cpp:280-336 直源同构）：storm 态每 check 间隔
+        掷闪（命中 → level 64..255），level>192 flicker 随机升/降否则只降；非
+        storm 态 level 归零（天气切换即停闪——rainLightLevel 缓降 MVP 简化）。"""
+        if self.weather != "storm":
+            self.lightening_level = 0.0
+            return
+        self.lightening_check_s -= dt
+        if self.lightening_check_s <= 0.0:
+            if random.random() < LIGHTENING_FLASH_CHANCE:
+                self.lightening_level = LIGHTENING_LEVEL_MIN + random.uniform(0.0, LIGHTENING_LEVEL_SPAN)
+            self.lightening_check_s = LIGHTENING_CHECK_S
+        if self.lightening_level > 0.0:
+            if self.lightening_level > 192.0 and random.random() < 0.5:  # 官方 flicker 升/降骰
+                self.lightening_level = min(
+                    LIGHTENING_LEVEL_MIN + LIGHTENING_LEVEL_SPAN,
+                    self.lightening_level + LIGHTENING_FALLOFF_PER_S * 0.33 * dt,
+                )
+            else:
+                self.lightening_level = max(0.0, self.lightening_level - LIGHTENING_FALLOFF_PER_S * dt)
 
     def _area_damage(self, units: list[Unit], point: tuple[float, float], radius_px: float, damage: float) -> None:
         """半径内 CT 直伤（区域伤害无弹着部位语义——同构近似留痕）。"""

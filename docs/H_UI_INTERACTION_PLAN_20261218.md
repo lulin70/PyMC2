@@ -62,7 +62,7 @@
 | H4 | 完成（unit 15 + e2e 2 旅程 + uat_h4 3 张目检过：残骸回收 RP 入账/维修站驻留修满） | 见 §5 |
 | H1 | 完成（unit 6 + e2e 1 旅程（资产 skipif 门控）+ uat_h1 2 张目检过：官方命令按钮区/三页签位图/blip.tga 直引） | 见 §5 |
 | H5 | 完成（e2e 2 旅程 + uat_h5 4 张目检过：三页签内容切换/TabRect 金色高亮/INFO 提示/编队清单） | 见 §5 |
-| H6 | 待实现 | — |
+| H6 | 完成（unit 7 + e2e 1 旅程 + uat_h6 4 张目检过：clear 基线/rain dim/storm 白闪/clear 回归） | 见 §5 |
 
 ## 变更记录
 
@@ -101,3 +101,10 @@
   描边高亮（官方 blink MVP 静态化）+ 悬停说明（鼠标入 TabRect → helpText 槽位
   本地文案——官方 HelpCaption id 无字符串表留痕）；Renderer3D 同协议接受忽略；
   回退模式（无资产）页签内容同样生效。
+* 2026-12-18 H6 收口：天气光联动——weather 三态扩 storm（weather.cpp rainLevel≥2.0
+  雷暴档直源）+ lightening 判定链（weather.cpp:280-336 直源同构：check 1.0s 掷闪
+  → level 64..255（64+RandomNumber(192)）→ >192 flicker 随机升/降否则只降；
+  非 storm 归零）；渲染层 rain/storm 全屏 dim 暗层（weatherNightFactor=
+  rainLightLevel/4 同构——rain α60/storm α110 两档）+ storm 闪帧白闪（level×0.8
+  α 上限 200）；tick_systems 尾编排 _tick_lightening（渲染层只消费）；3D 光照
+  联动留后续波（2D overlay 闭环先行留痕）。

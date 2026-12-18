@@ -55,7 +55,7 @@ class TestPilotNumber:
 
 class TestWeather:
     def test_modes_and_set(self) -> None:
-        assert WEATHER_MODES == ("clear", "rain")
+        assert WEATHER_MODES == ("clear", "rain", "storm")  # H6 雷暴三态（weather.cpp rainLevel 档位直源）
         systems = MissionSystems()
         assert systems.weather == "clear"
         systems.set_weather("rain")

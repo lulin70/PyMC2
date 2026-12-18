@@ -2044,24 +2044,42 @@ class Renderer:
                         pygame.draw.circle(self.screen, (255, 210, 80), pos, 5)
 
     def _draw_weather(self, service: BattleService) -> None:
-        """G1 雨幕 overlay（weather.cpp 语义 MVP）：rain 模式确定性斜线雨丝
-        （33ms 帧种子动画），画在粒子之后、UI 之前。clear 模式零绘制（存量
-        输出逐字节不变）。"""
+        """G1 雨幕 overlay（weather.cpp 语义 MVP）→ H6 天气光联动：rain/storm 模式
+        全屏 dim 暗层（官方 weatherNightFactor = rainLightLevel/4 同构——storm 更暗）
+        + 确定性斜线雨丝（33ms 帧种子动画）；storm 态 lightening_level>0 白闪帧
+        （官方 lighteningLevel 影响环境光直源），画在粒子之后、UI 之前。clear 模式
+        零绘制（存量输出逐字节不变）。"""
         systems = getattr(service, "systems", None)
-        if systems is None or systems.weather != "rain":
+        if systems is None or systems.weather not in ("rain", "storm"):
             return
-        rng = random.Random(pygame.time.get_ticks() // 33)
         width, height = self.screen.get_size()
+        # H6 dim 暗层（rain 浅/storm 深——weather.h rainLevel 档位注记 ≥1.2 亮灯/
+        # ≥2.0 半夜/≥3.0 全夜，MVP 两档直源观感）。
+        dim_alpha = self._STORM_DIM_ALPHA if systems.weather == "storm" else self._RAIN_DIM_ALPHA
+        dim = pygame.Surface((width, height), pygame.SRCALPHA)
+        dim.fill((10, 16, 32, dim_alpha))
+        self.screen.blit(dim, (0, 0))
+        rng = random.Random(pygame.time.get_ticks() // 33)
         for _ in range(self._RAIN_STREAK_COUNT):
             x = rng.uniform(0, width)
             y = rng.uniform(0, height)
             pygame.draw.line(self.screen, self._RAIN_COLOR, (x, y), (x - 6.0, y - 18.0), 1)
+        # H6 闪电闪帧（lightening_level 64..255 → 白闪 alpha；flicker 衰减在
+        # systems._tick_lightening 推进——渲染层只消费）。
+        flash_level = float(getattr(systems, "lightening_level", 0.0))
+        if systems.weather == "storm" and flash_level > 0.0:
+            flash_alpha = min(200, int(flash_level * 0.8))
+            flash = pygame.Surface((width, height), pygame.SRCALPHA)
+            flash.fill((240, 240, 255, flash_alpha))
+            self.screen.blit(flash, (0, 0))
 
     # G1 建筑门/雨幕配色与密度（docs/G123_MISSION_SYSTEMS_PLAN_20261217.md §2 G1）
     _GATE_CLOSED_COLOR = (110, 72, 40)
     _GATE_OPEN_COLOR = (70, 96, 62)
     _RAIN_COLOR = (170, 190, 220)
     _RAIN_STREAK_COUNT = 140
+    _RAIN_DIM_ALPHA = 60  # H6 rain dim（weatherNightFactor ≈ 0.3 档同构）
+    _STORM_DIM_ALPHA = 110  # H6 storm dim（rainLevel ≥2.0 半夜档同构）
 
     def _draw_decorations(self, cam_x: float, cam_y: float) -> None:
         """环境点缀（Wave V1）：非道路空 tile 的树/房精灵，画在地形之上、机甲之下。
