@@ -139,6 +139,17 @@ class OrderDispatcher:
                 return self._dispatch_guard(order, battle)
             case OrderType.STOP:
                 return self._dispatch_stop(order, battle)
+            # H3 指令集扩全（tacordr.h TACTICAL_ORDER_* 直源）。
+            case OrderType.CAPTURE:
+                return self._dispatch_capture(order, battle)
+            case OrderType.WITHDRAW:
+                return self._dispatch_unit_action(order, battle, "withdraw_mech")
+            case OrderType.EJECT:
+                return self._dispatch_unit_action(order, battle, "eject_mech")
+            case OrderType.POWER_DOWN:
+                return self._dispatch_power(order, battle, powered=False)
+            case OrderType.POWER_UP:
+                return self._dispatch_power(order, battle, powered=True)
         return False  # 未知类型（预留扩展位）
 
     def _dispatch_move(self, order: TacticalOrder, battle: BattleService) -> bool:
@@ -186,5 +197,27 @@ class OrderDispatcher:
         executed = False
         for uid in order.unit_ids:
             if battle.stop_mech(uid):
+                executed = True
+        return executed
+
+    def _dispatch_capture(self, order: TacticalOrder, battle: BattleService) -> bool:
+        """H3 占领：target_tile = 可占领建筑 tile（首个选中单位执行——占领单点语义）。"""
+        if order.target_tile is None or not order.unit_ids:
+            return False
+        return battle.capture_object(order.unit_ids[0], order.target_tile)
+
+    def _dispatch_unit_action(self, order: TacticalOrder, battle: BattleService, method: str) -> bool:
+        """H3 单位动作（withdraw/eject）：逐选中单位调用 service 同名方法。"""
+        executed = False
+        for uid in order.unit_ids:
+            if getattr(battle, method)(uid):
+                executed = True
+        return executed
+
+    def _dispatch_power(self, order: TacticalOrder, battle: BattleService, *, powered: bool) -> bool:
+        """H3 停机/启机（KEY_PRIOR/NEXT 直源语义）。"""
+        executed = False
+        for uid in order.unit_ids:
+            if battle.set_powered(uid, powered):
                 executed = True
         return executed

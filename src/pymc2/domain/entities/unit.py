@@ -37,6 +37,11 @@ class Unit(Protocol):
     attack_target_id: str | None
     heat: HeatSystem
     pilot: Pilot | None
+    # H3 战术指令状态（tacordr.h POWERUP/DOWN/EJECT/WITHDRAW 语义；Mech 实体持有，
+    # Vehicle/Turret 恒 False 缺省——协议声明供 battle_service 静态校验）。
+    powered_down: bool
+    ejected: bool
+    withdrawing: bool
 
     @property
     def position(self) -> tuple[float, float]: ...

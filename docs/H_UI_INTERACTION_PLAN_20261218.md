@@ -58,7 +58,7 @@
 | 波 | 状态 | 提交 |
 | -- | -- | -- |
 | H2 | 完成（unit 9 + e2e 3 + uat_h2 3 张目检过；sensor strike 挪 H3——视野系统改造单独做透） | 见 §5 |
-| H3 | 待实现 | — |
+| H3 | 完成（unit 21 + e2e 5 旅程 + uat_h3 5 张目检过：停机/弹射 Fall 残骸/占领驻留/传感器 blip/撤离离场） | 见 §5 |
 | H4 | 待实现 | — |
 | H1 | 待实现 | — |
 | H5 | 待实现 | — |
@@ -72,3 +72,11 @@
   空袭（ALT+U）；TacticalOrder.aim_location 字段（attackParams 同构）+ fire_at 部位
   锁定 + dispatcher 透传；模式提示行 + 键位浮层 13 行 + 指南 §2/§3 同步；
   sensor strike 挪 H3（视野系统改造单独做透）。
+* 2026-12-18 H3 收口：战术指令集扩全（tacordr.h TACTICAL_ORDER_* 直源）——停机/启机
+  （PageDown/PageUp， Mech.powered_down 入 move/jump/fire 拒绝链）+ 弹射（End，
+  ejected 免 deathscream + CT 全毁走 Fall 残骸）+ 撤离（CTRL+SHIFT+W 重排留痕，
+  最近边缘 tile 抵达离场转 withdrawn_units 不结算）+ 占领（右键 captureable 建筑
+  驻留判定 → captured + object_captured 事件）+ 传感器打击（ALT+K，SensorStrike
+  8s 脉冲 + 渲染层黄点 blip——blip.tga 直引挪 H1）+ 跑/走档（SHIFT+SPACE，
+  dt_sim×1.5）；OrderType 扩 5 枚举 + dispatcher 5 case + Unit 协议扩 3 字段
+  （Vehicle/Turret 恒 False 缺省）；键位浮层 18 行 + 指南 §3 同步。

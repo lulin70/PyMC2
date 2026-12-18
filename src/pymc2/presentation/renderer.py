@@ -1539,6 +1539,7 @@ class Renderer:
         if self._particle_layer is not None:
             self._particle_layer.draw(self)  # W7 特效尾段：场景之后、UI 之前（UI 不被覆盖）
         self._draw_weather(service)  # G1：雨幕 overlay（粒子之后、UI 之前）
+        self._draw_sensor_blips(service, cam_x, cam_y)  # H3：传感器打击脉冲（区域内敌显形）
         if self._panel is not None and self._layout is not None:
             self._draw_panel(
                 service,
@@ -1954,6 +1955,25 @@ class Renderer:
                     int(tile_x * TILE_SIZE_PX - cam_x), int(tile_y * TILE_SIZE_PX - cam_y), TILE_SIZE_PX, TILE_SIZE_PX
                 )
                 pygame.draw.rect(self.screen, color, rect, width=1 if gate.opened else 0)
+
+    def _draw_sensor_blips(self, service: BattleService, cam_x: float, cam_y: float) -> None:
+        """H3 传感器打击显形（missiongui.cpp:269 sendSensorStrike 语义近似）：
+        脉冲激活期内，各脉冲半径内存活敌方单位画黄色 blip（官方 Data/Art/blip.tga
+        直引挪 H1 UI 位图波——程序化圆点留痕）。无脉冲零绘制（存量输出不变）。"""
+        strikes = getattr(service, "sensor_strikes", None)
+        if not strikes:
+            return
+        for strike in strikes:
+            for unit in service.mechs.values():
+                if not unit.alive or unit.faction.value != "enemy":
+                    continue
+                if math.hypot(unit.x - strike.x, unit.y - strike.y) <= strike.radius_px:
+                    pygame.draw.circle(
+                        self.screen,
+                        (255, 210, 80),
+                        (int(unit.x - cam_x), int(unit.y - cam_y)),
+                        5,
+                    )
 
     def _draw_weather(self, service: BattleService) -> None:
         """G1 雨幕 overlay（weather.cpp 语义 MVP）：rain 模式确定性斜线雨丝

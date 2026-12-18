@@ -52,6 +52,7 @@ from pymc2.domain.entities.mech import (
     FALL_DURATION_S,
     HEADING_STEPS,
     JUMP_MAX_TILES,
+    MAP_TILES,
     TILE_SIZE_PX,
     Faction,
     FireMode,
@@ -114,6 +115,20 @@ class BattleObject:
     appearance: str = ""
     object_class: int = -1
     radius_px: float = OBJECT_HIT_RADIUS_PX
+    # H3 占领（TACTICAL_ORDER_CAPTURE 直源）：captureable 建筑可被玩家单位驻留占领。
+    captureable: bool = False
+    captured: bool = False
+
+
+@dataclass
+class SensorStrike:
+    """H3 传感器打击脉冲（missiongui.cpp:269 sendSensorStrike 同构近似）：区域
+    侦测 8s——期间渲染层对区域内敌方单位画 blip 显形。"""
+
+    x: float
+    y: float
+    radius_px: float = 300.0
+    remaining_s: float = 8.0
 
 
 def _predicted_move_pos(unit: Unit, target: tuple[float, float], speed_scale: float, dt: float) -> tuple[float, float]:
@@ -208,6 +223,10 @@ class BattleService:
         # G1 重创/阵亡报告去重（每单位一次——deathscream 单发语义，防逐帧刷屏）
         self._crippled_reported: set[str] = set()
         self._death_reported: set[str] = set()
+        # H3 指令状态：占领驻留待判 / 传感器脉冲 / 撤离离场单位（保留数据不结算）
+        self._capture_pending: list[tuple[str, int]] = []
+        self.sensor_strikes: list[SensorStrike] = []
+        self.withdrawn_units: dict[str, Unit] = {}
 
     def add_mech(self, mech: Unit) -> None:
         self.mechs[mech.id] = mech
@@ -269,7 +288,7 @@ class BattleService:
             return False
         if not mech.mobile:  # P2：炮塔等固定工事不可移动（指令入日志、dispatch False 失败惯例）
             return False
-        if mech.heat.shutdown_active:
+        if mech.heat.shutdown_active or mech.powered_down:
             return False
         if isinstance(mech, Mech) and mech.jump_phase is not JumpPhase.NONE:
             return False  # 2.29：跳跃中不可叠加移动指令（互斥路由）
@@ -290,7 +309,7 @@ class BattleService:
         mech = self.mechs.get(mech_id)
         if not isinstance(mech, Mech) or not mech.alive:
             return False
-        if mech.heat.shutdown_active:
+        if mech.heat.shutdown_active or mech.powered_down:
             return False
         if mech.move_target is not None:
             return False  # 与移动指令并存拒绝（先 STOP 或等走完）
@@ -401,6 +420,71 @@ class BattleService:
             mech.move_target = None
         return True
 
+    def set_powered(self, mech_id: str, powered: bool) -> bool:
+        """H3 停机/启机（missiongui.cpp KEY_PRIOR/NEXT powerUp/powerDown 直源）：
+        停机 → 移动/跳跃/开火全拒（shutdown 同款拒绝链）+ 清移动目标；启机立即
+        恢复（官方重启耗时留痕——MVP 无耗时）。"""
+        mech = self.mechs.get(mech_id)
+        if mech is None or not mech.alive:
+            return False
+        mech.powered_down = not powered
+        if mech.powered_down:
+            mech.move_target = None
+        return True
+
+    def eject_mech(self, mech_id: str) -> bool:
+        """H3 弹射（missiongui.cpp KEY_END eject 直源）：驾驶员离机（ejected 标记
+        ——击杀扫描免 deathscream），机体全毁走 Fall 残骸链路（同构近似：官方
+        eject 后机体就地成残骸 + 驾驶员存活的战役层结算后续波）。"""
+        mech = self.mechs.get(mech_id)
+        if not isinstance(mech, Mech) or not mech.alive:
+            return False
+        mech.ejected = True
+        mech.apply_damage(MechLocation.CT, mech.chassis.total_integrity)
+        return True
+
+    def withdraw_mech(self, mech_id: str) -> bool:
+        """H3 撤离（tacordr.h TACTICAL_ORDER_WITHDRAW 直源）：单位移向最近地图
+        边缘 tile，抵达即离场（转 withdrawn_units——不参与后续存活/结算判定；
+        官方战役层撤离结算后续波留痕）。"""
+        mech = self.mechs.get(mech_id)
+        if mech is None or not mech.alive or not mech.mobile:
+            return False
+        tx, ty = mech.tile
+        edge_x = 0 if tx <= MAP_TILES - 1 - tx else MAP_TILES - 1
+        edge_y = 0 if ty <= MAP_TILES - 1 - ty else MAP_TILES - 1
+        target = (edge_x, ty) if tx and MAP_TILES - 1 - tx else (tx, edge_y)
+        if min(tx, MAP_TILES - 1 - tx) > min(ty, MAP_TILES - 1 - ty):
+            target = (tx, edge_y)
+        mech.withdrawing = True
+        mech.guarding = False
+        mech.move_to(target[0] * TILE_SIZE_PX + 16.0, target[1] * TILE_SIZE_PX + 16.0)
+        return True
+
+    def capture_object(self, mech_id: str, tile: tuple[int, int]) -> bool:
+        """H3 占领（tacordr.h TACTICAL_ORDER_CAPTURE + missiongui.cpp:1803-1863
+        可占领目标直源）：可占领建筑 → 单位移向目标 tile，驻留即占领（tick 尾
+        判定 → captured 置位 + object_captured 事件）。"""
+        mech = self.mechs.get(mech_id)
+        if mech is None or not mech.alive:
+            return False
+        obj = next(
+            (o for o in self.objects.values() if o.captureable and not o.destroyed and _tile_of(o.x, o.y) == tile),
+            None,
+        )
+        if obj is None:
+            return False
+        if not self.move_mech(mech_id, obj.x, obj.y):
+            return False
+        self._capture_pending.append((mech_id, obj.index))
+        return True
+
+    def sensor_strike(self, world: tuple[float, float]) -> None:
+        """H3 传感器打击（missiongui.cpp:269 sendSensorStrike 同构近似）：区域
+        侦测脉冲 8s——期间区域内敌方单位在渲染层显形（blip）。"""
+        self.sensor_strikes.append(SensorStrike(x=world[0], y=world[1]))
+        return None
+
     def fire_at(self, attacker_id: str, target_id: str, aim_location: MechLocation | None = None) -> bool:
         """直射开火：校验存活/火力姿态/强制关机/武器可用/冷却/射程/视线后判定命中。
 
@@ -422,7 +506,7 @@ class BattleService:
             return False
         if attacker.fire_mode is FireMode.HOLD:
             return False
-        if attacker.heat.shutdown_active:
+        if attacker.heat.shutdown_active or attacker.powered_down:
             return False
         if isinstance(attacker, Mech) and attacker.jump_phase is not JumpPhase.NONE:
             return False  # T-B D6：跳跃三态期禁开火（零副作用）
@@ -510,6 +594,7 @@ class BattleService:
                 still_flying.append(projectile)
         self.projectiles = still_flying
         self._tick_mission_systems(dt)  # G1：炮击落弹/触雷/门/无线电
+        self._tick_withdraw_capture(dt)  # H3：撤离抵达离场 + 占领驻留判定 + 脉冲计时
         if self._terrain_dirty:
             self._terrain_dirty = False
             if self.terrain_changed_hook is not None:
@@ -534,6 +619,33 @@ class BattleService:
             unit.x = pre[0] * 32.0 + 16.0
             unit.y = pre[1] * 32.0 + 16.0
 
+    def _tick_withdraw_capture(self, dt: float) -> None:
+        """H3 tick 尾扫描：撤离抵达离场 + 占领驻留判定（captured 置位 + 事件）+
+        传感器脉冲计时。"""
+        for strike in self.sensor_strikes:
+            strike.remaining_s = max(0.0, strike.remaining_s - dt)
+        self.sensor_strikes = [s for s in self.sensor_strikes if s.remaining_s > 0.0]
+        remaining: list[tuple[str, int]] = []
+        for mech_id, obj_index in self._capture_pending:
+            mech = self.mechs.get(mech_id)
+            obj = self.objects.get(obj_index)
+            if mech is None or obj is None or not mech.alive:
+                continue
+            if _tile_of(mech.x, mech.y) == _tile_of(obj.x, obj.y):
+                obj.captured = True
+                self._combat_event(
+                    "object_captured",
+                    {"object_index": obj_index, "unit_id": mech_id, "x": obj.x, "y": obj.y},
+                )
+            else:
+                remaining.append((mech_id, obj_index))
+        self._capture_pending = remaining
+        for uid in [uid for uid, m in self.mechs.items() if getattr(m, "withdrawing", False)]:
+            mech = self.mechs[uid]
+            tx, ty = mech.tile
+            if (tx in (0, MAP_TILES - 1) or ty in (0, MAP_TILES - 1)) and mech.move_target is None:
+                self.withdrawn_units[uid] = self.mechs.pop(uid)  # 离场（数据保留不结算）
+
     def _tick_mission_systems(self, dt: float) -> None:
         """G1 编排（tick 尾）：systems.tick_systems（炮击/触雷/门）→ 击杀扫描
         （Fall + deathscream）→ 重创报告 → 无线电事件经 combat_hook 分发。"""
@@ -547,7 +659,8 @@ class BattleService:
             self._death_reported.add(uid)
             if isinstance(unit, Mech) and not unit.falling and unit.fall_elapsed_s < FALL_DURATION_S:
                 unit.begin_fall()
-            systems.call_radio("deathscream", uid)
+            if not getattr(unit, "ejected", False):  # H3：弹射驾驶员存活——免 deathscream
+                systems.call_radio("deathscream", uid)
         # 重创报告（一次每单位——同构近似阈值 CRIPPLED_HULL_RATIO）
         for uid, unit in self.mechs.items():
             if unit.alive and uid not in self._crippled_reported and unit.hull_ratio < CRIPPLED_HULL_RATIO:

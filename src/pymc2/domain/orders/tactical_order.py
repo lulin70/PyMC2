@@ -24,7 +24,8 @@ class OrderOrigin(Enum):
 
 
 class OrderType(Enum):
-    """战术指令类型：M2 实现以下 7 种，枚举结构为后续里程碑预留扩展。"""
+    """战术指令类型（tacordr.h TACTICAL_ORDER_* 直源：H3 补全官方指令集——
+    CAPTURE/WITHDRAW/EJECT/POWER_DOWN/POWER_UP；STOP/GUARD/ATTACK 既有）。"""
 
     MOVE_TO_POINT = "move_to_point"
     ATTACK_OBJECT = "attack_object"
@@ -33,6 +34,11 @@ class OrderType(Enum):
     FIRE_HOLD = "fire_hold"
     GUARD = "guard"
     STOP = "stop"
+    CAPTURE = "capture"
+    WITHDRAW = "withdraw"
+    EJECT = "eject"
+    POWER_DOWN = "power_down"
+    POWER_UP = "power_up"
 
 
 _NEEDS_TARGET_TILE = frozenset({OrderType.MOVE_TO_POINT})

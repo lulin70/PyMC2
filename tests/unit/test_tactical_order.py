@@ -10,7 +10,7 @@ from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType, TacticalO
 
 
 class TestEnums:
-    def test_seven_order_types_in_m2(self) -> None:
+    def test_order_types_in_m2(self) -> None:
         assert {member.name for member in OrderType} == {
             "MOVE_TO_POINT",
             "ATTACK_OBJECT",
@@ -19,6 +19,12 @@ class TestEnums:
             "FIRE_HOLD",
             "GUARD",
             "STOP",
+            # H3 指令集扩全（tacordr.h TACTICAL_ORDER_* 直源）
+            "CAPTURE",
+            "WITHDRAW",
+            "EJECT",
+            "POWER_DOWN",
+            "POWER_UP",
         }
 
     def test_three_origins(self) -> None:

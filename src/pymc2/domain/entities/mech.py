@@ -176,6 +176,11 @@ class Mech:
         self.knock_elapsed_s: float = 0.0
         self.hit_pulse_s: float = 0.0
         self.hit_dir: str = "back"  # "front"|"back"|"left"|"right"（弹道来向四象限）
+        # H3 战术指令状态（tacordr.h TACTICAL_ORDER_POWERUP/DOWN/EJECT 语义直源；
+        # 不入存档——读档即恢复行动态，留痕）。
+        self.powered_down: bool = False  # 停机：移动/跳跃/开火全拒（shutdown 同款拒绝链）
+        self.ejected: bool = False  # 弹射：驾驶员离机（击杀扫描免 deathscream；机体残骸）
+        self.withdrawing: bool = False  # 撤离中：移向最近地图边缘（抵达离场）
         # 2.29 JumpJet 状态机（elapsed 驱动；NONE 时全部字段零消费，存量路径零改动）。
         self.jump_phase = JumpPhase.NONE
         self.jump_height_px = 0.0

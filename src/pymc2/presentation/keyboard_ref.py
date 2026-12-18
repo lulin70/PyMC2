@@ -29,6 +29,11 @@ KEYBOARD_REF_LINES: tuple[tuple[str, str], ...] = (
     ("ALT+S/M/L/A/D", "攻击模式：短/中/远程/能量/默认（原版 S/M/L/A/D）"),
     ("ALT+2 / 5 / 8", "部位瞄准：腿 / 臂 / 头（原版小键盘 2/5/8）"),
     ("ALT+U", "空袭：右键选弹着区（原版小键盘 *）"),
+    ("ALT+K", "传感器打击：右键选脉冲区（原版小键盘 ÷）"),
+    ("SHIFT+SPACE", "跑 / 走切换（原版 SPACE 跑走）"),
+    ("PageUp / PageDown", "启机 / 停机（tacordr POWERUP/DOWN）"),
+    ("End", "弹射（tacordr EJECT）"),
+    ("CTRL+SHIFT+W", "撤离战场（原版走 GUI，Mac 重排留痕）"),
     ("F2-F5 / CTRL+F2-F5", "相机视图召回 / 赋槽（true3d）"),
     ("H", "本帮助（任意键关闭）"),
 )

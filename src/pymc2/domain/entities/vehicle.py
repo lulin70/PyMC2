@@ -70,6 +70,10 @@ class Vehicle:
         # 炮塔（Turret 子类）车体固定：heading 恒 0 不消费，仅炮塔条转动。
         self.heading: int = 0
         self.turret_heading: int = 0
+        # H3 战术指令状态缺省（Unit 协议成员；载具/炮塔不参与停机/弹射/撤离链）。
+        self.powered_down: bool = False
+        self.ejected: bool = False
+        self.withdrawing: bool = False
 
     @property
     def position(self) -> tuple[float, float]:

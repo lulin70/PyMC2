@@ -161,6 +161,13 @@ AIM_MODE_LABELS: dict[MechLocation, str] = {
     MechLocation.HEAD: "头部",
 }
 AIRSTRIKE_KEY = pygame.K_u  # H2 空袭（原版小键盘 * sendAirstrike，missiongui.cpp:268；Mac 无小键盘重排）
+# H3 指令键组（missiongui.cpp:223-227 直源；Mac 保留 PageUp/Down/End 原生键值）。
+POWER_DOWN_KEY = pygame.K_PAGEDOWN  # 原版 KEY_NEXT powerDown（停机）
+POWER_UP_KEY = pygame.K_PAGEUP  # 原版 KEY_PRIOR powerUp（启机）
+EJECT_KEY = pygame.K_END  # 原版 KEY_END eject（弹射）
+RUN_KEY = pygame.K_SPACE  # 原版 KEY_SPACE changeSpeed 跑/走（SHIFT 前缀重排——SPACE 保留暂停）
+RUN_SPEED_FACTOR = 1.5  # 跑/走档速度系数（原版 changeSpeed 默认速度档语义同构近似）
+SENSOR_STRIKE_KEY = pygame.K_k  # H3 传感器打击（原版小键盘 / sendSensorStrike，missiongui.cpp:269；Mac 无小键盘重排）
 FORMATION_KEY_FIRST = pygame.K_1  # 2.14 编队：K_1..K_9（Ctrl+数字创建 / 裸数字召回；现无 K_1-9 绑定）
 FORMATION_KEY_LAST = pygame.K_9
 FORMATION_INDEX_FIRST = 1
@@ -309,6 +316,7 @@ class Game:
     attack_mode: str | None = None  # "short"/"medium"/"long"/"energy"/"default"（ALT+S/M/L/A/D）
     aim_mode: MechLocation | None = None  # 部位瞄准（ALT+2/5/8；下次攻击生效一次）
     airstrike_mode: bool = False  # 空袭区域选择（ALT+U；右键地面落弹）
+    run_mode: bool = False  # H3 跑/走档（SHIFT+SPACE 切换——原版 KEY_SPACE changeSpeed）
     # 2.33 任务简报（M2）：screen_state="briefing" 时渲染三区块；RETURN/空格确认进
     # battle。briefing 态事件路由先于暂停路由（handle_event 分派顺序），空格确认与
     # 2.16 暂停互斥零串扰（批 A 结算 overlay 先例同款）。
@@ -484,6 +492,24 @@ def _dispatch_or_buffer(game: Game, order: TacticalOrder) -> bool:
     return game.dispatcher.dispatch(order, game.service)
 
 
+def _issue_order_action(game: Game, order_type: OrderType) -> None:
+    """H3 单位动作指令统一入口（power/eject/withdraw）：选中组 → dispatcher
+    （暂停期入 2.16 缓冲；dispatch 按 unit_ids 逐单位调 service 方法）。"""
+    if not game.service.selected_ids:
+        return
+    game.service.systems.call_radio("acknowledge", game.service.selected_ids[0])
+    _dispatch_or_buffer(
+        game,
+        TacticalOrder(
+            order_type=order_type,
+            unit_ids=tuple(game.service.selected_ids),
+            origin=OrderOrigin.PLAYER,
+            target_tile=None,
+            target_unit_id=None,
+        ),
+    )
+
+
 def _handle_right_click(game: Game, world: tuple[float, float]) -> None:
     """H2 右键模式路由（原版 mState_* 语义：按键选状态 → 右键执行）：空袭区域 >
     攻击模式/部位瞄准 > 默认移动（存量语义——无模式时右键保持纯移动，用户反馈
@@ -496,6 +522,28 @@ def _handle_right_click(game: Game, world: tuple[float, float]) -> None:
         return
     if game.attack_mode is not None or game.aim_mode is not None:
         _issue_mode_attack(game, world)
+        return
+    # H3 占领（TACTICAL_ORDER_CAPTURE 直源）：点中可占领建筑 → 首选中单位进驻。
+    obj = next(
+        (
+            o
+            for o in game.service.objects.values()
+            if o.captureable and not o.destroyed and math.hypot(o.x - world[0], o.y - world[1]) <= 32.0
+        ),
+        None,
+    )
+    if obj is not None and game.service.selected_ids:
+        game.service.systems.call_radio("acknowledge", game.service.selected_ids[0])
+        _dispatch_or_buffer(
+            game,
+            TacticalOrder(
+                order_type=OrderType.CAPTURE,
+                unit_ids=(game.service.selected_ids[0],),
+                origin=OrderOrigin.PLAYER,
+                target_tile=(int(obj.x) // TILE_SIZE_PX, int(obj.y) // TILE_SIZE_PX),
+                target_unit_id=None,
+            ),
+        )
         return
     _issue_context_order(game, world)
 
@@ -856,6 +904,9 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
                 game.attack_mode = None
                 game.aim_mode = None
                 return
+            if event.key == SENSOR_STRIKE_KEY:
+                game.service.sensor_strike(_world_pos(game, pygame.mouse.get_pos()))  # H3 立即脉冲
+                return
         # T4-1：SHIFT+方向键 = rotate/tilt、+/− = zoomIn/Out（先于 2D 语义消费；
         # 无 SHIFT 方向键保持 2D 队形移动——键位共存口径）。
         shift = bool(getattr(event, "mod", 0) & pygame.KMOD_SHIFT)
@@ -894,7 +945,18 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             # F-B 视图预设：F2-F5 召回 / CTRL+F2-F5 赋槽（仅 true3d 消费）。
             _handle_camera_view(game, view_num, bool(event.mod & pygame.KMOD_CTRL))
         elif event.key == PAUSE_KEY:
-            game.paused = not game.paused  # 2.16 暂停切换（结算 overlay 路径先于本路由，互斥）
+            if shift:
+                game.run_mode = not game.run_mode  # H3 跑/走档（原版 KEY_SPACE changeSpeed 重排）
+            else:
+                game.paused = not game.paused  # 2.16 暂停切换（结算 overlay 路径先于本路由，互斥）
+        elif event.key == POWER_DOWN_KEY:
+            _issue_order_action(game, OrderType.POWER_DOWN)  # H3 停机（KEY_NEXT 直源）
+        elif event.key == POWER_UP_KEY:
+            _issue_order_action(game, OrderType.POWER_UP)  # H3 启机（KEY_PRIOR 直源）
+        elif event.key == EJECT_KEY:
+            _issue_order_action(game, OrderType.EJECT)  # H3 弹射（KEY_END 直源）
+        elif event.key == pygame.K_w and event.mod & pygame.KMOD_CTRL and event.mod & pygame.KMOD_SHIFT:
+            _issue_order_action(game, OrderType.WITHDRAW)  # H3 撤离（Mac 键位重排留痕——原版走 GUI）
         elif (index := _formation_index(event.key)) is not None:
             if event.mod & pygame.KMOD_CTRL:
                 _create_formation(game, index)  # 2.14 创建（Ctrl 态不清框选）
@@ -1096,6 +1158,8 @@ def run_frame(game: Game, dt: float) -> None:
     if game.player_commander is not None:  # Q 键托管：玩家侧 AI 与敌方 AI 同源同路径
         game.player_commander.update(game.service, game.dispatcher)
     dt_sim = dt * game.time_scale  # T6-3：变速只缩放战场时间流（相机下行走真实 dt）
+    if game.run_mode:
+        dt_sim *= RUN_SPEED_FACTOR  # H3 跑/走档（原版 changeSpeed 默认速度档语义同构近似）
     game.service.tick(dt_sim)
     game.fx.update(game.service, dt_sim)  # W7：拖尾/烟雾/火焰自持发射 + 池推进（D6，tick 前 hook 已挂）
     game.renderer.advance_animation(dt_sim * 1000.0)  # M1 渲染层唯一时钟（水域/热量/闪烁）
