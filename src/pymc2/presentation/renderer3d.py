@@ -277,6 +277,7 @@ class Renderer3D:
         requisition_points: int | None = None,
         paused: bool = False,
         time_scale: float = 1.0,  # T6-3 变速（HUD 提示显示；默认 1.0 恒等）
+        panel_tab: int = 0,  # H5 页签（3D HUD 无底栏面板——同协议接受忽略）
     ) -> None:
         """单帧渲染：3D 世界 → NDC HUD 叠加（窗口路径直绘 screen / CI 路径 FBO）。"""
         # 2D 相机口径映射：cam_x/cam_y = 视口左上角世界像素 → 3D target = 视口中心。

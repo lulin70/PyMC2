@@ -56,6 +56,7 @@
 | End | 弹射（tacordr EJECT；驾驶员离机，机体留残骸） |
 | 右键残骸 | 打捞回收：单位进驻残骸 tile 即回收，按完好度折算 RP 即时入账（tacordr RECOVER） |
 | 右键维修站 | 驻留维修：单位进驻 refit 建筑后 hull 恒速恢复至满（tacordr GETFIXED；摧毁部位不修） |
+| TAB | 底栏页签循环：TACMAP（战术地图）/ INFO（单位信息窗常显）/ VEHICLE（编队清单）——页签金色高亮，鼠标悬停页签显说明（原版 controlGui 页签 12-14，Mac 键位重排 TAB） |
 | CTRL+SHIFT+W | 撤离战场：移向最近地图边缘，抵达离场（原版走 GUI，Mac 重排留痕） |
 | M | 静音开关（含停掉循环 BGM） |
 | [ / ] | 战场时间减速/加速（0.25×/0.5×/1×/2×/4×；相机手感不变） |

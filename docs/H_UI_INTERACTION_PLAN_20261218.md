@@ -61,7 +61,7 @@
 | H3 | 完成（unit 21 + e2e 5 旅程 + uat_h3 5 张目检过：停机/弹射 Fall 残骸/占领驻留/传感器 blip/撤离离场） | 见 §5 |
 | H4 | 完成（unit 15 + e2e 2 旅程 + uat_h4 3 张目检过：残骸回收 RP 入账/维修站驻留修满） | 见 §5 |
 | H1 | 完成（unit 6 + e2e 1 旅程（资产 skipif 门控）+ uat_h1 2 张目检过：官方命令按钮区/三页签位图/blip.tga 直引） | 见 §5 |
-| H5 | 待实现 | — |
+| H5 | 完成（e2e 2 旅程 + uat_h5 4 张目检过：三页签内容切换/TabRect 金色高亮/INFO 提示/编队清单） | 见 §5 |
 | H6 | 待实现 | — |
 
 ## 变更记录
@@ -94,3 +94,10 @@
   blip.tga 直引传感器显形（H3 程序化黄点收口，无资产回退圆点）；真实资产下底栏
   官方观感（三页签/警示纹托盘/命令按钮区/官方 mech 精灵）；e2e 资产 skipif 门控
   （CI 跳过；create_game 需显式传 asset_pack——主入口同链）。
+* 2026-12-18 H5 收口：底栏三页签 + helpText——TAB 键循环 TACMAP/INFO/VEHICLE
+  （controlGui.cpp buttons 12-14 页签语义 + Mac 键位重排 TAB）；Game.panel_tab
+  状态机 → render(panel_tab) → _draw_tactical_hud 三分支（tab0 存量地图+信息窗
+  D1 互斥 / tab1 信息窗常显+未选中提示 / tab2 编队清单 roster）+ TabRect 金色
+  描边高亮（官方 blink MVP 静态化）+ 悬停说明（鼠标入 TabRect → helpText 槽位
+  本地文案——官方 HelpCaption id 无字符串表留痕）；Renderer3D 同协议接受忽略；
+  回退模式（无资产）页签内容同样生效。

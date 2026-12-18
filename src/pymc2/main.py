@@ -120,6 +120,7 @@ CAMERA_VIEW_KEYS = (pygame.K_F2, pygame.K_F3, pygame.K_F4, pygame.K_F5)
 FIRE_MODE_KEY = pygame.K_f
 AUTO_COMMAND_KEY = pygame.K_q  # 托管开关（用户反馈：Q 键，A 回归左移；交互模式专属；--demo 双侧 AI 已就位，无效）
 PAUSE_KEY = pygame.K_SPACE  # 2.16 暂停切换（结算 overlay 独立循环先消费空格=继续，互斥）
+PANEL_TAB_KEY = pygame.K_TAB  # H5 底栏页签循环（原版 buttons 12-14 点击切页——Mac 键位重排 TAB）
 JUMP_KEY = pygame.K_j  # 2.29 JumpJet（原版按钮 ID=4 语义；键位空闲已核：J 未绑定）
 # T6-3 变速（RTT 时间控制——原版仅暂停，REPLICATION_REVIEW §3 D1）：[ 减速 / ] 加速
 # （键位空闲已核：方括号未绑定）；档位序列含 1.0 = 原速复位。
@@ -318,6 +319,7 @@ class Game:
     aim_mode: MechLocation | None = None  # 部位瞄准（ALT+2/5/8；下次攻击生效一次）
     airstrike_mode: bool = False  # 空袭区域选择（ALT+U；右键地面落弹）
     run_mode: bool = False  # H3 跑/走档（SHIFT+SPACE 切换——原版 KEY_SPACE changeSpeed）
+    panel_tab: int = 0  # H5 底栏页签（TAB 循环：0=TACMAP/1=INFO/2=VEHICLE——controlGui.cpp:2779-2808）
     # 2.33 任务简报（M2）：screen_state="briefing" 时渲染三区块；RETURN/空格确认进
     # battle。briefing 态事件路由先于暂停路由（handle_event 分派顺序），空格确认与
     # 2.16 暂停互斥零串扰（批 A 结算 overlay 先例同款）。
@@ -992,6 +994,8 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
                 game.run_mode = not game.run_mode  # H3 跑/走档（原版 KEY_SPACE changeSpeed 重排）
             else:
                 game.paused = not game.paused  # 2.16 暂停切换（结算 overlay 路径先于本路由，互斥）
+        elif event.key == PANEL_TAB_KEY:
+            game.panel_tab = (game.panel_tab + 1) % 3  # H5 页签循环（TACMAP/INFO/VEHICLE）
         elif event.key == POWER_DOWN_KEY:
             _issue_order_action(game, OrderType.POWER_DOWN)  # H3 停机（KEY_NEXT 直源）
         elif event.key == POWER_UP_KEY:
@@ -1186,6 +1190,7 @@ def run_frame(game: Game, dt: float) -> None:
             requisition_points=game.requisition_points,
             paused=True,
             time_scale=game.time_scale,
+            panel_tab=game.panel_tab,
         )
         _draw_battle_overlays(game)  # G3：编队栏 + 键位帮助（暂停观察态同绘）
         pygame.display.flip()
@@ -1222,6 +1227,7 @@ def run_frame(game: Game, dt: float) -> None:
         mission_id=game.mission_id,
         requisition_points=game.requisition_points,
         time_scale=game.time_scale,
+        panel_tab=game.panel_tab,
     )
     _draw_battle_overlays(game)  # G3：编队栏（formations 数据驱动）+ 键位帮助浮层
     pygame.display.flip()

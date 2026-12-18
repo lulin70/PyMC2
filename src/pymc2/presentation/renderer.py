@@ -50,7 +50,7 @@ from pymc2.domain.entities.vehicle import VEHICLE_HEADING_STEPS, Vehicle
 from pymc2.domain.scripting.objective import ObjectiveSet, ObjectiveStatus, ObjectiveType  # W1 HUD
 from pymc2.domain.systems.ballistic import Projectile
 from pymc2.domain.terrain_rules import ROAD_COL, ROAD_ROW, water_tiles_from_grid
-from pymc2.infrastructure.mc2_assets import MC2AssetPack
+from pymc2.infrastructure.mc2_assets import ButtonLayout, MC2AssetPack
 from pymc2.infrastructure.mesh_render import WALK_PHASE_COUNT, mech_shadow_surface
 from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak 纹理映射数据源
 from pymc2.presentation.anim_clock import AnimationClock
@@ -1490,6 +1490,7 @@ class Renderer:
         requisition_points: int | None = None,
         paused: bool = False,
         time_scale: float = 1.0,  # T6-3 变速：经典 2.5D 路径接受但忽略（Renderer 同协议）
+        panel_tab: int = 0,  # H5 底栏页签（TAB 循环 0=TACMAP/1=INFO/2=VEHICLE）
     ) -> None:
         """绘制一帧：地形 → 水域动画 → 移动标记 → 弹丸 → 机甲（按 y 排序，血条/选中框）→ 攻击高亮 → 框选矩形 → UI。
 
@@ -1550,10 +1551,11 @@ class Renderer:
                 mission_id=mission_id,
                 requisition_points=requisition_points,
                 paused=paused,
+                panel_tab=panel_tab,
             )
         else:
             # W6 回退（D8）：地图先画（屏幕左下角），旧 HUD 状态行叠在其上保持可读。
-            self._draw_tactical_hud(service, cam_x, cam_y)
+            self._draw_tactical_hud(service, cam_x, cam_y, panel_tab=panel_tab)
             self._draw_hud(service, auto_command=auto_command, show_hints=show_hints, paused=paused)
 
         # W1 任务 2：HUD 目标面板（左上角，覆盖地形层，始终可见）
@@ -1585,19 +1587,22 @@ class Renderer:
         mission_id: str | None,
         requisition_points: int | None,
         paused: bool = False,
+        panel_tab: int = 0,
     ) -> None:
         """MC2 底部面板（Wave V3）：整块预合成贴图 + 官方文本槽位对齐的程序化文字。
 
         RP 槽位（[ResourcePoints]）、任务/托管条（compalette top）、dropteam 选中机甲
         槽（前 4 台）、键位提示槽（[HelpText] 底对齐）。字体缺失时只贴面板不画文字。
         W6：面板贴图之后、槽位文字之前画战术地图（RP 官方槽位 (9,746) 落在地图区
-        内，文字保持可读）；信息窗口在 _draw_tactical_hud 内最后覆盖（D1 同槽互斥）。"""
+        内，文字保持可读）；信息窗口在 _draw_tactical_hud 内最后覆盖（D1 同槽互斥）。
+        H5：panel_tab 决定地图区内容（TACMAP/INFO/VEHICLE）+ TabRect 高亮 + 悬停说明。"""
         layout, panel = self._layout, self._panel
         if layout is None or panel is None:
             return
         origin_x, origin_y = layout.canvas_origin
         self.screen.blit(panel, (self._panel_offset[0] + origin_x, self._panel_offset[1] + origin_y))
-        self._draw_tactical_hud(service, cam_x, cam_y)
+        self._draw_tactical_hud(service, cam_x, cam_y, panel_tab=panel_tab)
+        self._draw_tab_hover_help(layout)
         if self._font is None:
             return
         # dropteam 槽位：选中机甲前 4 台逐槽 3 行（id / 火力姿态 / hull+heat）。
@@ -1649,17 +1654,44 @@ class Renderer:
             hint = self._font.render(_HINT_TEXT, True, _LABEL_COLOR)
             self.screen.blit(hint, (help_x, help_bottom - hint.get_height()))
 
-    def _draw_tactical_hud(self, service: BattleService, cam_x: float, cam_y: float) -> None:
-        """W6 战术地图 + 信息窗口（同槽互斥，D1）：选中机甲时信息窗覆盖地图。
+    def _draw_tab_hover_help(self, layout: ButtonLayout) -> None:
+        """H5 页签悬停说明（controlGui.cpp helpText 直源槽位）：鼠标悬停 TabRect
+        区域 → help_text_pos 锚点画页签说明（官方 HelpCaption 资源 id 无字符串表
+        ——本地文案映射留痕）。"""
+        if self._font is None or not getattr(layout, "tab_rects", ()):  # 测试伪造 layout 容错
+            return
+        tab_rects = getattr(layout, "tab_rects", ())
+        mx, my = pygame.mouse.get_pos()
+        hover = next(
+            (
+                index
+                for index, (x, y, w, h) in enumerate(tab_rects)
+                if self._panel_pos(x, y)[0] <= mx <= self._panel_pos(x, y)[0] + w
+                and self._panel_pos(x, y)[1] <= my <= self._panel_pos(x, y)[1] + h
+            ),
+            None,
+        )
+        if hover is None:
+            return
+        texts = ("TACMAP: TACTICAL MAP", "SUPPORT: ORDERS STRIP", "INFO: UNIT STATUS")
+        if layout.help_text_pos is None:
+            return
+        help_x, help_bottom = self._panel_pos(*layout.help_text_pos)
+        text = self._font.render(f"{texts[hover]}  (TAB TO CYCLE)", True, _LABEL_COLOR)
+        self.screen.blit(text, (help_x, help_bottom - text.get_height()))
 
-        面板模式槽位 = panel_offset + fit (4,556)；回退模式 = 屏幕左下角（D8）。
-        视野框 = 屏幕 4 角 screen_to_world 逆变换（D4，top/iso 统一入口）。"""
+    def _draw_tactical_hud(self, service: BattleService, cam_x: float, cam_y: float, *, panel_tab: int = 0) -> None:
+        """W6 战术地图 + 信息窗口（同槽互斥，D1）→ H5 三页签分支：tab0 = TACMAP
+        （存量：地图 + 选中信息窗覆盖）、tab1 = INFO（信息窗常显）、tab2 = VEHICLE
+        （编队清单）。页签高亮 = TabRect 金色描边（官方 blink 语义 MVP）。"""
         if self._minimap_base is None:
             return
         if self._panel is not None and self._layout is not None:
             origin = map_origin_with_panel(self._panel_offset)
+            tab_rects = getattr(self._layout, "tab_rects", ())  # 测试伪造 layout 容错（H5 新字段）
         else:
             origin = (8, self.screen.get_height() - MINIMAP_SIZE_PX - 8)
+            tab_rects = ()
         width, height = self.screen.get_size()
         corners = [
             self.screen_to_world(float(sx), float(sy), cam_x, cam_y)
@@ -1676,6 +1708,18 @@ class Renderer:
         # 2.28 雷达三态（M6 纯感知层）：感知半径启用时逐帧 detect（输出不进 AI/命中
         # 判定）；None = 关闭（minimap 输出与存量逐字节一致）。
         sensor_states = detect(service, self.sensor_radius_tiles) if self.sensor_radius_tiles is not None else None
+        primary = service.selected
+        # H5 页签高亮（TabRect 金色描边——官方 blink 语义 MVP 静态化）。
+        if panel_tab < len(tab_rects):
+            tx, ty, tw, th = tab_rects[panel_tab]
+            sx, sy = self._panel_pos(tx, ty)
+            pygame.draw.rect(self.screen, (255, 210, 80), pygame.Rect(sx, sy, tw, th), width=2)
+        if panel_tab == 1:  # INFO：信息窗常显（原版页签语义——地图区被信息窗替换）
+            self._draw_info_or_hint(service, origin, primary)
+            return
+        if panel_tab == 2:  # VEHICLE：编队清单（玩家单位 roster）
+            self._draw_roster(service, origin)
+            return
         draw_minimap_overlay(
             self.screen,
             origin=origin,
@@ -1686,12 +1730,36 @@ class Renderer:
             sensor_states=sensor_states,
             sensor_radius_tiles=self.sensor_radius_tiles,
         )
-        primary = service.selected
         if isinstance(primary, Mech):  # 信息窗口仅机甲（Vehicle/Turret 无部位模型）
             # 2.17 热量条动画（M1）：显示值 lerp 200ms 平滑；shutdown 闪烁 2Hz（250ms 相位）。
             heat_value = self.heat_shown(primary.id, primary.heat.heat)
             blink_on = (not primary.heat.shutdown_active) or self.shutdown_blink_on()
             draw_info_window(self.screen, origin, primary, self._font, heat_value=heat_value, heat_blink=blink_on)
+
+    def _draw_info_or_hint(self, service: BattleService, origin: tuple[int, int], primary: Unit | None) -> None:
+        """H5 INFO 页签：选中机甲画信息窗（D1 同链），未选中画提示文字。"""
+        if isinstance(primary, Mech):
+            heat_value = self.heat_shown(primary.id, primary.heat.heat)
+            blink_on = (not primary.heat.shutdown_active) or self.shutdown_blink_on()
+            draw_info_window(self.screen, origin, primary, self._font, heat_value=heat_value, heat_blink=blink_on)
+        elif self._font is not None:
+            hint = self._font.render("INFO: SELECT A MECH", True, _LABEL_COLOR)
+            self.screen.blit(hint, (origin[0] + 8, origin[1] + 8))
+
+    def _draw_roster(self, service: BattleService, origin: tuple[int, int]) -> None:
+        """H5 VEHICLE 页签：玩家单位编队清单（id / 姿态 / hull%——官方页签语义
+        载具清单 MVP：机甲+载具混排）。"""
+        rect = pygame.Rect(origin[0], origin[1], MINIMAP_SIZE_PX, MINIMAP_SIZE_PX)
+        pygame.draw.rect(self.screen, (12, 16, 22), rect)
+        if self._font is None:
+            return
+        roster = [u for u in service.mechs.values() if u.faction.value == "player"]
+        for index, unit in enumerate(roster[:14]):
+            line = f"{unit.id}  {self._stance_text(unit)}  HULL {unit.hull_ratio * 100:.0f}%"
+            self.screen.blit(
+                self._font.render(line, True, _LABEL_COLOR),
+                (origin[0] + 8, origin[1] + 8 + index * 16),
+            )
 
     @staticmethod
     def _stance_text(unit: Unit) -> str:
