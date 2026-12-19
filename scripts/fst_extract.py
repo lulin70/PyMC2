@@ -1,5 +1,8 @@
 """MC2 FastFile 归档解析（T5-5，0xCADDECAF 格式——T5-1c 考证直源移植）。
 
+开发者侧提取工具（scripts/——非游戏运行时模块，由 tests/unit/test_fst.py
+与资产取证工作流真实调用）。
+
 格式（textures.fst 90,228,307 B 实测收口）：
 - 头 8 B：magic u32 = 0xCADDECAF + numFiles u32；
 - 索引：numFiles × 266 B entry{offset u32, csize u32, usize u32, crc u32, name[250]}

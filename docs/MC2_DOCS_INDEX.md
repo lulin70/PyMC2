@@ -240,5 +240,26 @@ SKILL_RANK_STEP = 0.06                      # 每级技能增量
 ---
 
 **文档状态**: ✅ 完整  
-**最后更新**: 2026-11-23  
+**最后更新**: 2026-12-19（补充收录波）  
 **维护者**: PyMC2 开发团队
+
+---
+
+## 补充收录（2026-12-19 整理评估波）
+
+本索引生成后新增的项目文档（按时间序，均经测试与 CI 验证）：
+
+| 文档 | 主题 |
+| -- | -- |
+| [W4-W5 设计系列](./W4_DESIGN_20261129.md) | 快存快读/载具/战役链等波次设计（W4-W9 各有 DESIGN/REQUIREMENTS/TEST_PLAN） |
+| [TRUE3D_DESIGN_20261209.md](./TRUE3D_DESIGN_20261209.md) | 真 3D 相机/渲染设计 |
+| [TC2_WIRING_PLAN_20261207.md](./TC2_WIRING_PLAN_20261207.md) | TC 波接线计划 |
+| [GAME_GUIDE_20261215.md](./GAME_GUIDE_20261215.md) | 玩家操作指南（键位/界面/流程，e2e 复演验证） |
+| [REPLICATION_REVIEW_20261215.md](./REPLICATION_REVIEW_20261215.md) | 复刻进度评审 |
+| [DEBT_REMEDIATION_PLAN_20261217.md](./DEBT_REMEDIATION_PLAN_20261217.md) | 技术债清偿计划 |
+| [G123_MISSION_SYSTEMS_PLAN_20261217.md](./G123_MISSION_SYSTEMS_PLAN_20261217.md) | 任务内容系统三波计划 |
+| [VISUAL_INTERACTION_GAP_20261217.md](./VISUAL_INTERACTION_GAP_20261217.md) | 与原版视觉/交互差异盘点（V/I 编号台账） |
+| [H_UI_INTERACTION_PLAN_20261218.md](./H_UI_INTERACTION_PLAN_20261218.md) | 界面交互六波计划（H1-H6 执行跟踪） |
+| [PROJECT_ASSESSMENT_20261219.md](./PROJECT_ASSESSMENT_20261219.md) | 项目整理评估（七维走读+四层面差距） |
+| [MAP_EDITOR_DESIGN_20261215.md](./MAP_EDITOR_DESIGN_20261215.md) | 任务编辑器设计 |
+| [P1A/P1B/P2/P3/P4 设计系列](./P1A_DESIGN_20261121.md) | 高程/视线/脚本/资产/ pak 波设计 |

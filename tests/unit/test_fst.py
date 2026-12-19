@@ -11,8 +11,7 @@ import zlib
 from pathlib import Path
 
 import pytest
-
-from pymc2.infrastructure.fst import FastFileError, extract_all, extract_entry, read_index
+from scripts.fst_extract import FastFileError, extract_all, extract_entry, read_index
 
 _RETAIL_FST = Path("/tmp/mc2_iso/MechCommander 2/Game Files/textures.fst")
 _require_asset = pytest.mark.skipif(
