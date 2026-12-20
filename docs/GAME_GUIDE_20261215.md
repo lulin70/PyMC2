@@ -83,6 +83,9 @@
 - 天气（H6，脚本驱动）：clear/rain/storm 三态——rain 全屏压暗+雨丝；storm 更深压暗，
   闪电判定链按官方缺省 1.0s 间隔掷骰，命中即全屏白闪渐隐（lightningLevel 64-255 直源
   weather.cpp）；切回 clear 即停闪。
+- 特效（V4 直源）：命中/脱靶迸发参数直源官方 Data/Effects/mc2.fx（904 特效全解析）——
+  能量武器命中 Generic_Hit、弹道 AC_10_Hit、导弹 Swarm_LRM_Hit、脱靶 Ground_Hit_Small
+  （Effects.csv 弹种映射）；无官方资产自动回退程序化特效。
 - 音频：官方音效/BGM（任务曲 mc2_XX）/ Betty 语音（任务目标/胜负/战利品）按官方资产自动启用；任务无官方曲则静音。
 - 开局简报：RETURN/空格确认进战斗。
 - 结算：ENTER/空格/点击继续。
@@ -117,3 +120,6 @@
   扩全（PageUp/PageDown/End/SHIFT+SPACE/CTRL+SHIFT+W，§3）、右键后勤（§3）、
   底栏三页签（TAB，§3）、天气三态+闪电白闪（§5）——分别经 test_h1-h6 系列自动化
   复演验证（截图 docs/assets/uat_h1-h6/）。
+* 2026-12-20 观感收口两波：V5 装配 Lab 屏官方 mcl_mc.fit 位图底图+确认/取消按钮
+  （§5 流程 L 键）；V4 特效直源（§5 特效条目，mc2.fx 904 特效解析+弹种映射）——
+  分别经 test_v5_mech_lab_e2e/test_v4_fx_direct_source_e2e 验证（截图 uat_v5/uat_v4）。

@@ -964,6 +964,7 @@ class BattleService:
                     "impact_y": projectile.impact_y,
                     "damage": projectile.damage,
                     "location": projectile.location,
+                    "wtype": projectile.wtype.value,  # V4：FXDirector 直源 hit 特效名映射
                 },
             )
             if killed and target is not None:

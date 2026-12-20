@@ -420,6 +420,8 @@ def create_game(
     game.service.dispatcher = game.dispatcher
     # V5 官方装配 Lab 屏（mcl_mc.fit lazy 解析缓存；无资产包/解析失败 → None 程序化回退）。
     game.lab_layout = asset_pack.mech_lab_layout if asset_pack is not None else None
+    # V4 mc2.fx 直源库注入（lazy 解析缓存；无资产包/损坏流 → None 程序化特效回退）。
+    game.fx.set_fx_library(asset_pack.fx_library if asset_pack is not None else None)
     # T-C5：AudioBus 官方音效资产注入（惰性首触发时 sfx_index 取 wav；None=合成恒等）。
     game.audio.set_asset_pack(asset_pack)
     # W7 表现接线（D5/D6）：combat_hook 同帧双分发 + 粒子层注入渲染尾段

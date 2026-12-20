@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 import pygame
 
 if TYPE_CHECKING:
+    from pymc2.infrastructure.mc2_fx import FxLibrary
     from pymc2.presentation.renderer import Renderer
     from pymc2.services.battle_service import BattleService
 
@@ -38,6 +39,22 @@ SMOKE_LIFE_S = 1.1  # 烟雾粒寿命（上飘渐散）
 FIRE_LIFETIME_S = 2.0  # destroy 后残骸火焰持续时长（FR-2.3）
 FIRE_INTERVAL_S = 0.05  # 火焰粒发射间隔
 GRAVITY_PX_S2 = 260.0  # 爆炸粒下坠加速度（FR-2.2 重力可调）
+
+# V4 mc2.fx 直源消费（考证：Data/Objects/Effects.csv weaponfx.cpp + mc2.fx 子特效实测）：
+# 官方 hit 名映射（Effects.csv 首列 weaponId 分族——ENERGY=激光/PPC、BALLISTIC=AC/Gauss、
+# MISSILE=SRM/LRM/Swarm）；miss 落点统一 Ground_Hit_Small。
+HIT_EFFECT_BY_WTYPE: dict[str, str] = {
+    "ENERGY": "Generic_Hit",
+    "BALLISTIC": "AC_10_Hit",
+    "MISSILE": "Swarm_LRM_Hit",
+}
+MISS_EFFECT_NAME = "Ground_Hit_Small"
+# 直源参数标定：官方世界单位 → px。Sparks speed=150 × 0.6 = 90 px/s ≈ 现状爆炸初速
+# （互证口径）；计数/寿命设上限防 512 池挤兑（Generic_Hit 子特效合计 max=87）。
+FX_SPEED_SCALE_PX = 0.6
+FX_SPEED_CAP_PX = 260.0
+FX_BURST_COUNT_CAP = 48
+FX_LIFE_CAP_S = 1.5
 
 # 粒子种类基色（程序化合成，无资产）；fade 以透明度衰减近似 alpha 渐隐。
 PARTICLE_COLORS: dict[str, tuple[int, int, int]] = {
@@ -69,8 +86,20 @@ class ParticlePool:
         self.life = [0.0] * limit
         self.max_life = [0.0] * limit
         self.size = [0.0] * limit
+        # V4 直源颜色通道：None = 回退 PARTICLE_COLORS[kind]（存量路径零差异）。
+        self.color: list[tuple[int, int, int] | None] = [None] * limit
 
-    def spawn(self, kind: str, x: float, y: float, vx: float, vy: float, life: float, size: float) -> bool:
+    def spawn(
+        self,
+        kind: str,
+        x: float,
+        y: float,
+        vx: float,
+        vy: float,
+        life: float,
+        size: float,
+        color: tuple[int, int, int] | None = None,
+    ) -> bool:
         """入池一粒（满员丢弃返回 False，不抛异常——U12 口径）。"""
         if self.count >= self.limit:
             return False
@@ -84,6 +113,7 @@ class ParticlePool:
         self.life[index] = life
         self.max_life[index] = life
         self.size[index] = size
+        self.color[index] = color
         return True
 
     def update(self, dt: float) -> None:
@@ -120,6 +150,7 @@ class ParticlePool:
             self.life[index] = self.life[last]
             self.max_life[index] = self.max_life[last]
             self.size[index] = self.size[last]
+            self.color[index] = self.color[last]
         self.count = last
 
 
@@ -132,20 +163,38 @@ class FXDirector:
         self._smoke_timers: dict[str, float] = {}  # unit_id → 距上次冒烟累计
         self._fires: list[list[float]] = []  # 火焰源 [x, y, 剩余时长]
         self._surface_cache: dict[tuple[str, int, int], tuple[pygame.Surface, int]] = {}
+        self._fx_library: FxLibrary | None = None  # V4 直源库（None=程序化回退）
+
+    def set_fx_library(self, library: FxLibrary | None) -> None:
+        """V4：注入 mc2.fx 直源库（MC2AssetPack.fx_library；None=程序化特效不变）。"""
+        self._fx_library = library
 
     def on_event(self, kind: str, payload: dict) -> None:
         """combat_hook 直连入口（契约表）：impact/destroy 发射；fire 由拖尾发射器自持。
 
         miss 路径（2.13）：8 粒尘土迸发 + 1 枚贴地圆形弹着标记（fade_marker，
         零速度静止 → 与上飘尘土并存不互相覆盖；池寿命衰减给出 255→0 线性淡出，
-        200ms 后移除——与 AnimationClock.alpha_fade 同式语义）。"""
+        200ms 后移除——与 AnimationClock.alpha_fade 同式语义）。
+        V4 直源：库在场时命中按 wtype → 官方 hit 特效名（Effects.csv 直源）取
+        子特效聚合参数（计数/寿命/初速/颜色）；miss 走 Ground_Hit_Small（计数
+        钳 MISS_DUST_COUNT 防池挤兑）；无库/名字缺失/无粒子子特效 → 现状程序化。"""
         if kind == "impact":
             x = float(payload["impact_x"])
             y = float(payload["impact_y"])
             if payload.get("will_hit"):
-                self._spawn_burst(x, y, EXPLOSION_COUNT, "explosion", EXPLOSION_LIFE_S, 90.0, size=5.0)
+                burst = self._burst_params(HIT_EFFECT_BY_WTYPE.get(str(payload.get("wtype", "")), ""))
+                if burst is not None:
+                    count, life, speed, rgb = burst
+                    self._spawn_burst(x, y, count, "explosion", life, speed, size=5.0, color=rgb)
+                else:
+                    self._spawn_burst(x, y, EXPLOSION_COUNT, "explosion", EXPLOSION_LIFE_S, 90.0, size=5.0)
             else:
-                self._spawn_burst(x, y, MISS_DUST_COUNT, "dust", EXPLOSION_LIFE_S * 0.5, 40.0, size=3.0)
+                burst = self._burst_params(MISS_EFFECT_NAME)
+                if burst is not None:
+                    count, life, speed, rgb = burst
+                    self._spawn_burst(x, y, min(count, MISS_DUST_COUNT), "dust", life, speed, size=3.0, color=rgb)
+                else:
+                    self._spawn_burst(x, y, MISS_DUST_COUNT, "dust", EXPLOSION_LIFE_S * 0.5, 40.0, size=3.0)
                 self.pool.spawn("fade_marker", x, y, 0.0, 0.0, FADE_MARKER_LIFE_S, FADE_MARKER_SIZE_PX)
         elif kind == "destroy":
             x = float(payload.get("x", 0.0))
@@ -186,10 +235,46 @@ class FXDirector:
         self._fires = [fire for fire in self._fires if fire[2] > 0.0]
         self.pool.update(dt)
 
+    def _burst_params(self, name: str) -> tuple[int, float, float, tuple[int, int, int]] | None:
+        """V4 直源迸发参数（官方复合 Effect → 一级粒子子特效聚合）：
+
+        - count = 子特效 maxParticleCount 合计（FX_BURST_COUNT_CAP 钳）；
+        - life = 子特效 lifeSpan 最大值（FX_LIFE_CAP_S 钳）；
+        - speed = 初速最高子特效（主视觉）speed_mean × FX_SPEED_SCALE_PX
+          （FX_SPEED_CAP_PX 钳）；
+        - color = 同子特效 RGBA 前 3 通道 ×255。
+        无库/名字缺失/无粒子子特效/初速 0 → None（回退程序化）。"""
+        if self._fx_library is None or not name:
+            return None
+        spec = self._fx_library.get(name)
+        if spec is None:
+            return None
+        children = [child for child in self._fx_library.children(spec) if child.max_particle_count > 0]
+        if not children:
+            return None
+        lead = max(children, key=lambda child: child.speed_mean)
+        if lead.speed_mean <= 0.0:
+            return None
+        count = min(FX_BURST_COUNT_CAP, sum(child.max_particle_count for child in children))
+        life = min(FX_LIFE_CAP_S, max(child.life_span for child in children))
+        speed = min(FX_SPEED_CAP_PX, lead.speed_mean * FX_SPEED_SCALE_PX)
+        r, g, b = (int(round(channel * 255)) for channel in lead.color_rgba[:3])
+        return count, life, speed, (r, g, b)
+
     def _spawn_burst(
-        self, x: float, y: float, count: int, kind: str, life: float, speed: float, *, size: float
+        self,
+        x: float,
+        y: float,
+        count: int,
+        kind: str,
+        life: float,
+        speed: float,
+        *,
+        size: float,
+        color: tuple[int, int, int] | None = None,
     ) -> None:
-        """径向迸发（爆炸/尘土共用）：均匀角向 + 随机速率（FR-2.2 可调参）。"""
+        """径向迸发（爆炸/尘土共用）：均匀角向 + 随机速率（FR-2.2 可调参）。
+        V4：color 直源透传池通道（None=回退 PARTICLE_COLORS[kind]）。"""
         for _ in range(count):
             angle = self._rng.uniform(0.0, math.tau)
             velocity = speed * self._rng.uniform(0.35, 1.0)
@@ -201,6 +286,7 @@ class FXDirector:
                 math.sin(angle) * velocity,
                 life * self._rng.uniform(0.7, 1.0),
                 size,
+                color,
             )
 
     def draw_ground(self, renderer: Renderer) -> None:
@@ -226,7 +312,7 @@ class FXDirector:
             return
         cam_x, cam_y = renderer.last_cam
         kinds, xs, ys = pool.kind, pool.x, pool.y
-        lifes, max_lifes, sizes = pool.life, pool.max_life, pool.size
+        lifes, max_lifes, sizes, colors = pool.life, pool.max_life, pool.size, pool.color
         blit = renderer.screen.blit
         surface_cache = self._surface_cache
         skip_ground = only_kinds is None  # 空气通道跳过贴地 kind（draw_ground 消费）
@@ -246,7 +332,9 @@ class FXDirector:
                 sx, sy = world_to_screen(x, y, cam_x, cam_y)
                 sy -= elev_offset(tile_of_px(x, y), y, cam_y)  # 随 tile 高程上移
                 fade = lifes[index] / max_lifes[index] if max_lifes[index] > 0.0 else 0.0
-                surface, half = self._particle((kind, sizes[index] * depth_scale(y, cam_y), fade), surface_cache)
+                surface, half = self._particle(
+                    (kind, sizes[index] * depth_scale(y, cam_y), fade, colors[index]), surface_cache
+                )
                 blit(surface, (sx - half, sy - half))
         else:  # top：恒等变换 + depth=1（_unit_depth_scale 语义内联，免逐粒方法调用）
             flat = renderer._render_flat
@@ -265,23 +353,27 @@ class FXDirector:
                 if not flat:
                     sy -= elev_offset(tile_of_px(x, y), y, cam_y)
                 fade = lifes[index] / max_lifes[index] if max_lifes[index] > 0.0 else 0.0
-                surface, half = self._particle((kind, sizes[index], fade), surface_cache)
+                surface, half = self._particle((kind, sizes[index], fade, colors[index]), surface_cache)
                 blit(surface, (sx - half, sy - half))
 
     def _particle(
-        self, key: tuple[str, float, float], surface_cache: dict[tuple[str, int, int], tuple[pygame.Surface, int]]
+        self,
+        key: tuple[str, float, float, tuple[int, int, int] | None],
+        surface_cache: dict[tuple[str, int, int], tuple[pygame.Surface, int]],
     ) -> tuple[pygame.Surface, int]:
-        """预合成粒子 surface（缓存键 = 种类 + 尺寸量化 + 透明度量化档）：
-        首见烘焙、复用 blit——512 粒满载时零逐帧 surface 分配（D4 对策）。"""
-        kind, size, fade = key
+        """预合成粒子 surface（缓存键 = 种类 + 尺寸量化 + 透明度量化档 + 颜色档）：
+        首见烘焙、复用 blit——512 粒满载时零逐帧 surface 分配（D4 对策）。
+        V4：color 非 None 覆盖 PARTICLE_COLORS[kind]（直源 RGBA 前 3 通道）。"""
+        kind, size, fade, color = key
         size_q = max(1, round(size / _SIZE_QUANT) * _SIZE_QUANT)
         alpha_q = max(1, min(_ALPHA_STEPS, round(fade * _ALPHA_STEPS)))
-        cache_key = (kind, size_q, alpha_q)
+        rgb = color if color is not None else PARTICLE_COLORS[kind]
+        cache_key = (kind, size_q, alpha_q) if color is None else (f"{kind}#{rgb}", size_q, alpha_q)
         entry = surface_cache.get(cache_key)
         if entry is None:
             radius = max(1, size_q // 2)
             surface = pygame.Surface((radius * 2 + 1, radius * 2 + 1), pygame.SRCALPHA)
-            pygame.draw.circle(surface, (*PARTICLE_COLORS[kind], 255), (radius, radius), radius)
+            pygame.draw.circle(surface, (*rgb, 255), (radius, radius), radius)
             surface.set_alpha(round(255 * alpha_q / _ALPHA_STEPS))
             entry = (surface, radius)  # 宽 = 2r+1 → blit (sx−r, sy−r) 即中心对齐
             surface_cache[cache_key] = entry

@@ -64,6 +64,7 @@ import pygame
 from PIL import Image
 
 from pymc2.infrastructure.ase_parser import AseParseError, AseScene, parse_ase
+from pymc2.infrastructure.mc2_fx import FxLibrary, FxParseError, parse_fx_library
 from pymc2.infrastructure.mesh_render import (
     HEADING_STEPS,
     WALK_PHASE_COUNT,
@@ -531,6 +532,9 @@ class MC2AssetPack:
         self._scaled_cache: dict[tuple[str, bool, int], pygame.Surface | None] = {}
         self._mech_lab_layout: ButtonLayout | None = None
         self._mech_lab_layout_loaded = False
+        # V4 mc2.fx 特效库直源（lazy 解析缓存；缺失/损坏 → None 程序化回退）。
+        self._fx_library: FxLibrary | None = None
+        self._fx_library_loaded = False
         self._unit_resolve_cache: dict[tuple[str, bool], pygame.Surface | None] = {}
         self._unit_scaled_cache: dict[tuple[str, bool, int], pygame.Surface | None] = {}
         # P4 机甲朝向帧：stem → 16 帧原生 Surface（None=负缓存）/ (kind, heading, size) → 缩放帧。
@@ -1331,6 +1335,24 @@ class MC2AssetPack:
                     sheets[stem] = sheet
         self._mech_lab_layout = _build_button_layout(sections, sheets)
         return self._mech_lab_layout
+
+    @property
+    def fx_library(self) -> FxLibrary | None:
+        """Data/Effects/mc2.fx 官方特效库直源解析（lazy 缓存，V4）。
+
+        全 904 spec 流消费到 EOF 为成功口径（parse_fx_library）；文件缺失或流损坏
+        （FxParseError）→ None——FXDirector 降级现状程序化特效，零行为差。"""
+        if self._fx_library_loaded:
+            return self._fx_library
+        self._fx_library_loaded = True
+        path = self.root / "Data" / "Effects" / "mc2.fx"
+        if not path.is_file():
+            return None
+        try:
+            self._fx_library = parse_fx_library(path.read_bytes())
+        except FxParseError:
+            self._fx_library = None
+        return self._fx_library
 
     def _family_pool(self, family: str) -> tuple[pygame.Surface, ...]:
         """族 → 候选帧元组（V11）：该族生物群系 JPG 派生帧（stem 排序 + 帧行主序）在前，
