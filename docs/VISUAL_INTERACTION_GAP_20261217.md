@@ -12,7 +12,7 @@
 | V2 | 默认相机 | 3D 俯仰相机（SHIFT+方向 旋转/俯仰、±缩放，missiongui.cpp:236-239/232-235） | 默认 top 2D 投影；`--projection true3d` 才对齐原版相机链（camera3d 语义=高复现） | 中——默认投影不一致 |
 | V3 | 机体渲染 | TGL/ASE 3D 网格实时渲染（tgl.h:660 listOfTriangles；highlanderIdle.ase） | ASE 网格直绘（资产在场）+ 程序化色块回退（无资产）；walk 相位已接 | 中高——Getup/Hit 官方 gesture 轨迹未解析（F-D 近似留痕） |
 | V4 | 特效 | Data/Effects/mc2.fx 单一二进制特效定义（粒子/弹道/爆炸全在 fx 描述） | FXDirector 程序化粒子（烟/火/尾迹）；mc2.fx 未解析 | 中——观感近似非直源（挂起留痕） |
-| V5 | UI 绘制 | 官方 fit 位图 UI：buttonlayout.fit + Icons + LogisticsScreen FIT 构造（GUI/LogisticsScreen.cpp:93-220） | 全程序化绘制（HUD/菜单/简报/百科/选项均为代码画） | **大——观感代差最大项**（资产已可解析未复用） |
+| V5 | UI 绘制 | 官方 fit 位图 UI：buttonlayout.fit + Icons + LogisticsScreen FIT 构造（GUI/LogisticsScreen.cpp:93-220） | 全程序化绘制（HUD/菜单/简报/百科/选项均为代码画） | **大——观感代差最大项**（资产已可解析未复用）。**部分收口**：底栏（H1/Wave V3）+ 装配 Lab 屏 mcl_mc.fit 位图化（2026-12-20 V5 波：官方底图+按钮几何接管，MechLabScreen.cpp:109 直源；菜单/简报/百科仍程序化） |
 | V6 | 底栏结构 | 三页签 TACMAP/INFO/VEHICLE（controlgui.cpp:2779-2808 buttons 12-14）+ helpText 悬停说明（:971-980） | 单页 HUD + 编队栏（G3 新增）+ 键位帮助浮层 | 中 |
 | V7 | 过场视频 | 任务选择/简报播 .bik 视频（MissionSelectionScreen.cpp:141-259） | 本库 Movies 0 bik / 32 tga（资产缺）→ 程序化标题卡（G2） | 资产制约，留痕 |
 | V8 | 天气/光照 | weather.cpp MaxRainDrops/ChanceOfRain + lightening 天气光 + 动态光源旋转（missiongui.cpp:241-244 rotateLight） | 二态 rain（G1 脚本动作）+140 雨丝；光照标定+实时动态影已收口（T6-1） | 中——无雪/雷暴/昼夜光联动 |

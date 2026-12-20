@@ -49,5 +49,5 @@ H 波后已收口的差距：战术指令全集（I3）、右键后勤（I1）�
 | 4 | pytest-cov + 覆盖率门禁（≥80% P9 口径） | §2-4 |
 | 5 | main.py 拆 main_game.py/main_events.py；renderer.py 拆 HUD/面板子模块 | god-file |
 | 6 | mc2.fx 解析器（特效直源）+ 3D 光照 dim 联动（H6 留痕项） | V4/V8 |
-| 7 | 后勤屏位图化（LogisticsScreen fit 直源） | V5 |
+| 7 | ~~后勤屏位图化~~ V5 波已动工（2026-12-20）：装配 Lab mcl_mc.fit 位图化收口；整备摘要/简报/菜单仍文本程序化（留后续） | V5 |
 | 8 | 性能基准套件（帧预算/资产加载时长断言） | §2-4 |

@@ -51,7 +51,7 @@ from pymc2.domain.scripting.mission_script import (
     load_mission_script,
 )
 from pymc2.domain.terrain_rules import default_road_tiles
-from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
+from pymc2.infrastructure.mc2_assets import ButtonLayout, MC2AssetPack, default_pack_root
 from pymc2.infrastructure.mission_pak import MissionTerrain, WaterParams, load_mission_pak, load_mission_water
 from pymc2.infrastructure.prefs import DEFAULT_VIEW as DEFAULT_CAMERA_VIEW
 from pymc2.infrastructure.prefs import (
@@ -311,6 +311,8 @@ class Game:
     # 战局状态不变）。
     screen_state: str = "battle"  # "battle" | "mech_lab" | "roster" | "briefing"（2.33）| "mechlopedia"（G3）
     mech_lab: MechLabState | None = None
+    # V5 官方装配 Lab 屏：mcl_mc.fit 解析结果（create_game 从 pack 注入；None=纯程序化）。
+    lab_layout: ButtonLayout | None = None
     pilot_panel: PilotPanelState | None = None  # W8 驾驶员面板状态（R 键惰性创建）
     mechlopedia: MechlopediaState | None = None  # G3 机体百科状态（P 键惰性创建）
     show_keyboard_ref: bool = False  # G3 键位帮助浮层（H 键翻转；任意键关闭）
@@ -416,6 +418,8 @@ def create_game(
         requisition_points=requisition_points,
     )
     game.service.dispatcher = game.dispatcher
+    # V5 官方装配 Lab 屏（mcl_mc.fit lazy 解析缓存；无资产包/解析失败 → None 程序化回退）。
+    game.lab_layout = asset_pack.mech_lab_layout if asset_pack is not None else None
     # T-C5：AudioBus 官方音效资产注入（惰性首触发时 sfx_index 取 wav；None=合成恒等）。
     game.audio.set_asset_pack(asset_pack)
     # W7 表现接线（D5/D6）：combat_hook 同帧双分发 + 粒子层注入渲染尾段
@@ -1108,7 +1112,12 @@ def _toggle_mech_lab(game: Game) -> None:
         game.screen_state = "battle"
         return
     if game.mech_lab is None:
-        state = MechLabState()
+        offset = (0, 0)
+        if game.lab_layout is not None:
+            # V5：官方 800×600 画布 → 窗口居中（画布超窗任一轴 → 钳 0 顶/左对齐）。
+            width, height = game.lab_layout.canvas_size
+            offset = (max(0, (WINDOW_WIDTH_PX - width) // 2), max(0, (WINDOW_HEIGHT_PX - height) // 2))
+        state = MechLabState(layout=game.lab_layout, layout_offset=offset)
         player_mech = next((m for m in game.service.mechs.values() if m.faction is Faction.PLAYER), None)
 
         def _confirm(config: LoadoutConfig) -> None:

@@ -172,6 +172,9 @@ ASE_WALK_MAX_STEMS = 8
 # Wave V3 UI 面板：buttonlayout1280.fit（相对 Data/ 的布局定义路径）与解析参数。
 # 官方布局设计画布 1024×768（[HiresOffsets] 在 1280 宽屏下 x+128 居中、底边锚定）。
 BUTTON_LAYOUT_FIT_RELPATH = Path("Art/buttonlayout1280.fit")
+# V5 装配 Lab 屏：mcl_mc.fit（MechLabScreen.cpp:109 直源——官方 800×600 机库准备屏，
+# Static0..46 图集铺底 + Button0=cancel/Button1=accept + 26 Rects 槽位区）。
+LAB_LAYOUT_FIT_RELPATH = Path("Art/mcl_mc.fit")
 _BUTTON_SECTION_RE = re.compile(r"^\[(\w+)\]")
 _BUTTON_ENTRY_RE = re.compile(r"^(?:l|st)\s+(\w+)\s*=\s*(.*)$")
 _BUTTON_STATIC_PREFIX = "Static"
@@ -526,6 +529,8 @@ class MC2AssetPack:
         )  # pack 统计：成功索引的 TGA 数量
         self._resolve_cache: dict[tuple[str, bool], pygame.Surface | None] = {}
         self._scaled_cache: dict[tuple[str, bool, int], pygame.Surface | None] = {}
+        self._mech_lab_layout: ButtonLayout | None = None
+        self._mech_lab_layout_loaded = False
         self._unit_resolve_cache: dict[tuple[str, bool], pygame.Surface | None] = {}
         self._unit_scaled_cache: dict[tuple[str, bool, int], pygame.Surface | None] = {}
         # P4 机甲朝向帧：stem → 16 帧原生 Surface（None=负缓存）/ (kind, heading, size) → 缩放帧。
@@ -1295,6 +1300,37 @@ class MC2AssetPack:
             if path.is_file():
                 self._blip = _load_surface(path)
         return self._blip
+
+    @property
+    def mech_lab_layout(self) -> ButtonLayout | None:
+        """mcl_mc.fit 官方装配 Lab 屏解析（lazy 缓存，V5）：布局缺失/零部件零解析 → None。
+
+        复用 _build_button_layout 通用管线（Static0..46 图集铺底 + Button0..4 正常态
+        进 pieces——与 buttonlayout1280.fit 同构）。图集查找先走 _sprites 索引
+        （Data/Art 扫描收录 mcl_mc_*），未收录的引用 stem 按 Data/Art 按需补载。"""
+        if self._mech_lab_layout_loaded:
+            return self._mech_lab_layout
+        self._mech_lab_layout_loaded = True
+        fit_path = self.root / "Data" / LAB_LAYOUT_FIT_RELPATH
+        if not fit_path.is_file():
+            return None
+        sections = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace"))
+        sheets = dict(self._sprites)
+        art_dir = self.root / "Data" / "Art"
+        for section in sections.values():
+            file_name = section.get("FileName")
+            if not isinstance(file_name, str):
+                continue
+            stem = file_name.lower().removesuffix(".tga")
+            if stem in sheets:
+                continue
+            tga_path = art_dir / f"{stem}.tga"
+            if tga_path.is_file():
+                sheet = _load_surface(tga_path)
+                if sheet is not None:
+                    sheets[stem] = sheet
+        self._mech_lab_layout = _build_button_layout(sections, sheets)
+        return self._mech_lab_layout
 
     def _family_pool(self, family: str) -> tuple[pygame.Surface, ...]:
         """族 → 候选帧元组（V11）：该族生物群系 JPG 派生帧（stem 排序 + 帧行主序）在前，

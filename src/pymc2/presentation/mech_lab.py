@@ -17,6 +17,7 @@ from pymc2.domain.loadout import (
     LoadoutConfig,
     WeaponSlotConfig,
 )
+from pymc2.infrastructure.mc2_assets import ButtonLayout
 from pymc2.services.loadout_service import LoadoutService
 
 # ---------------------------------------------------------------------------
@@ -57,10 +58,24 @@ _SLOT = (70, 76, 88)
 
 
 class MechLabState:
-    """装配界面运行时状态（设计 §4.1）。"""
+    """装配界面运行时状态（设计 §4.1）。
 
-    def __init__(self, service: LoadoutService | None = None) -> None:
+    V5 官方位图：layout = mcl_mc.fit 解析结果（pack.mech_lab_layout），
+    layout_offset = 官方 800×600 画布 → 窗口居中偏移；布局在场时确认/取消按钮
+    用官方 Button1/Button0 几何（dest − canvas_origin + offset），交互矩形同步
+    重映射——None 保持纯程序化路径逐字节不变。"""
+
+    def __init__(
+        self,
+        service: LoadoutService | None = None,
+        layout: ButtonLayout | None = None,
+        layout_offset: tuple[int, int] = (0, 0),
+    ) -> None:
         self.service = service if service is not None else LoadoutService()
+        self.layout = layout
+        self.layout_offset = layout_offset
+        self.confirm_rect = _official_button_rect(layout, "Button1", layout_offset)
+        self.cancel_rect = _official_button_rect(layout, "Button0", layout_offset)
         self.config: LoadoutConfig = self.service.default_config()
         self.phase: str = "idle"  # idle | dragging
         self.drag_spec_name: str | None = None  # 拖拽中的武器目录名
@@ -84,6 +99,22 @@ class MechLabState:
     def show_error(self, message: str) -> None:
         self.error_line = message
         self.error_frames = 120
+
+
+def _official_button_rect(
+    layout: ButtonLayout | None,
+    piece_name: str,
+    offset: tuple[int, int],
+) -> pygame.Rect | None:
+    """官方按钮段 → 窗口交互矩形（dest − canvas_origin + offset）；无布局/无该段 → None。"""
+    if layout is None:
+        return None
+    for piece in layout.pieces:
+        if piece.name == piece_name:
+            x = piece.dest[0] - layout.canvas_origin[0] + offset[0]
+            y = piece.dest[1] - layout.canvas_origin[1] + offset[1]
+            return pygame.Rect(x, y, piece.surface.get_width(), piece.surface.get_height())
+    return None
 
 
 def handle_mech_lab_event(state: MechLabState, event: pygame.event.Event) -> bool:
@@ -128,15 +159,17 @@ def _on_mousedown(state: MechLabState, pos: tuple[int, int]) -> bool:
 
 def _on_mouseup(state: MechLabState, pos: tuple[int, int]) -> bool:
     if state.phase != "dragging":
-        # 按钮点击（FR-4.2 [确认][取消]）
-        if CONFIRM_RECT.collidepoint(pos):
+        # 按钮点击（FR-4.2 [确认][取消]；V5 官方布局在场时用官方按钮几何）
+        confirm_rect = state.confirm_rect if state.confirm_rect is not None else CONFIRM_RECT
+        cancel_rect = state.cancel_rect if state.cancel_rect is not None else CANCEL_RECT
+        if confirm_rect.collidepoint(pos):
             err = state.config.validate()
             if err is not None:
                 state.show_error(f"{err.code}: {err.message}")  # 超重确认拦截（FR-2.3）
             elif state.on_confirm is not None:
                 state.on_confirm(state.config)
             return True
-        if CANCEL_RECT.collidepoint(pos):
+        if cancel_rect.collidepoint(pos):
             state.config = state.service.default_config(state.config.chassis_kind)
             return True
         return False
@@ -186,9 +219,23 @@ def _slot_at(pos: tuple[int, int]) -> str | None:
 
 
 def draw_mech_lab(surface: pygame.Surface, state: MechLabState) -> None:
-    """整屏绘制装配界面（纯程序化）。"""
+    """整屏绘制装配界面（V5：有官方布局 → mcl_mc.fit 底图+按钮位图铺底，动态面板
+    程序化叠绘；无布局 → 纯程序化逐字节不变）。"""
     surface.fill(_BG)
+    layout = state.layout
     font = state.font
+    if layout is not None:
+        ox, oy = state.layout_offset
+        origin_x, origin_y = layout.canvas_origin
+        for piece in layout.pieces:
+            surface.blit(piece.surface, (piece.dest[0] - origin_x + ox, piece.dest[1] - origin_y + oy))
+        # 官方按钮文字：TextID 27300/27303 为字符串资源 id（资产无字符串表——
+        # H1 本地文案留痕先例），官方位图上叠本地文案保可用性。
+        if font is not None:
+            for rect, text in ((state.cancel_rect, "CANCEL"), (state.confirm_rect, "CONFIRM")):
+                if rect is not None:
+                    label = font.render(text, True, _TEXT)
+                    surface.blit(label, (rect.centerx - label.get_width() // 2, rect.centery - label.get_height() // 2))
     if font is None:
         return
 
@@ -230,11 +277,12 @@ def draw_mech_lab(surface: pygame.Surface, state: MechLabState) -> None:
         value = state.config.armor_allocation.get(loc, 0)
         surface.blit(font.render(f"{loc.upper():<3} {value:>3}/{cap}", True, _TEXT), (SUMMARY_RECT.x + 10, y))
         y += 20
-    confirm_color = _OK if not overweight else (90, 60, 60)
-    pygame.draw.rect(surface, confirm_color, CONFIRM_RECT, border_radius=4)
-    surface.blit(font.render("CONFIRM", True, _TEXT), (CONFIRM_RECT.x + 18, CONFIRM_RECT.y + 8))
-    pygame.draw.rect(surface, _SLOT, CANCEL_RECT, border_radius=4)
-    surface.blit(font.render("CANCEL", True, _TEXT), (CANCEL_RECT.x + 20, CANCEL_RECT.y + 8))
+    if state.confirm_rect is None:  # V5：官方按钮位图在场（confirm_rect 非 None）→ 程序化按钮不画
+        confirm_color = _OK if not overweight else (90, 60, 60)
+        pygame.draw.rect(surface, confirm_color, CONFIRM_RECT, border_radius=4)
+        surface.blit(font.render("CONFIRM", True, _TEXT), (CONFIRM_RECT.x + 18, CONFIRM_RECT.y + 8))
+        pygame.draw.rect(surface, _SLOT, CANCEL_RECT, border_radius=4)
+        surface.blit(font.render("CANCEL", True, _TEXT), (CANCEL_RECT.x + 20, CANCEL_RECT.y + 8))
 
     # 底部：错误行/提示（FR-2.3 红显）
     pygame.draw.rect(surface, _PANEL, FOOTER_RECT, border_radius=4)
