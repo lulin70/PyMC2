@@ -61,7 +61,13 @@ from pymc2.infrastructure.prefs import (
     save_volumes,
 )
 from pymc2.presentation.audio import AudioBus
-from pymc2.presentation.briefing import BriefingData, build_briefing_data, draw_briefing, is_confirm_key
+from pymc2.presentation.briefing import (
+    BriefingData,
+    build_briefing_data,
+    draw_briefing,
+    is_confirm_key,
+    official_deploy_rect,
+)
 from pymc2.presentation.camera_ctl import CameraController
 from pymc2.presentation.force_group_bar import draw_force_group_bar
 from pymc2.presentation.keyboard_ref import draw_keyboard_ref
@@ -78,6 +84,7 @@ from pymc2.presentation.main_menu import (
     draw_main_menu,
     draw_mission_select,
     mission_titles,
+    official_menu_rects,
 )
 from pymc2.presentation.mech_lab import MechLabState, draw_mech_lab, handle_mech_lab_event
 from pymc2.presentation.mechlopedia import (
@@ -313,6 +320,11 @@ class Game:
     mech_lab: MechLabState | None = None
     # V5 官方装配 Lab 屏：mcl_mc.fit 解析结果（create_game 从 pack 注入；None=纯程序化）。
     lab_layout: ButtonLayout | None = None
+    # V5b 官方主菜单/简报布局（create_game 从 pack 注入；None=程序化回退）。
+    main_menu_layout: ButtonLayout | None = None
+    briefing_layout: ButtonLayout | None = None
+    briefing_offset: tuple[int, int] = (0, 0)
+    briefing_deploy_rect: pygame.Rect | None = None  # 官方 PLAY 按钮屏矩形（None=键盘-only）
     pilot_panel: PilotPanelState | None = None  # W8 驾驶员面板状态（R 键惰性创建）
     mechlopedia: MechlopediaState | None = None  # G3 机体百科状态（P 键惰性创建）
     show_keyboard_ref: bool = False  # G3 键位帮助浮层（H 键翻转；任意键关闭）
@@ -420,6 +432,9 @@ def create_game(
     game.service.dispatcher = game.dispatcher
     # V5 官方装配 Lab 屏（mcl_mc.fit lazy 解析缓存；无资产包/解析失败 → None 程序化回退）。
     game.lab_layout = asset_pack.mech_lab_layout if asset_pack is not None else None
+    # V5b 官方主菜单/简报布局（mcl_mm.fit / mcl_mn.fit lazy 解析缓存；同回退口径）。
+    game.main_menu_layout = asset_pack.main_menu_layout if asset_pack is not None else None
+    game.briefing_layout = asset_pack.briefing_layout if asset_pack is not None else None
     # V4 mc2.fx 直源库注入（lazy 解析缓存；无资产包/损坏流 → None 程序化特效回退）。
     game.fx.set_fx_library(asset_pack.fx_library if asset_pack is not None else None)
     # T-C5：AudioBus 官方音效资产注入（惰性首触发时 sfx_index 取 wav；None=合成恒等）。
@@ -896,11 +911,19 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             handle_mechlopedia_event(game.mechlopedia, event)
         return
     # 2.33 任务简报事件路由（M2）：briefing 激活时拦截全部输入，仅放行确认键
-    # （RETURN/小键盘回车/空格 → 进 battle）。路由先于暂停/战斗输入，空格确认与
-    # 暂停互斥（结算 overlay 先例同款；QUIT 已在最前统一处理）。
+    # （RETURN/小键盘回车/空格 → 进 battle；V5b 官方 PLAY 按钮点击同效）。
+    # 路由先于暂停/战斗输入，空格确认与暂停互斥（结算 overlay 先例同款；
+    # QUIT 已在最前统一处理）。
     if game.screen_state == "briefing":
         if event.type == pygame.KEYDOWN and is_confirm_key(event.key):
             game.screen_state = "battle"  # 确认进战斗（briefing 态收口）
+        elif (
+            event.type == pygame.MOUSEBUTTONDOWN
+            and event.button == 1
+            and game.briefing_deploy_rect is not None
+            and game.briefing_deploy_rect.collidepoint(event.pos)
+        ):
+            game.screen_state = "battle"  # V5b 官方 PLAY 几何接管（mcl_mn.fit Button5 直源）
         return
     if event.type == pygame.MOUSEMOTION:
         if game.drag_start is not None:
@@ -1179,7 +1202,7 @@ def run_frame(game: Game, dt: float) -> None:
         return
     # 2.33 简报分支（M2）：briefing 激活时战斗推进挂起，仅绘制三区块（确认进 battle）。
     if game.screen_state == "briefing" and game.briefing is not None:
-        draw_briefing(game.screen, game.briefing)
+        draw_briefing(game.screen, game.briefing, game.briefing_layout, game.briefing_offset)
         pygame.display.flip()
         game.frames += 1
         return
@@ -1419,6 +1442,13 @@ def _open_briefing_state(game: Game, mission_id: str, title: str, objectives: ob
     minimap = game.renderer.minimap_base if isinstance(game.renderer, Renderer) else None
     thumb = None if minimap is None else bake_minimap(minimap)
     game.briefing = build_briefing_data(mission_id, title, thumb, enemies, objectives, c_bills)
+    # V5b 官方简报布局：官方画布居中偏移 + PLAY 按钮屏幕矩形（None 布局 → 键盘-only）。
+    game.briefing_offset = (0, 0)
+    game.briefing_deploy_rect = None
+    if game.briefing_layout is not None:
+        width, height = game.briefing_layout.canvas_size
+        game.briefing_offset = (max(0, (WINDOW_WIDTH_PX - width) // 2), max(0, (WINDOW_HEIGHT_PX - height) // 2))
+        game.briefing_deploy_rect = official_deploy_rect(game.briefing_layout, game.briefing_offset)
     game.screen_state = "briefing"
 
 
@@ -1629,18 +1659,27 @@ def _run_main_menu(
     clock: pygame.time.Clock,
     chain: MissionChain,
     audio: AudioBus | None = None,  # G2：开场叙事 Cinema1.wav（None = 静默叙事卡）
+    layout: ButtonLayout | None = None,  # V5b：官方 mcl_mm.fit 布局（None=程序化回退）
 ) -> CampaignState | None:
     """F-A 主菜单（MainMenu→MissionSelection 官方语义 MVP）：独立事件循环
     （_show_settlement 先例——handle_event/run_frame 存量路由零扰动）。
+
+    V5b：官方布局在场 → mcl_mm.fit 底图铺底 + 官方按钮几何接管鼠标命中
+    （official_rects 注入 state；文案本地叠加）；None → 程序化面板逐字节不变。
 
     新战役 → 任务选择（战役链任务列表，选中 i → state.mission_index = i，战役
     循环从该关起跑；选中首关 → 开场叙事屏 Cinema1.wav+标题卡——G2）；读档 →
     战役指针恢复（失败打印并留在菜单）；退出/QUIT → None。返回继续战役用的
     CampaignState。"""
     menu = MainMenuState()
+    offset = (0, 0)
+    if layout is not None:
+        width, height = layout.canvas_size
+        offset = (max(0, (WINDOW_WIDTH_PX - width) // 2), max(0, (WINDOW_HEIGHT_PX - height) // 2))
+        menu.official_rects = official_menu_rects(layout, offset)
     select: MissionSelectState | None = None
     while True:
-        origin = draw_main_menu(screen, menu) if select is None else draw_mission_select(screen, select)
+        origin = draw_main_menu(screen, menu, layout, offset) if select is None else draw_mission_select(screen, select)
         pygame.display.flip()
         clock.tick(60)
         for event in pygame.event.get():
@@ -1697,7 +1736,9 @@ def main(argv: Sequence[str] = ()) -> int:
         if not args.demo:
             menu_audio = AudioBus()
             menu_audio.set_asset_pack(asset_pack)  # G2：开场叙事 Cinema1.wav 官方直源
-            menu_state = _run_main_menu(screen, clock, chain, audio=menu_audio)
+            # V5b：官方 mcl_mm.fit 布局注入（None → 程序化面板逐字节不变）。
+            menu_layout = asset_pack.main_menu_layout if asset_pack is not None else None
+            menu_state = _run_main_menu(screen, clock, chain, audio=menu_audio, layout=menu_layout)
             if menu_state is None:
                 return 0
             state = menu_state

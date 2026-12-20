@@ -8,16 +8,27 @@
 键位仲裁（评审条件项）：RETURN/空格确认进 battle。briefing 态事件路由先于暂停
 路由（handle_event 分派顺序），确认路径与 2.16 暂停互斥零串扰——与批 A 结算
 overlay 先例同款。战役经济展示走 C_BILLS 单点映射（2.32 三处一致）。
+
+V5b 官方位图化（mcl_mn.fit，MissionBegin.cpp:262 直源）：layout 注入时官方
+800×600 底图（Static0..35）铺底 + 官方按钮板；内容映射官方 Rect——地图缩略 →
+Rect0@(102,88) 266×266、目标说明 → Rect1@(418,88) 352×418（官方简报文本区）、
+敌军情报 → Rect2@(102,364) 266×142（官方目标动画窗）；deploy 走官方
+Button5(PLAY)@(666,536) 几何（与 mcl_mc.accept 同）+ RETURN/空格键盘不变；
+无资产/解析失败 → 程序化面板逐字节不变。
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import pygame
 
 from pymc2.presentation.fonts import ascii_fallback_text, load_ui_font
 from pymc2.services.campaign_state import C_BILLS
+
+if TYPE_CHECKING:
+    from pymc2.infrastructure.mc2_assets import ButtonLayout, PanelPiece
 
 # 确认键位（RETURN 主键 / 小键盘回车 / 空格——结算 overlay 同款三键惯例）。
 BRIEFING_CONFIRM_KEYS = frozenset({pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE})
@@ -33,6 +44,13 @@ _MINIMAP_RECT = pygame.Rect(268, 140, 220, 220)
 _INTEL_RECT = pygame.Rect(520, 140, 230, 380)
 _OBJECTIVE_RECT = pygame.Rect(780, 140, 230, 380)
 _LINE_STEP = 18
+
+# V5b 官方几何（mcl_mn.fit Rect 段直源——800×600 画布坐标，offset 平移后消费）。
+_OFFICIAL_MAP_RECT = pygame.Rect(102, 88, 266, 266)  # Rect0：任务地图区
+_OFFICIAL_TEXT_RECT = pygame.Rect(418, 88, 352, 418)  # Rect1：简报文本区（目标行）
+_OFFICIAL_OBJ_RECT = pygame.Rect(102, 364, 266, 142)  # Rect2：目标动画窗（敌军情报）
+_OFFICIAL_DEPLOY_BUTTON = "Button5"  # ID=50 PLAY @(666,536) 128×59（mcl_mc.accept 同几何）
+_OFFICIAL_BACK_BUTTON = "Button4"  # ID=51 BACK（绘制 no-op 留痕——回退任务选择链路未开）
 
 _FALLBACK_OBJECTIVE_TEXT = "ELIMINATE ALL ENEMY FORCES"  # 无 ObjectiveSet 回退（胜利谓词口径）
 
@@ -52,6 +70,73 @@ class BriefingData:
 def is_confirm_key(key: int) -> bool:
     """RETURN/小键盘回车/空格 → 确认（handle_event briefing 路由消费）。"""
     return key in BRIEFING_CONFIRM_KEYS
+
+
+def official_deploy_rect(layout: ButtonLayout, offset: tuple[int, int]) -> pygame.Rect | None:
+    """V5b：官方 PLAY 按钮（Button5）屏幕矩形（缺 piece → None 程序化口径）。"""
+    piece = next((p for p in layout.pieces if p.name == _OFFICIAL_DEPLOY_BUTTON), None)
+    if piece is None:
+        return None
+    return pygame.Rect(
+        piece.dest[0] + offset[0], piece.dest[1] + offset[1], piece.surface.get_width(), piece.surface.get_height()
+    )
+
+
+def _piece_at(layout: ButtonLayout, name: str) -> PanelPiece | None:
+    return next((p for p in layout.pieces if p.name == name), None)
+
+
+def _draw_official_briefing(
+    screen: pygame.Surface, data: BriefingData, layout: ButtonLayout, offset: tuple[int, int]
+) -> None:
+    """V5b 官方简报绘制：mcl_mn.fit pieces 铺底 + 官方 Rect 区块内容叠加
+    （地图缩略 → Rect0 / 目标行 → Rect1 / 敌军情报 → Rect2）+ 标题/账本/deploy 提示。
+    BACK 按钮（Button4）官方绘制但 no-op 留痕（回退任务选择链路未开）。"""
+    ox, oy = offset
+    for piece in layout.pieces:  # Static 铺底 + Button 板
+        screen.blit(piece.surface, (piece.dest[0] + ox, piece.dest[1] + oy))
+    font, has_cjk = _ensure_font()
+    if font is None:
+        return
+    map_rect = _OFFICIAL_MAP_RECT.move(ox, oy)
+    text_rect = _OFFICIAL_TEXT_RECT.move(ox, oy)
+    obj_rect = _OFFICIAL_OBJ_RECT.move(ox, oy)
+    title = font.render(_title_line(data, has_cjk), True, _BRIEFING_TITLE)
+    screen.blit(title, title.get_rect(midtop=(text_rect.centerx, text_rect.y + 8)))
+    ledger = font.render(f"{C_BILLS}: {data.c_bills}", True, _BRIEFING_TEXT)
+    screen.blit(ledger, ledger.get_rect(midtop=(text_rect.centerx, text_rect.y + 30)))
+    # 目标说明 → Rect1（官方简报文本区）：标题 + 行列表
+    screen.blit(font.render("OBJECTIVES", True, _BRIEFING_TITLE), (text_rect.x + 8, text_rect.y + 56))
+    y = text_rect.y + 78
+    for line in data.objective_lines:
+        screen.blit(font.render(line, True, _BRIEFING_TEXT), (text_rect.x + 8, y))
+        y += _LINE_STEP
+        if y > text_rect.bottom - 20:
+            break
+    # 敌军情报 → Rect2（官方目标动画窗）：标题 + 行列表（小窗截断）
+    screen.blit(font.render("ENEMY INTEL", True, _BRIEFING_TITLE), (obj_rect.x + 8, obj_rect.y + 4))
+    y = obj_rect.y + 24
+    for line in data.enemy_lines:
+        screen.blit(font.render(line, True, _BRIEFING_ENEMY), (obj_rect.x + 8, y))
+        y += _LINE_STEP
+        if y > obj_rect.bottom - 8:
+            break
+    # 地图缩略 → Rect0（官方任务地图区，等比缩放居中）
+    if data.minimap is not None:
+        thumb = (
+            pygame.transform.smoothscale(data.minimap, (map_rect.w - 8, map_rect.h - 8))
+            if data.minimap.get_size() != (map_rect.w - 8, map_rect.h - 8)
+            else data.minimap
+        )
+        screen.blit(thumb, thumb.get_rect(center=map_rect.center))
+    deploy_piece = _piece_at(layout, _OFFICIAL_DEPLOY_BUTTON)
+    if deploy_piece is not None:
+        dest = (deploy_piece.dest[0] + ox, deploy_piece.dest[1] + oy)
+        text = font.render("出击", True, _BRIEFING_TITLE)
+        center = (dest[0] + deploy_piece.surface.get_width() // 2, dest[1] + deploy_piece.surface.get_height() // 2)
+        screen.blit(text, text.get_rect(center=center))
+    hint = font.render("ENTER / SPACE / CLICK PLAY TO DEPLOY", True, _BRIEFING_TEXT)
+    screen.blit(hint, hint.get_rect(midbottom=(map_rect.centerx, map_rect.bottom + 16)))
 
 
 def build_briefing_data(
@@ -103,10 +188,19 @@ def _title_line(data: BriefingData, has_cjk: bool) -> str:
     return f"MISSION BRIEFING: {data.mission_id}{suffix}"
 
 
-def draw_briefing(screen: pygame.Surface, data: BriefingData) -> None:
-    """简报屏三区块绘制（契约表 draw_briefing(screen, data) -> None）：深底面板 +
-    地图缩略/敌军情报/目标说明三列 + 账本行 + 确认提示。确认回调在 handle_event
-    （briefing 态事件路由），本函数纯呈现。"""
+def draw_briefing(
+    screen: pygame.Surface,
+    data: BriefingData,
+    layout: ButtonLayout | None = None,
+    offset: tuple[int, int] = (0, 0),
+) -> None:
+    """简报屏绘制（契约表 draw_briefing(screen, data) -> None）：V5b 双路径——
+    官方 mcl_mn.fit 布局在场 → 位图铺底 + 官方 Rect 区块映射 + PLAY 按钮接管
+    deploy；None → 程序化三区块面板逐字节不变（存量口径）。确认回调在
+    handle_event（briefing 态事件路由），本函数纯呈现。"""
+    if layout is not None:
+        _draw_official_briefing(screen, data, layout, offset)
+        return
     pygame.draw.rect(screen, _BRIEFING_BG, _PANEL_RECT)
     pygame.draw.rect(screen, _BRIEFING_BORDER, _PANEL_RECT, 2)
     font, has_cjk = _ensure_font()

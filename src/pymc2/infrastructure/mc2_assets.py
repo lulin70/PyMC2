@@ -58,7 +58,7 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pygame
 from PIL import Image
@@ -176,6 +176,10 @@ BUTTON_LAYOUT_FIT_RELPATH = Path("Art/buttonlayout1280.fit")
 # V5 装配 Lab 屏：mcl_mc.fit（MechLabScreen.cpp:109 直源——官方 800×600 机库准备屏，
 # Static0..46 图集铺底 + Button0=cancel/Button1=accept + 26 Rects 槽位区）。
 LAB_LAYOUT_FIT_RELPATH = Path("Art/mcl_mc.fit")
+# V5b 主菜单/任务简报：mcl_mm.fit / mcl_mn.fit（MissionBegin.cpp:226/262 直源）。
+MAIN_MENU_FIT_RELPATH = Path("Art/mcl_mm.fit")
+BRIEFING_FIT_RELPATH = Path("Art/mcl_mn.fit")
+_FIT_UNPARSED = object()  # fit 布局缓存哨兵（None=已解析但零结果）
 _BUTTON_SECTION_RE = re.compile(r"^\[(\w+)\]")
 _BUTTON_ENTRY_RE = re.compile(r"^(?:l|st)\s+(\w+)\s*=\s*(.*)$")
 _BUTTON_STATIC_PREFIX = "Static"
@@ -530,8 +534,8 @@ class MC2AssetPack:
         )  # pack 统计：成功索引的 TGA 数量
         self._resolve_cache: dict[tuple[str, bool], pygame.Surface | None] = {}
         self._scaled_cache: dict[tuple[str, bool, int], pygame.Surface | None] = {}
-        self._mech_lab_layout: ButtonLayout | None = None
-        self._mech_lab_layout_loaded = False
+        # V5/V5b fit 布局共享缓存（relpath → ButtonLayout | None；_FIT_UNPARSED=未解析）。
+        self._fit_layout_cache: dict[Path, ButtonLayout | None] = {}
         # V4 mc2.fx 特效库直源（lazy 解析缓存；缺失/损坏 → None 程序化回退）。
         self._fx_library: FxLibrary | None = None
         self._fx_library_loaded = False
@@ -1312,29 +1316,51 @@ class MC2AssetPack:
         复用 _build_button_layout 通用管线（Static0..46 图集铺底 + Button0..4 正常态
         进 pieces——与 buttonlayout1280.fit 同构）。图集查找先走 _sprites 索引
         （Data/Art 扫描收录 mcl_mc_*），未收录的引用 stem 按 Data/Art 按需补载。"""
-        if self._mech_lab_layout_loaded:
-            return self._mech_lab_layout
-        self._mech_lab_layout_loaded = True
-        fit_path = self.root / "Data" / LAB_LAYOUT_FIT_RELPATH
-        if not fit_path.is_file():
-            return None
-        sections = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace"))
-        sheets = dict(self._sprites)
-        art_dir = self.root / "Data" / "Art"
-        for section in sections.values():
-            file_name = section.get("FileName")
-            if not isinstance(file_name, str):
-                continue
-            stem = file_name.lower().removesuffix(".tga")
-            if stem in sheets:
-                continue
-            tga_path = art_dir / f"{stem}.tga"
-            if tga_path.is_file():
-                sheet = _load_surface(tga_path)
-                if sheet is not None:
-                    sheets[stem] = sheet
-        self._mech_lab_layout = _build_button_layout(sections, sheets)
-        return self._mech_lab_layout
+        return self._fit_button_layout(LAB_LAYOUT_FIT_RELPATH)
+
+    @property
+    def main_menu_layout(self) -> ButtonLayout | None:
+        """mcl_mm.fit 官方主菜单解析（lazy 缓存，V5b）：MissionBegin.cpp:226 直源。
+
+        Static0..13 图集铺底（mcl_mm_1/2/3/5/12.tga 800×549 画布）+ Button0..9
+        空白按钮板（256×32，TextID 无字符串表 → 文案本地叠加）。缺失/零解析 → None。"""
+        return self._fit_button_layout(MAIN_MENU_FIT_RELPATH)
+
+    @property
+    def briefing_layout(self) -> ButtonLayout | None:
+        """mcl_mn.fit 官方任务简报解析（lazy 缓存，V5b）：MissionBegin.cpp:262 直源。
+
+        Static0..35 图集铺底（800×600 画布）+ Button0..5（PLAY=Button5 @666,536——
+        与 mcl_mc.accept 同几何）。缺失/零解析 → None。"""
+        return self._fit_button_layout(BRIEFING_FIT_RELPATH)
+
+    def _fit_button_layout(self, relpath: Path) -> ButtonLayout | None:
+        """fit 布局 → ButtonLayout 共享管线（V5/V5b 三屏同构）：段解析 + 图集
+        查找（_sprites 索引先行，Data/Art 按需补载）→ _build_button_layout。"""
+        cached = self._fit_layout_cache.get(relpath, _FIT_UNPARSED)
+        if cached is not _FIT_UNPARSED:
+            return cast("ButtonLayout | None", cached)
+        fit_path = self.root / "Data" / relpath
+        layout: ButtonLayout | None = None
+        if fit_path.is_file():
+            sections = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace"))
+            sheets = dict(self._sprites)
+            art_dir = self.root / "Data" / "Art"
+            for section in sections.values():
+                file_name = section.get("FileName")
+                if not isinstance(file_name, str):
+                    continue
+                stem = file_name.lower().removesuffix(".tga")
+                if stem in sheets:
+                    continue
+                tga_path = art_dir / f"{stem}.tga"
+                if tga_path.is_file():
+                    sheet = _load_surface(tga_path)
+                    if sheet is not None:
+                        sheets[stem] = sheet
+            layout = _build_button_layout(sections, sheets)
+        self._fit_layout_cache[relpath] = layout
+        return layout
 
     @property
     def fx_library(self) -> FxLibrary | None:

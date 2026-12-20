@@ -11,6 +11,13 @@ MCL_CM_Op*.fit）官方资源在库——布局对齐留待后续波（V3 button
 I 键快读仍走 _quickload 全量恢复，两路分工）；**退出**。Multiplayer/Options
 超出单机复刻范围留痕。
 
+V5b 官方位图化（mcl_mm.fit，MissionBegin.cpp:226 直源）：layout 注入时官方
+800×549 底图（Static0..13 图集）+ Button0..9 按钮板铺底；支持动作接管官方按钮
+几何（Button0=新战役/Button1=读档/Button5=选项/Button7=退出——ID 90/91/95/97
+直源），未支持官方板（save/multiplayer/return/encyclopedia/skirmish）绘制但
+无文字 no-op 留痕；TextID 27600+ 无字符串表资产 → 本地文案叠加（V5 同口径）。
+无资产/解析失败 → 程序化面板逐字节不变。
+
 纯逻辑状态（MainMenuState/MissionSelectState）与绘制分离（briefing.py 先例）：
 handle() 事件传参无全局读取——可单测；_run_main_menu 独立事件循环
 （_show_settlement 先例——不动 handle_event/run_frame 存量路由，1414 存量
@@ -26,6 +33,8 @@ import pygame
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from pymc2.infrastructure.mc2_assets import ButtonLayout
+
 MENU_TITLE = "MechCommander 2 — PyMC2"
 MENU_ITEMS = (
     "新战役",
@@ -33,7 +42,23 @@ MENU_ITEMS = (
     "选项",
     "退出",
 )  # 官方 New Campaign/Load Game/Options/Exit 语义（Multiplayer 超出单机复刻范围留痕）
+_MENU_ACTIONS = ("campaign", "load", "options", "quit")  # 与 MENU_ITEMS 序对齐（activate 同源）
 _BACK = -1  # 任务选择 ESC 返回主菜单哨兵
+
+# V5b 官方按钮几何（mcl_mm.fit Button 段直源）：动作 → 官方按钮序号。
+_MENU_BUTTON_BY_ACTION = {"campaign": 0, "load": 1, "options": 5, "quit": 7}
+# 本地文案（TextID 27600-27617 无字符串表资产——官方英文语义本地化叠加留痕）。
+_OFFICIAL_BUTTON_TEXT = {
+    0: "新战役",
+    1: "读档",
+    2: "存档",
+    3: "联机",
+    4: "返回游戏",
+    5: "选项",
+    6: "百科",
+    7: "退出",
+    8: "遭遇战",
+}
 
 _PANEL_COLOR = (16, 24, 32)
 _PANEL_BORDER = (90, 130, 170)
@@ -52,9 +77,13 @@ def _menu_font(size: int, bold: bool = False) -> pygame.font.Font:
 
 @dataclass
 class MainMenuState:
-    """主菜单纯逻辑：↑↓ 移动、RETURN 激活、ESC 退出、鼠标点击/悬停。"""
+    """主菜单纯逻辑：↑↓ 移动、RETURN 激活、ESC 退出、鼠标点击/悬停。
+
+    V5b：official_rects 注入（动作 → 官方按钮 Rect，mcl_mm.fit 直源几何）时
+    鼠标命中走官方矩形；键盘路径不变（选中序号 = MENU_ITEMS 序）。"""
 
     selected: int = 0
+    official_rects: dict[str, pygame.Rect] | None = None  # V5b 官方几何（None=程序化）
 
     def move(self, delta: int) -> None:
         self.selected = (self.selected + delta) % len(MENU_ITEMS)
@@ -64,7 +93,12 @@ class MainMenuState:
         return ("campaign", "load", "options", "quit")[self.selected]
 
     def item_at(self, pos: tuple[int, int], origin: tuple[int, int], step: int) -> int | None:
-        """鼠标命中菜单项序号（未命中 None）。"""
+        """鼠标命中菜单项序号（未命中 None）。官方矩形在场 → 按钮几何命中。"""
+        if self.official_rects is not None:
+            for index, action in enumerate(_MENU_ACTIONS):
+                if self.official_rects.get(action, pygame.Rect(0, 0, 0, 0)).collidepoint(pos):
+                    return index
+            return None
         x, y = pos
         ox, oy = origin
         if not ox <= x < ox + 160:
@@ -142,9 +176,58 @@ class MissionSelectState:
         return None
 
 
-def draw_main_menu(surface: pygame.Surface, menu: MainMenuState) -> tuple[int, int]:
-    """程序化主菜单（官方 mainscreen.fit 元素布局对齐留后续波——模块头留痕）。
-    返回菜单项命中区 origin（handle 消费方同参传入）。"""
+def official_menu_rects(layout: ButtonLayout, offset: tuple[int, int]) -> dict[str, pygame.Rect]:
+    """V5b：官方布局 Button 段 pieces → 动作 → 屏幕矩形（offset 平移居中后）。
+
+    mcl_mm.fit Button 段名 Button0..9 直源（_MENU_BUTTON_BY_ACTION 映射支持动作）。"""
+    rects: dict[str, pygame.Rect] = {}
+    ox, oy = offset
+    for action, button_index in _MENU_BUTTON_BY_ACTION.items():
+        piece = next((p for p in layout.pieces if p.name == f"Button{button_index}"), None)
+        if piece is not None:
+            rects[action] = pygame.Rect(
+                piece.dest[0] + ox, piece.dest[1] + oy, piece.surface.get_width(), piece.surface.get_height()
+            )
+    return rects
+
+
+def _draw_official_main_menu(
+    surface: pygame.Surface, menu: MainMenuState, layout: ButtonLayout, offset: tuple[int, int]
+) -> tuple[int, int]:
+    """V5b 官方主菜单绘制：mcl_mm.fit pieces 铺底 + 支持按钮本地文案叠加
+    （选中高亮）+ 底部键位提示。未支持官方板留白 no-op（留痕）。"""
+    ox, oy = offset
+    for piece in layout.pieces:  # Static 铺底 + Button 板（pieces 序 = Static 先 Button 后）
+        surface.blit(piece.surface, (piece.dest[0] + ox, piece.dest[1] + oy))
+    font_item = _menu_font(22, bold=True)
+    font_hint = _menu_font(18)
+    width, height = surface.get_size()
+    for index, action in enumerate(_MENU_ACTIONS):
+        button_piece = next((p for p in layout.pieces if p.name == f"Button{_MENU_BUTTON_BY_ACTION[action]}"), None)
+        if button_piece is None:
+            continue
+        color = _SELECTED_COLOR if index == menu.selected else _ITEM_COLOR
+        label = _OFFICIAL_BUTTON_TEXT[_MENU_BUTTON_BY_ACTION[action]]
+        text = font_item.render(label, True, color)
+        dest = (button_piece.dest[0] + ox, button_piece.dest[1] + oy)
+        center = (dest[0] + button_piece.surface.get_width() // 2, dest[1] + button_piece.surface.get_height() // 2)
+        surface.blit(text, text.get_rect(center=center))
+    hint = font_hint.render("↑/W ↓/S 选择  RETURN 确认  ESC 退出", True, _HINT_COLOR)
+    surface.blit(hint, (width // 2 - hint.get_width() // 2, height - 30))
+    return (0, 0)  # 官方模式命中走 official_rects（origin/step 不消费）
+
+
+def draw_main_menu(
+    surface: pygame.Surface,
+    menu: MainMenuState,
+    layout: ButtonLayout | None = None,
+    offset: tuple[int, int] = (0, 0),
+) -> tuple[int, int]:
+    """主菜单绘制（V5b 双路径）：官方 mcl_mm.fit 布局在场 → 位图铺底 + 官方按钮
+    几何接管（文案本地叠加）；None → 程序化面板逐字节不变（存量口径）。
+    返回菜单项命中区 origin（官方模式 (0,0)——命中走 state.official_rects）。"""
+    if layout is not None:
+        return _draw_official_main_menu(surface, menu, layout, offset)
     surface.fill((8, 10, 14))
     width, height = surface.get_size()
     panel_w, panel_h = 360, 240
