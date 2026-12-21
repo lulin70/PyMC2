@@ -143,8 +143,9 @@ class MissionSelectState:
     def move(self, delta: int) -> None:
         self.selected = (self.selected + delta) % len(self.titles)
 
-    def handle(self, event: pygame.event.Event, origin: tuple[int, int], step: int) -> int | None:
-        """事件 → 选择结果：>=0 任务序号；_BACK 返回主菜单；None 未消费。"""
+    def handle(self, event: pygame.event.Event, origin: tuple[int, int], step: int, width: int = 480) -> int | None:
+        """事件 → 选择结果：>=0 任务序号；_BACK 返回主菜单；None 未消费。
+        width = 命中区宽（V5c 官方模式传 CMRect3 宽 255）。"""
         if event.type == pygame.KEYDOWN:
             if event.key in (pygame.K_UP, pygame.K_w):
                 self.move(-1)
@@ -155,20 +156,20 @@ class MissionSelectState:
             elif event.key == pygame.K_ESCAPE:
                 return _BACK
         elif event.type == pygame.MOUSEMOTION:
-            row = self._row_at(event.pos, origin, step)
+            row = self._row_at(event.pos, origin, step, width)
             if row is not None:
                 self.selected = row
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            row = self._row_at(event.pos, origin, step)
+            row = self._row_at(event.pos, origin, step, width)
             if row is not None:
                 self.selected = row
                 return row
         return None
 
-    def _row_at(self, pos: tuple[int, int], origin: tuple[int, int], step: int) -> int | None:
+    def _row_at(self, pos: tuple[int, int], origin: tuple[int, int], step: int, width: int = 480) -> int | None:
         x, y = pos
         ox, oy = origin
-        if not ox <= x < ox + 480:
+        if not ox <= x < ox + width:
             return None
         for index in range(len(self.titles)):
             if oy + index * step <= y < oy + (index + 1) * step:
@@ -196,6 +197,7 @@ def _draw_official_main_menu(
 ) -> tuple[int, int]:
     """V5b 官方主菜单绘制：mcl_mm.fit pieces 铺底 + 支持按钮本地文案叠加
     （选中高亮）+ 底部键位提示。未支持官方板留白 no-op（留痕）。"""
+    surface.fill((0, 0, 0))  # 官方拼贴不满窗（800×549）——清屏防旧帧文字残留
     ox, oy = offset
     for piece in layout.pieces:  # Static 铺底 + Button 板（pieces 序 = Static 先 Button 后）
         surface.blit(piece.surface, (piece.dest[0] + ox, piece.dest[1] + oy))
@@ -250,8 +252,18 @@ def draw_main_menu(
     return origin
 
 
-def draw_mission_select(surface: pygame.Surface, select: MissionSelectState) -> tuple[int, int]:
-    """程序化任务选择列表（官方操作图 fit 布局对齐留后续波）。返回命中区 origin。"""
+def draw_mission_select(
+    surface: pygame.Surface,
+    select: MissionSelectState,
+    layout: ButtonLayout | None = None,
+    offset: tuple[int, int] = (0, 0),
+) -> tuple[int, int]:
+    """任务选择绘制（V5c 双路径）：官方 MCL_CM_Layout.fit 布局在场 → CMStatic 战役
+    地图铺底 + 任务列表叠进官方地图区（CMRect3 直源）；None → 程序化面板逐字节
+    不变。返回命中区 origin（官方模式 = CMRect3 屏区左上；行宽 255 见
+    OFFICIAL_MISSION_LIST_RECT，step 由调用方按 mission_list_step 计算）。"""
+    if layout is not None:
+        return _draw_official_mission_select(surface, select, layout, offset)
     surface.fill((8, 10, 14))
     width, height = surface.get_size()
     panel_w = 560
@@ -273,6 +285,35 @@ def draw_mission_select(surface: pygame.Surface, select: MissionSelectState) -> 
     hint = font_hint.render("↑/W ↓/S 选择  RETURN 开始  ESC 返回", True, _HINT_COLOR)
     surface.blit(hint, (width // 2 - hint.get_width() // 2, py + panel_h - 28))
     return origin
+
+
+OFFICIAL_MISSION_LIST_RECT = pygame.Rect(439, 92, 255, 255)  # CMRect3 直源（官方地图列表区）
+
+
+def mission_list_step(titles: int) -> int:
+    """官方列表行距（CMRect3 高 255 内均布；22-36 px 钳）。"""
+    return max(22, min(36, OFFICIAL_MISSION_LIST_RECT.h // max(1, titles)))
+
+
+def _draw_official_mission_select(
+    surface: pygame.Surface, select: MissionSelectState, layout: ButtonLayout, offset: tuple[int, int]
+) -> tuple[int, int]:
+    """V5c 官方任务选择绘制：CMStatic 战役地图铺底 + 任务列表叠进官方地图区 +
+    底部键位提示（无按钮段——交互保持键盘/列表命中）。"""
+    ox, oy = offset
+    for piece in layout.pieces:
+        surface.blit(piece.surface, (piece.dest[0] + ox, piece.dest[1] + oy))
+    list_rect = OFFICIAL_MISSION_LIST_RECT.move(ox, oy)
+    font_item = _menu_font(20)
+    step = mission_list_step(len(select.titles))
+    for index, mission_title in enumerate(select.titles):
+        color = _SELECTED_COLOR if index == select.selected else _ITEM_COLOR
+        text = font_item.render(("> " if index == select.selected else "  ") + mission_title, True, color)
+        surface.blit(text, (list_rect.x + 8, list_rect.y + 4 + index * step))
+    font_hint = _menu_font(18)
+    hint = font_hint.render("↑/W ↓/S 选择  RETURN 开始  ESC 返回", True, _HINT_COLOR)
+    surface.blit(hint, (list_rect.x, list_rect.bottom + 10))
+    return (list_rect.x, list_rect.y)
 
 
 def mission_titles(missions: Sequence[object]) -> tuple[str, ...]:

@@ -179,6 +179,11 @@ LAB_LAYOUT_FIT_RELPATH = Path("Art/mcl_mc.fit")
 # V5b 主菜单/任务简报：mcl_mm.fit / mcl_mn.fit（MissionBegin.cpp:226/262 直源）。
 MAIN_MENU_FIT_RELPATH = Path("Art/mcl_mm.fit")
 BRIEFING_FIT_RELPATH = Path("Art/mcl_mn.fit")
+# V5c 任务选择/机库/驾驶员/购买（MissionBegin.cpp:246/276/302/324 直源；前缀泛化消费）。
+MISSION_SELECT_FIT_RELPATH = Path("Art/MCL_CM_Layout.fit")
+MECH_BAY_FIT_RELPATH = Path("Art/MCL_MB_Layout.fit")
+PILOT_READY_FIT_RELPATH = Path("Art/MCL_PR_Layout.fit")
+PURCHASE_FIT_RELPATH = Path("Art/mcl_m$.fit")
 _FIT_UNPARSED = object()  # fit 布局缓存哨兵（None=已解析但零结果）
 _BUTTON_SECTION_RE = re.compile(r"^\[(\w+)\]")
 _BUTTON_ENTRY_RE = re.compile(r"^(?:l|st)\s+(\w+)\s*=\s*(.*)$")
@@ -330,25 +335,30 @@ def _piece_from_section(
 def _build_button_layout(
     sections: dict[str, dict[str, int | str]],
     sheets: dict[str, pygame.Surface],
+    static_prefix: str = _BUTTON_STATIC_PREFIX,
+    button_prefix: str | None = _BUTTON_PREFIX,
 ) -> ButtonLayout | None:
     """布局段字典 + 图集索引 → ButtonLayout；零部件不可解析 → None（渲染层回退）。
 
     H1：Static 段（托盘/面板）+ Button 段（命令按钮正常态）统一进 pieces；
-    HelpCaption/HelpDesc 与 TabRect0..2 随段解析（H5 页签/悬停说明消费）。"""
+    HelpCaption/HelpDesc 与 TabRect0..2 随段解析（H5 页签/悬停说明消费）。
+    V5c：前缀泛化——CMStatic/MechBayStatic/PilotReadyStatic 等自定义前缀直通
+    （MissionBegin.cpp 后勤壳各屏命名）；button_prefix=None = 无按钮屏（CM 地图）。"""
     pieces: list[PanelPiece] = []
     button_helps: list[tuple[int, int]] = []
-    for index, section in enumerate(_numbered_sections(sections, _BUTTON_STATIC_PREFIX)):
-        piece = _piece_from_section(section, sheets, f"{_BUTTON_STATIC_PREFIX}{index}")
+    for index, section in enumerate(_numbered_sections(sections, static_prefix)):
+        piece = _piece_from_section(section, sheets, f"{static_prefix}{index}")
         if piece is not None:
             pieces.append(piece)
-    for index, section in enumerate(_numbered_sections(sections, _BUTTON_PREFIX)):
-        piece = _piece_from_section(section, sheets, f"{_BUTTON_PREFIX}{index}")
-        if piece is None:
-            button_helps.append((-1, -1))  # 占位对齐 pieces（H5 按索引消费）
-            continue
-        pieces.append(piece)
-        caption, desc = section.get("HelpCaption"), section.get("HelpDesc")
-        button_helps.append((caption if isinstance(caption, int) else -1, desc if isinstance(desc, int) else -1))
+    if button_prefix is not None:
+        for index, section in enumerate(_numbered_sections(sections, button_prefix)):
+            piece = _piece_from_section(section, sheets, f"{button_prefix}{index}")
+            if piece is None:
+                button_helps.append((-1, -1))  # 占位对齐 pieces（H5 按索引消费）
+                continue
+            pieces.append(piece)
+            caption, desc = section.get("HelpCaption"), section.get("HelpDesc")
+            button_helps.append((caption if isinstance(caption, int) else -1, desc if isinstance(desc, int) else -1))
     if not pieces:
         return None
     tab_rects: list[tuple[int, int, int, int]] = []
@@ -1334,9 +1344,48 @@ class MC2AssetPack:
         与 mcl_mc.accept 同几何）。缺失/零解析 → None。"""
         return self._fit_button_layout(BRIEFING_FIT_RELPATH)
 
-    def _fit_button_layout(self, relpath: Path) -> ButtonLayout | None:
-        """fit 布局 → ButtonLayout 共享管线（V5/V5b 三屏同构）：段解析 + 图集
-        查找（_sprites 索引先行，Data/Art 按需补载）→ _build_button_layout。"""
+    @property
+    def mission_select_layout(self) -> ButtonLayout | None:
+        """MCL_CM_Layout.fit 官方任务选择解析（lazy 缓存，V5c）：MissionBegin.cpp:246 直源。
+
+        CMStatic0..36 战役地图铺底（800×600 画布，无按钮段——地图区 CMRect3
+        (439,92) 255×255 供任务列表叠加）。缺失/零解析 → None。"""
+        return self._fit_button_layout(MISSION_SELECT_FIT_RELPATH, static_prefix="CMStatic", button_prefix=None)
+
+    @property
+    def mech_bay_layout(self) -> ButtonLayout | None:
+        """MCL_MB_Layout.fit 官方机库解析（lazy 缓存，V5c）：MissionBegin.cpp:276 直源。
+
+        MechBayStatic0..68 铺底 + MechBayButton0..7（BACK/PLAY 标准角）。缺失/零解析 → None。"""
+        return self._fit_button_layout(
+            MECH_BAY_FIT_RELPATH, static_prefix="MechBayStatic", button_prefix="MechBayButton"
+        )
+
+    @property
+    def pilot_ready_layout(self) -> ButtonLayout | None:
+        """MCL_PR_Layout.fit 官方驾驶员屏解析（lazy 缓存，V5c）：MissionBegin.cpp:302 直源。
+
+        PilotReadyStatic0..74 铺底 + PilotReadyButton0..4（BACK/PLAY 标准角）。缺失/零解析 → None。"""
+        return self._fit_button_layout(
+            PILOT_READY_FIT_RELPATH, static_prefix="PilotReadyStatic", button_prefix="PilotReadyButton"
+        )
+
+    @property
+    def purchase_layout(self) -> ButtonLayout | None:
+        """mcl_m$.fit 官方购买屏解析（lazy 缓存，V5c）：MissionBegin.cpp:324 直源。
+
+        Static0..38 铺底 + Button0..4（BACK/PLAY 标准角）。缺失/零解析 → None。"""
+        return self._fit_button_layout(PURCHASE_FIT_RELPATH)
+
+    def _fit_button_layout(
+        self,
+        relpath: Path,
+        static_prefix: str = _BUTTON_STATIC_PREFIX,
+        button_prefix: str | None = _BUTTON_PREFIX,
+    ) -> ButtonLayout | None:
+        """fit 布局 → ButtonLayout 共享管线（V5/V5b/V5c 六屏同构）：段解析 + 图集
+        查找（_sprites 索引先行，Data/Art 按需补载）→ _build_button_layout（前缀
+        泛化——后勤壳各屏自定义命名直通）。"""
         cached = self._fit_layout_cache.get(relpath, _FIT_UNPARSED)
         if cached is not _FIT_UNPARSED:
             return cast("ButtonLayout | None", cached)
@@ -1358,7 +1407,7 @@ class MC2AssetPack:
                     sheet = _load_surface(tga_path)
                     if sheet is not None:
                         sheets[stem] = sheet
-            layout = _build_button_layout(sections, sheets)
+            layout = _build_button_layout(sections, sheets, static_prefix=static_prefix, button_prefix=button_prefix)
         self._fit_layout_cache[relpath] = layout
         return layout
 

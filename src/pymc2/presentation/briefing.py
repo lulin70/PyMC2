@@ -92,6 +92,7 @@ def _draw_official_briefing(
     """V5b 官方简报绘制：mcl_mn.fit pieces 铺底 + 官方 Rect 区块内容叠加
     （地图缩略 → Rect0 / 目标行 → Rect1 / 敌军情报 → Rect2）+ 标题/账本/deploy 提示。
     BACK 按钮（Button4）官方绘制但 no-op 留痕（回退任务选择链路未开）。"""
+    screen.fill((0, 0, 0))  # 官方拼贴不满窗（800×600）——清屏防战斗帧残留
     ox, oy = offset
     for piece in layout.pieces:  # Static 铺底 + Button 板
         screen.blit(piece.surface, (piece.dest[0] + ox, piece.dest[1] + oy))

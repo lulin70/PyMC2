@@ -79,10 +79,12 @@ from pymc2.presentation.load_screen import (
     draw_load_screen,
 )
 from pymc2.presentation.main_menu import (
+    OFFICIAL_MISSION_LIST_RECT,
     MainMenuState,
     MissionSelectState,
     draw_main_menu,
     draw_mission_select,
+    mission_list_step,
     mission_titles,
     official_menu_rects,
 )
@@ -1556,16 +1558,33 @@ def _show_settlement(
         clock.tick(60)
 
 
-def _run_refit_phase(state: CampaignState, refit: RefitService) -> None:
-    """整备阶段：修复全部受损机甲 → RP 充足时购入一台新机甲；打印整备摘要。"""
+def _run_refit_phase(
+    state: CampaignState,
+    refit: RefitService,
+    shell: tuple[pygame.Surface, pygame.time.Clock, tuple[object, object, object]] | None = None,
+) -> bool:
+    """整备阶段：修复全部受损机甲 → 购入新机甲（V5c 双路径）。返回 False = QUIT。
+
+    shell 非 None 且三布局齐 → 官方位图整备壳（机库/购买/驾驶员 GUI——购买交互
+    化，refit.hire 复用）；None/布局缺 → 现状 print 流程逐字节不变（自动购入一台）。"""
     print("== 整备 ==")
+    summary: list[str] = []
     for mech in list(state.roster):
         cost = refit.repair_cost(mech)
         if cost > 0 and refit.repair(state, mech.id):
-            print(f"   修复 {mech.id}（-{cost} RP → 结余 {state.requisition_points}）")
+            line = f"修复 {mech.id}（-{cost} RP → 结余 {state.requisition_points}）"
+            print(f"   {line}")
+            summary.append(line)
+    if shell is not None:
+        screen, clock, layouts = shell
+        if all(layout is not None for layout in layouts):
+            from pymc2.presentation.logistics_shell import run_refit_shell
+
+            return run_refit_shell(screen, clock, state, refit, summary, layouts)
     hired = refit.hire(state)
     if hired is not None:
         print(f"   新购 {hired.id}（-{HIRE_COST_RP} RP → 结余 {state.requisition_points}）")
+    return True
 
 
 def _run_editor(args: argparse.Namespace, screen: pygame.Surface, clock: pygame.time.Clock) -> int:
@@ -1660,12 +1679,15 @@ def _run_main_menu(
     chain: MissionChain,
     audio: AudioBus | None = None,  # G2：开场叙事 Cinema1.wav（None = 静默叙事卡）
     layout: ButtonLayout | None = None,  # V5b：官方 mcl_mm.fit 布局（None=程序化回退）
+    mission_layout: ButtonLayout | None = None,  # V5c：官方 MCL_CM_Layout.fit 布局
 ) -> CampaignState | None:
     """F-A 主菜单（MainMenu→MissionSelection 官方语义 MVP）：独立事件循环
     （_show_settlement 先例——handle_event/run_frame 存量路由零扰动）。
 
     V5b：官方布局在场 → mcl_mm.fit 底图铺底 + 官方按钮几何接管鼠标命中
     （official_rects 注入 state；文案本地叠加）；None → 程序化面板逐字节不变。
+    V5c：任务选择屏官方 MCL_CM_Layout.fit 布局（任务列表叠进官方地图区
+    CMRect3——origin/step/width 按官方区直源）。
 
     新战役 → 任务选择（战役链任务列表，选中 i → state.mission_index = i，战役
     循环从该关起跑；选中首关 → 开场叙事屏 Cinema1.wav+标题卡——G2）；读档 →
@@ -1678,8 +1700,22 @@ def _run_main_menu(
         offset = (max(0, (WINDOW_WIDTH_PX - width) // 2), max(0, (WINDOW_HEIGHT_PX - height) // 2))
         menu.official_rects = official_menu_rects(layout, offset)
     select: MissionSelectState | None = None
+    select_origin, select_step, select_width = (0, 0), 36, 480
+    select_offset = (0, 0)
+    if mission_layout is not None:
+        cm_width, cm_height = mission_layout.canvas_size
+        select_offset = (max(0, (WINDOW_WIDTH_PX - cm_width) // 2), max(0, (WINDOW_HEIGHT_PX - cm_height) // 2))
     while True:
-        origin = draw_main_menu(screen, menu, layout, offset) if select is None else draw_mission_select(screen, select)
+        if select is None:
+            origin = draw_main_menu(screen, menu, layout, offset)
+        else:
+            origin = draw_mission_select(screen, select, mission_layout, select_offset)
+            if mission_layout is not None:
+                select_origin = origin  # 官方模式 = CMRect3 屏区左上
+                select_step = mission_list_step(len(select.titles))
+                select_width = OFFICIAL_MISSION_LIST_RECT.w
+            else:
+                select_origin, select_step, select_width = origin, 36, 480
         pygame.display.flip()
         clock.tick(60)
         for event in pygame.event.get():
@@ -1700,7 +1736,7 @@ def _run_main_menu(
                         print(f"[PyMC2] 战役已读取：任务 {loaded.mission_index + 1} 起跑")
                         return loaded
             else:
-                picked = select.handle(event, origin, 36)
+                picked = select.handle(event, select_origin, select_step, select_width)
                 if picked is None:
                     continue
                 if picked < 0:  # ESC 返回主菜单
@@ -1738,11 +1774,19 @@ def main(argv: Sequence[str] = ()) -> int:
             menu_audio.set_asset_pack(asset_pack)  # G2：开场叙事 Cinema1.wav 官方直源
             # V5b：官方 mcl_mm.fit 布局注入（None → 程序化面板逐字节不变）。
             menu_layout = asset_pack.main_menu_layout if asset_pack is not None else None
-            menu_state = _run_main_menu(screen, clock, chain, audio=menu_audio, layout=menu_layout)
+            # V5c：官方任务选择 MCL_CM_Layout.fit 注入（None → 程序化列表逐字节不变）。
+            mission_layout = asset_pack.mission_select_layout if asset_pack is not None else None
+            menu_state = _run_main_menu(
+                screen, clock, chain, audio=menu_audio, layout=menu_layout, mission_layout=mission_layout
+            )
             if menu_state is None:
                 return 0
             state = menu_state
         refit = RefitService()
+        # V5c：官方整备壳三布局（机库/购买/驾驶员；lazy 解析缓存；缺任一 → print 流程回退）。
+        refit_bay = asset_pack.mech_bay_layout if asset_pack is not None else None
+        refit_purchase = asset_pack.purchase_layout if asset_pack is not None else None
+        refit_pilot = asset_pack.pilot_ready_layout if asset_pack is not None else None
         script = load_mission_script(_default_script_path())
         # 交互模式玩家侧不挂指挥官（指令仅来自真人输入 origin=PLAYER）；--demo 保留双侧 AI。
         player_ai = AiCommander(Faction.PLAYER) if args.demo else None
@@ -1811,7 +1855,11 @@ def main(argv: Sequence[str] = ()) -> int:
             if not game.running:
                 return 0
             if result.victory:
-                _run_refit_phase(state, refit)
+                refit_shell = (
+                    (screen, clock, (refit_bay, refit_purchase, refit_pilot)) if asset_pack is not None else None
+                )
+                if not _run_refit_phase(state, refit, refit_shell):
+                    return 0  # 整备壳 QUIT → 战役收口退出
             elif _defeat_is_terminal(state, result):
                 print("== 战役失败：名册全灭，战役终局 ==")
                 return 0
