@@ -589,14 +589,23 @@ class BattleService:
         attacker.weapon.cd_remaining = attacker.weapon.cooldown_s
         attacker.heat.add_heat(attacker.weapon.heat_per_shot)
         # W7 D5：fire 事件（弹丸入列后单点发出，起点/武器随载荷）。
+        # A2：载荷加 wtype（FXDirector 枪口焰/拖尾分色消费——Effects.csv 列语义）；
+        # 枪口位 = 机体中心沿射击方向前移 16px（官方 weapon hardpoint 语义，
+        # 避免枪口焰遮蔽本机像素）。
         if self.combat_hook is not None:
+            dx = target.x - attacker.x
+            dy = target.y - attacker.y
+            dist = math.hypot(dx, dy) or 1.0
             self.combat_hook(
                 "fire",
                 {
                     "attacker_id": attacker.id,
                     "weapon_name": weapon.name,
+                    "wtype": weapon.wtype.value,
                     "x": attacker.x,
                     "y": attacker.y,
+                    "muzzle_x": attacker.x + dx / dist * 16.0,
+                    "muzzle_y": attacker.y + dy / dist * 16.0,
                     "target_id": target.id,
                 },
             )

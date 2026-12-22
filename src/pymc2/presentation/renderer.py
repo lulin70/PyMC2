@@ -248,8 +248,16 @@ _MOVE_CURSOR_FRAME_PX = 32
 _ATTACK_MARK_COLOR = (255, 96, 64)
 _PROJECTILE_COLOR = (255, 230, 120)
 # P2 武器三分类弹丸分色（BALLISTIC 保持存量色；ENERGY 青色圆点；MISSILE 橙色方形弹体）。
+# A2 官方 WeaponBolt 观感直源口径（weaponbolt.h:53-84 语义，RGB 程序化——A2 裁决留痕）。
 _ENERGY_PROJECTILE_COLOR = (90, 220, 255)
 _MISSILE_PROJECTILE_COLOR = (255, 150, 60)
+_MISSILE_FLAME_COLOR = (255, 200, 110)  # 导弹尾焰（Missile_flare 程序化近似）
+_BOLT_TAIL_COLOR = (200, 150, 60)  # 弹体后段暗色（backRGB 前亮后暗语义）
+_BEAM_SEGMENTS = 6  # beam 折线段数（wiggle 采样密度）
+_BEAM_WIGGLE_PX = 2.5  # 中点横摆幅度（beamWiggle 语义）
+_BEAM_FADE_LENGTH_PX = 480.0  # 光束基准长度（相位推进基准）
+_ENERGY_BEAM_GLOW_COLOR = (70, 130, 220)  # beam 外层宽束
+_ENERGY_BEAM_CORE_COLOR = (225, 245, 255)  # beam 内芯亮线
 _LABEL_COLOR = (230, 230, 230)
 
 
@@ -1522,7 +1530,7 @@ class Renderer:
             # W9 D3：弹着标记贴地通道（地面印记画在单位层之下，不遮单位/名牌）。
             self._particle_layer.draw_ground(self)
         for projectile in service.projectiles:
-            self._draw_projectile(projectile, cam_x, cam_y)
+            self._draw_projectile(projectile, service, cam_x, cam_y)
         # y 排序 tie-break：先按所在 tile 高程（高层后画，避免被低层前景遮挡错序），
         # 再按 y 大者后画（后绘覆盖先绘），同格/重叠时消除叠压随机感。
         # flat 网格高程恒 0 → 退化为纯 y 排序（存量次序不变）。
@@ -2202,19 +2210,79 @@ class Renderer:
         line = self._font.render(text, True, _LABEL_COLOR)
         self.screen.blit(line, (8, self.screen.get_height() - 20))
 
-    def _draw_projectile(self, projectile: Projectile, cam_x: float, cam_y: float) -> None:
-        """弹丸绘制（P2 按武器三分类分形分色）：BALLISTIC 存量黄色圆点、ENERGY
-        青色圆点、MISSILE 橙色方形弹体。"""
+    def _draw_projectile(self, projectile: Projectile, service: BattleService, cam_x: float, cam_y: float) -> None:
+        """弹丸绘制（P2 三分类 + A2 官方 WeaponBolt 观感直源——weaponbolt.h:53-84）：
+
+        - ENERGY = beam 光束（isBeam/beamDuration/beamWiggle :72-74）：发射者→弹丸
+          当前位置双层线束（外层宽青 + 内芯白亮），中点正弦横摆 wiggle（弹丸推进
+          即相位——天然 beamDuration 存续，到达即灭）；
+        - BALLISTIC = 拉长弹体（projLength/bulgeWidth :58-60）：沿飞行方向胶囊
+          （前亮黄后暗橙渐变段）；
+        - MISSILE = 弹体 + 尾焰（arcEffect :80-81 弧线语义留痕，尾焰取反向三角）。
+        留痕：官方弹体 RGB 在 bolt .obj（LASER.FIT 等 Object fit）内，本波不做
+        obj 解析——程序化色系口径（A2 裁决）。"""
         sx, sy = self.world_to_screen(projectile.x, projectile.y, cam_x, cam_y)
         sy -= self._elev_offset(
             self._tile_of_px(projectile.x, projectile.y), projectile.y, cam_y
         )  # P1-A：所在 tile 高程
+        if projectile.wtype is WeaponType.ENERGY:
+            self._draw_beam(projectile, service, cam_x, cam_y)
+            return
+        # 飞行方向单位向量（弹丸 → 弹着点）
+        dx = projectile.impact_x - projectile.x
+        dy = projectile.impact_y - projectile.y
+        dist = math.hypot(dx, dy) or 1.0
+        ux, uy = dx / dist, dy / dist
         if projectile.wtype is WeaponType.MISSILE:
             pygame.draw.rect(self.screen, _MISSILE_PROJECTILE_COLOR, (sx - 2, sy - 2, 4, 4))
-        elif projectile.wtype is WeaponType.ENERGY:
-            pygame.draw.circle(self.screen, _ENERGY_PROJECTILE_COLOR, (sx, sy), 3)
+            # 尾焰：反向（弹着点 → 弹丸方向）渐隐三角（Missile_flare 语义近似）
+            tip_x = int(sx - ux * 10)
+            tip_y = int(sy - uy * 10)
+            pygame.draw.polygon(
+                self.screen,
+                _MISSILE_FLAME_COLOR,
+                [(sx - int(uy * 2), sy + int(ux * 2)), (sx + int(uy * 2), sy - int(ux * 2)), (tip_x, tip_y)],
+            )
         else:
-            pygame.draw.circle(self.screen, _PROJECTILE_COLOR, (sx, sy), 3)
+            # 拉长弹体：沿飞行方向两段胶囊（前亮后暗——projLength 前后 RGB 语义）
+            head_x = int(sx + ux * 6)
+            head_y = int(sy + uy * 6)
+            tail_x = int(sx - ux * 6)
+            tail_y = int(sy - uy * 6)
+            pygame.draw.line(self.screen, _BOLT_TAIL_COLOR, (tail_x, tail_y), (sx, sy), 3)
+            pygame.draw.line(self.screen, _PROJECTILE_COLOR, (sx, sy), (head_x, head_y), 3)
+
+    def _draw_beam(self, projectile: Projectile, service: BattleService, cam_x: float, cam_y: float) -> None:
+        """A2 能量武器 beam 光束：发射者→弹丸当前位置，6 段折线正弦横摆
+        （beamWiggle 语义）+ 外层宽束/内芯亮线双层。发射者不在场（已毁）→
+        退化为弹丸亮点。"""
+        attacker = service.get(projectile.attacker_id)
+        sx, sy = self.world_to_screen(projectile.x, projectile.y, cam_x, cam_y)
+        sy -= self._elev_offset(self._tile_of_px(projectile.x, projectile.y), projectile.y, cam_y)
+        if attacker is None or not attacker.alive:
+            pygame.draw.circle(self.screen, _ENERGY_PROJECTILE_COLOR, (sx, sy), 3)
+            return
+        ax, ay = self.world_to_screen(attacker.x, attacker.y, cam_x, cam_y)
+        ay -= self._elev_offset(self._tile_of_px(attacker.x, attacker.y), attacker.y, cam_y)
+        segments = _BEAM_SEGMENTS
+        dx, dy = sx - ax, sy - ay
+        length = math.hypot(dx, dy) or 1.0
+        px, py = -dy / length, dx / length  # 垂直向（wiggle 摆动轴）
+        progress = 1.0 - min(length / _BEAM_FADE_LENGTH_PX, 1.0)  # 越接近弹着点越亮
+        points = []
+        for i in range(segments + 1):
+            t = i / segments
+            # 中点摆幅最大、两端锚定（正弦半波）；相位随弹丸推进（每帧位移）
+            offset = math.sin(t * math.pi) * math.sin(progress * math.tau) * _BEAM_WIGGLE_PX
+            points.append(
+                (
+                    int(ax + dx * t + px * offset),
+                    int(ay + dy * t + py * offset),
+                )
+            )
+        pygame.draw.lines(self.screen, _ENERGY_BEAM_GLOW_COLOR, False, points, 4)
+        pygame.draw.lines(self.screen, _ENERGY_BEAM_CORE_COLOR, False, points, 1)
+        pygame.draw.circle(self.screen, _ENERGY_PROJECTILE_COLOR, (sx, sy), 3)
 
     def _draw_objectives(self) -> None:
         """W1 任务 2：HUD 目标面板（左上角半透明背景 + 分组标题 + 程序化复选框）。

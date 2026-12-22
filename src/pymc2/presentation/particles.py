@@ -62,6 +62,17 @@ FX_SIZE_SCALE_PX = 0.6
 FX_SIZE_DEFAULT_PX = 16.0
 FX_SIZE_MIN_PX = 4.0
 FX_SIZE_MAX_PX = 40.0
+# A2 弹道飞行体拖尾/枪口焰分色（Effects.csv trail/flare 列语义——官方 RGB 在
+# bolt .obj 内未解析，程序化色系口径留痕；wtype 值 → 颜色）。
+TRAIL_COLOR_BY_WTYPE: dict[str, tuple[int, int, int]] = {
+    "ENERGY": (90, 220, 255),  # 激光束青（与 renderer beam 同族）
+    "BALLISTIC": (255, 210, 90),  # 炮弹黄（存量 trail 黄同族）
+    "MISSILE": (200, 160, 120),  # 导弹灰橙烟
+}
+MUZZLE_FLARE_COUNT = 5  # fire 事件枪口焰粒数（Muzzle Flash Flare 程序化近似）
+MUZZLE_FLARE_LIFE_S = 0.18
+MUZZLE_FLARE_SPEED_PX_S = 55.0
+MUZZLE_FLARE_SIZE_PX = 4.0
 
 # 粒子种类基色（程序化合成，无资产）；fade 以透明度衰减近似 alpha 渐隐。
 PARTICLE_COLORS: dict[str, tuple[int, int, int]] = {
@@ -207,7 +218,10 @@ class FXDirector:
             x = float(payload["impact_x"])
             y = float(payload["impact_y"])
             if payload.get("will_hit"):
-                burst = self._burst_params(HIT_EFFECT_BY_WTYPE.get(str(payload.get("wtype", "")), ""))
+                # wtype 归一化大写（battle_service 载荷用 enum .value 小写——
+                # V4 隐性缺陷修复：此前真实对局查表落空走程序化回退）
+                wtype = str(payload.get("wtype", "")).upper()
+                burst = self._burst_params(HIT_EFFECT_BY_WTYPE.get(wtype, ""))
                 if burst is not None:
                     count, life, speed, color, tex, size, additive = burst
                     self._spawn_burst(
@@ -238,11 +252,38 @@ class FXDirector:
             x = float(payload.get("x", 0.0))
             y = float(payload.get("y", 0.0))
             self._fires.append([x, y, FIRE_LIFETIME_S])
+        elif kind == "fire":
+            # A2 枪口焰（Muzzle Flash Flare 程序化近似）：炮口位（朝目标前移
+            # 16px——battle_service hardpoint 口径）小爆发，按弹种分色。
+            x = float(payload.get("muzzle_x", payload.get("x", 0.0)))
+            y = float(payload.get("muzzle_y", payload.get("y", 0.0)))
+            color = TRAIL_COLOR_BY_WTYPE.get(str(payload.get("wtype", "")).upper())
+            if color is not None:
+                self._spawn_burst(
+                    x,
+                    y,
+                    MUZZLE_FLARE_COUNT,
+                    "explosion",
+                    MUZZLE_FLARE_LIFE_S,
+                    MUZZLE_FLARE_SPEED_PX_S,
+                    size=MUZZLE_FLARE_SIZE_PX,
+                    color=color,
+                )
 
     def update(self, service: BattleService, dt: float) -> None:
-        """帧推进（契约表）：拖尾/烟雾/火焰自持发射 + 池推进（FR-3.2 同帧语义）。"""
+        """帧推进（契约表）：拖尾/烟雾/火焰自持发射 + 池推进（FR-3.2 同帧语义）。
+        A2：拖尾按弹种分色（TRAIL_COLOR_BY_WTYPE——Effects.csv trail 列语义）。"""
         for projectile in service.projectiles:  # 拖尾：弹丸当前位置每帧 1 粒（D6）
-            self.pool.spawn("trail", projectile.x, projectile.y, 0.0, 0.0, TRAIL_LIFE_S, 2.0)
+            self.pool.spawn(
+                "trail",
+                projectile.x,
+                projectile.y,
+                0.0,
+                0.0,
+                TRAIL_LIFE_S,
+                2.0,
+                color=TRAIL_COLOR_BY_WTYPE.get(projectile.wtype.name),  # enum .name = 大写键
+            )
         for unit in service.mechs.values():  # 烟雾：hull_ratio ≤ 阈值存活机甲上飘灰烟
             if not unit.alive or unit.hull_ratio > SMOKE_HULL_RATIO:
                 continue

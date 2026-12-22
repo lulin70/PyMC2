@@ -47,6 +47,7 @@ def test_fire_event_payload() -> None:
     payload = events[0][1]
     assert payload["attacker_id"] == "a"
     assert payload["weapon_name"] == "gauss"
+    assert payload["wtype"] == "ballistic"  # A2：enum .value 小写（FXDirector 查表侧归一化）
     assert (payload["x"], payload["y"]) == (100.0, 100.0)
     assert payload["target_id"] == "b"
 

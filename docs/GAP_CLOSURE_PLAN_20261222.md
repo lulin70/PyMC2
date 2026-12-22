@@ -97,3 +97,11 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   scale×halfX/halfY（CardCloud.cpp:565-596）×SpinningCloud pScale（:578）→
   全高 2×halfHeight×pScale×0.6 标定）；UV 滚动留痕（FX00 四象限亮度均匀，
   静态整贴图裁决）；lead 贴图子特效优先（AC_10_Hit 实证）；e2e uat_a1 截图目检通过。
+* 2026-12-22 A2 收口：G3 弹道飞行体落地——官方 WeaponBolt 三形态语义直源
+  （weaponbolt.h:53-84：ENERGY beam=isBeam/beamDuration/beamWiggle 双层线束+
+  正弦横摆；BALLISTIC=projLength/bulgeWidth 前亮后暗拉长弹体；MISSILE=弹体+
+  反向尾焰三角）；Effects.csv trail/flare 列语义 → 拖尾按弹种分色 + fire 事件
+  枪口焰（battle_service 载荷加 wtype）；**V4 隐性缺陷修复**：impact 载荷 wtype
+  为 enum .value 小写而映射键大写——真实对局从未命中直源 hit 特效，查表侧
+  归一化 .upper()。bolt .obj（LASER.FIT 等）RGB 未解析留痕（程序化色系口径）；
+  e2e uat_a2 三弹种开火目检通过。
