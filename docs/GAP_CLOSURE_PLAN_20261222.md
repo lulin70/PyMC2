@@ -205,3 +205,14 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   （官方图标选中语义留后续）；无池无册 → 通用推进原语义（回退红线）；
   e2e uat_b5 双截图目检通过（官方撤编态：候选 Falcon/old-hand/Havoc +
   官方驾驶员头像件 + 在册 px-01 空驾 + 跳过/完成钮；程序化回退面板）。
+* 2026-12-22 B6 收口：G11 购买屏机甲立绘落地——官方直源
+  （MechLabScreen.cpp:289-311 立绘键 = 变体 FileName stem →
+  Data/Art/MCL_MC_{stem}_{A,B}.tga，CharLower 归一；A=待机 statics 50、
+  B=第二姿态 statics 51-53；资产实测 256×256 RGBA 四机齐备）；mc2_assets
+  扩 mech_artwork(chassis_kind)（候选链复用 _sprite_name_candidates：
+  px-01→madcat / ex→urbanmech / hire 产出 px-NN 剥编号回退 px→madcat；
+  仅精确匹配不走包含链防误命中 Selection/组件图；独立 _artwork_cache）；
+  整备壳购买阶段画布右侧 (500,110) blit A 姿态（_draw 闭包提为模块级
+  _draw_refit_stage——e2e 截图消费点）；artwork=None → 现状逐字节不变
+  （回退红线）；e2e uat_b6 截图目检通过（官方 MadCat A 线稿立绘落屏
+  商品区，行文本/角按钮无遮挡）。

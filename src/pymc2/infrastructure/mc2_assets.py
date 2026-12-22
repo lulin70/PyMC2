@@ -150,6 +150,11 @@ ENVIRONMENT_VARIANT_SUFFIXES = ("_x", "_dam")
 # 未命中回退基名候选链（渲染输出与现状一致）。
 MECH_DAMAGED_VARIANT_WORDS = ("dam", "x")
 
+# B6 购买屏机甲立绘（MechLabScreen.cpp:289-311 直源）：立绘键 = 变体 FileName
+# stem → Data/Art/MCL_MC_{stem}_{pose}.tga（A=待机姿态 statics 50、B=第二姿态
+# statics 51-53；CharLower 归一 → 索引小写 stem）。A 优先，B 兜底。
+MECH_ARTWORK_POSES = ("a", "b")
+
 # P2 单位谱系（docs/P2_DESIGN_20261121.md §5）：kind → MC2 精灵 stem（小写）。
 # vehicle 实测命中 Data/TGL/128/Storm.tga（TankG.fit ObjectTypeNum=3、
 # AppearanceName='storm'，受损变体 StormDam 同名派生）；turret 指向官方作战炮塔
@@ -697,6 +702,7 @@ class MC2AssetPack:
         self._ground_pools: dict[str, tuple[pygame.Surface, ...]] = {}
         self._ground_scaled_cache: dict[tuple[str, int, int], pygame.Surface | None] = {}
         self._env_resolve_cache: dict[str, pygame.Surface | None] = {}
+        self._artwork_cache: dict[str, pygame.Surface | None] = {}  # B6 购买屏立绘缓存
         self._env_scaled_cache: dict[tuple[str, int], pygame.Surface | None] = {}
         self._button_layout: ButtonLayout | None = None
         self._button_layout_loaded = False
@@ -857,6 +863,29 @@ class MC2AssetPack:
             sprite = self._lookup(candidates)
         self._resolve_cache[cache_key] = sprite
         return sprite
+
+    def mech_artwork(self, chassis_kind: str) -> pygame.Surface | None:
+        """机甲模板/名 → 购买屏立绘（B6）：候选名精确索引 ``mcl_mc_{stem}_{pose}``
+        （A 优先 B 兜底——官方 MCL_MC_*_{A,B}.tga 命名，CharLower 归一小写）。
+        未命中 → None（调用方回退现状逐字节不变）。仅精确匹配（立绘键语义明确，
+        不走包含链防误命中 Selection/组件图）。"""
+        key = chassis_kind.strip().lower()
+        if not key:
+            return None  # 空 kind：无立绘语义，直接回退
+        cache_key = key
+        if cache_key in self._artwork_cache:
+            return self._artwork_cache[cache_key]
+        artwork: pygame.Surface | None = None
+        for name in _sprite_name_candidates(key):
+            for pose in MECH_ARTWORK_POSES:
+                surface = self._sprites.get(f"mcl_mc_{name}_{pose}")
+                if surface is not None:
+                    artwork = surface
+                    break
+            if artwork is not None:
+                break
+        self._artwork_cache[cache_key] = artwork
+        return artwork
 
     def load_terrain_txm(self, lst_path: Path) -> dict[int, pygame.Surface]:
         """.lst 清单 → {索引: 64×64 Surface}（txm 缺失项跳过；T5-1 落地接口）。

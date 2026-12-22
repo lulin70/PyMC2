@@ -113,7 +113,7 @@ from pymc2.services.campaign_state import C_BILLS, CampaignState, start_campaign
 from pymc2.services.mission_chain import MissionChain, MissionDef, MissionResult
 from pymc2.services.mission_pak_builder import MissionPakBuildError, build_battle_from_mission_pak
 from pymc2.services.order_dispatcher import OrderDispatcher
-from pymc2.services.refit_service import HIRE_COST_RP, RefitService, assign_pilot
+from pymc2.services.refit_service import HIRE_COST_RP, ROSTER_UNIT_PREFIX, RefitService, assign_pilot
 from pymc2.services.salvage_service import SALVAGE_BASE_RP, SalvageService
 from pymc2.services.save_service import SaveError, SaveService
 from pymc2.services.sensor_service import DEFAULT_SENSOR_RADIUS_TILES
@@ -1659,11 +1659,13 @@ def _run_refit_phase(
     state: CampaignState,
     refit: RefitService,
     shell: tuple[pygame.Surface, pygame.time.Clock, tuple[object, object, object]] | None = None,
+    artwork: pygame.Surface | None = None,
 ) -> bool:
     """整备阶段：修复全部受损机甲 → 购入新机甲（V5c 双路径）。返回 False = QUIT。
 
     shell 非 None 且三布局齐 → 官方位图整备壳（机库/购买/驾驶员 GUI——购买交互
-    化，refit.hire 复用）；None/布局缺 → 现状 print 流程逐字节不变（自动购入一台）。"""
+    化，refit.hire 复用；artwork = B6 购买屏机甲立绘，None → 无立绘回退）；
+    None/布局缺 → 现状 print 流程逐字节不变（自动购入一台）。"""
     print("== 整备 ==")
     summary: list[str] = []
     for mech in list(state.roster):
@@ -1677,7 +1679,7 @@ def _run_refit_phase(
         if all(layout is not None for layout in layouts):
             from pymc2.presentation.logistics_shell import run_refit_shell
 
-            return run_refit_shell(screen, clock, state, refit, summary, layouts)
+            return run_refit_shell(screen, clock, state, refit, summary, layouts, artwork)
     hired = refit.hire(state)
     if hired is not None:
         print(f"   新购 {hired.id}（-{HIRE_COST_RP} {C_BILLS} → 结余 {state.requisition_points}）")
@@ -1934,6 +1936,9 @@ def main(argv: Sequence[str] = ()) -> int:
         refit_bay = asset_pack.mech_bay_layout if asset_pack is not None else None
         refit_purchase = asset_pack.purchase_layout if asset_pack is not None else None
         refit_pilot = asset_pack.pilot_ready_layout if asset_pack is not None else None
+        # B6：购买屏机甲立绘（hire 产出 px-NN 的模板 kind = "px" → madcat 候选链；
+        # 资产缺 → None 回退）。
+        refit_artwork = asset_pack.mech_artwork(ROSTER_UNIT_PREFIX.rstrip("-")) if asset_pack is not None else None
         script = load_mission_script(_default_script_path())
         # 交互模式玩家侧不挂指挥官（指令仅来自真人输入 origin=PLAYER）；--demo 保留双侧 AI。
         player_ai = AiCommander(Faction.PLAYER) if args.demo else None
@@ -2052,7 +2057,7 @@ def main(argv: Sequence[str] = ()) -> int:
                 refit_shell = (
                     (screen, clock, (refit_bay, refit_purchase, refit_pilot)) if asset_pack is not None else None
                 )
-                if not _run_refit_phase(state, refit, refit_shell):
+                if not _run_refit_phase(state, refit, refit_shell, refit_artwork):
                     return 0  # 整备壳 QUIT → 战役收口退出
             elif _defeat_is_terminal(state, result):
                 print("== 战役失败：名册全灭，战役终局 ==")

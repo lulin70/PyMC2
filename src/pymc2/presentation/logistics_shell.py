@@ -290,10 +290,12 @@ def run_refit_shell(
     refit: RefitService,
     summary_lines: list[str],
     layouts: tuple[object, object, object],
+    artwork: pygame.Surface | None = None,
 ) -> bool:
     """整备壳事件循环（契约表）：机库 → 购买 → 驾驶员 三屏推进。
 
     layouts = (mech_bay, purchase, pilot_ready) 全非 None（调用方守卫）；
+    artwork = 购买屏机甲立绘（B6——mech_artwork A 姿态；None → 现状逐字节不变）；
     返回 False = QUIT（战役循环收口）。修理已在调用方自动执行（summary_lines
     入机库屏）；购买交互（refit.hire 复用——RP≥40 每次一台，屏内刷新）。"""
     offset = SHELL_OFFSET  # 官方 800×600 画布 → 1280×720 窗口居中（B5 行命中同源）
@@ -302,50 +304,7 @@ def run_refit_shell(
     rects_by_stage = [corner_rects(bay, offset), corner_rects(purchase, offset), corner_rects(pilot, offset)]
 
     def _draw() -> None:
-        if shell.stage == 0:
-            _draw_backdrop(
-                screen,
-                bay,
-                offset,
-                PLAY_LABELS["bay"],
-                "MECH BAY — 机库",
-                "单位 / 装甲 / 修理",
-                summary_lines + _roster_rows(state, refit),
-                f"{C_BILLS} {state.requisition_points}   ENTER/继续 → 购买   ESC/跳过整备",
-            )
-        elif shell.stage == 1:
-            afford = state.requisition_points >= HIRE_COST_RP
-            # B4 官方 NOT_ENOUGH_RESOURCE_POINTS 语义：余额不足显示拒绝反馈（可推进不阻塞）。
-            rows = [
-                f"购入新机甲  -{HIRE_COST_RP} {C_BILLS}（点击/ENTER）"
-                if afford
-                else f"{C_BILLS} 不足（需 {HIRE_COST_RP}）"
-            ]
-            rows += [f"  + {mech_id}" for mech_id in shell.hired] or ["  （尚未购入）"]
-            _draw_backdrop(
-                screen,
-                purchase,
-                offset,
-                PLAY_LABELS["purchase"],
-                "PURCHASE — 购买",
-                "可用行动",
-                rows,
-                f"{C_BILLS} {state.requisition_points}   ENTER=购入   ESC/下一步",
-                accent_row=0 if afford else -1,
-            )
-        else:
-            pilot_rows, _pilot_actions = _pilot_stage_rows(state)
-            _draw_backdrop(
-                screen,
-                pilot,
-                offset,
-                PLAY_LABELS["pilot"],
-                "PILOTS — 驾驶员",
-                "候选驾驶员（指派）/ 名册（撤编回池）",
-                pilot_rows,
-                f"{C_BILLS} {state.requisition_points}   ENTER/点击=指派·撤编  ESC/完成 → 下一任务",
-                accent_row=shell.selected_row if pilot_rows else -1,
-            )
+        _draw_refit_stage(screen, offset, state, refit, summary_lines, bay, purchase, pilot, shell, artwork)
 
     while True:
         _draw()
@@ -359,3 +318,62 @@ def run_refit_shell(
                 return True
             if action == "done":
                 return True
+
+
+def _draw_refit_stage(
+    screen: pygame.Surface,
+    offset: tuple[int, int],
+    state: CampaignState,
+    refit: RefitService,
+    summary_lines: list[str],
+    bay: object,
+    purchase: object,
+    pilot: object,
+    shell: RefitShellState,
+    artwork: pygame.Surface | None,
+) -> None:
+    """三屏绘制单点（e2e 截图消费）：stage 0=机库 1=购买（B6 立绘） 2=驾驶员。"""
+    if shell.stage == 0:
+        _draw_backdrop(
+            screen,
+            bay,
+            offset,
+            PLAY_LABELS["bay"],
+            "MECH BAY — 机库",
+            "单位 / 装甲 / 修理",
+            summary_lines + _roster_rows(state, refit),
+            f"{C_BILLS} {state.requisition_points}   ENTER/继续 → 购买   ESC/跳过整备",
+        )
+    elif shell.stage == 1:
+        afford = state.requisition_points >= HIRE_COST_RP
+        # B4 官方 NOT_ENOUGH_RESOURCE_POINTS 语义：余额不足显示拒绝反馈（可推进不阻塞）。
+        rows = [
+            f"购入新机甲  -{HIRE_COST_RP} {C_BILLS}（点击/ENTER）" if afford else f"{C_BILLS} 不足（需 {HIRE_COST_RP}）"
+        ]
+        rows += [f"  + {mech_id}" for mech_id in shell.hired] or ["  （尚未购入）"]
+        _draw_backdrop(
+            screen,
+            purchase,
+            offset,
+            PLAY_LABELS["purchase"],
+            "PURCHASE — 购买",
+            "可用行动",
+            rows,
+            f"{C_BILLS} {state.requisition_points}   ENTER=购入   ESC/下一步",
+            accent_row=0 if afford else -1,
+        )
+        if artwork is not None:  # B6 官方机甲立绘（A 姿态，画布右侧商品区）
+            screen.blit(artwork, (offset[0] + 500, offset[1] + 110))
+    else:
+        pilot_rows, _pilot_actions = _pilot_stage_rows(state)
+        _draw_backdrop(
+            screen,
+            pilot,
+            offset,
+            PLAY_LABELS["pilot"],
+            "PILOTS — 驾驶员",
+            "候选驾驶员（指派）/ 名册（撤编回池）",
+            pilot_rows,
+            f"{C_BILLS} {state.requisition_points}   ENTER/点击=指派·撤编  ESC/完成 → 下一任务",
+            accent_row=shell.selected_row if pilot_rows else -1,
+        )
