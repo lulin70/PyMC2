@@ -705,6 +705,9 @@ class MC2AssetPack:
         self._screen_transitions: tuple[AnimClip | None, AnimClip | None] | None | object = _FIT_UNPARSED
         # B1 官方战役树：Data/Campaign/campaign.fit 解析缓存（_FIT_UNPARSED 哨兵）。
         self._campaign_tree: CampaignDef | None | object = _FIT_UNPARSED
+        # B2 Operation 布局：Data/Art/*.fit stem（lowered）→ 文件名索引 + 任务显示名缓存。
+        self._art_fit_index: dict[str, str] | None = None
+        self._mission_title_cache: dict[str, str] = {}
         # W1 任务 1：pak texture_id → Textures/64/*.tga 路径索引（triple fallback）
         self._texture_index: dict[int, Path] = {}
         self._undefined_tga_path: Path | None = None  # undefined.tga fallback sprite
@@ -1499,6 +1502,50 @@ class MC2AssetPack:
 
             self._campaign_tree = load_campaign_tree(self)
         return self._campaign_tree  # type: ignore[return-value]
+
+    def _art_fit_relpath(self, stem: str) -> Path | None:
+        """Data/Art fit 文件大小写不敏感解析（campaign.fit 组 OperationFile 值与
+        磁盘文件名大小写不一致——mac 宽容 / CI Linux 严格，索引化双端一致）。"""
+        if self._art_fit_index is None:
+            index: dict[str, str] = {}
+            art_dir = self.root / "Data" / "Art"
+            if art_dir.is_dir():
+                for path in sorted(art_dir.iterdir()):
+                    if path.is_file() and path.suffix.lower() == ".fit":
+                        index.setdefault(path.stem.lower(), path.name)
+            self._art_fit_index = index
+        name = self._art_fit_index.get(stem.strip().lower().removesuffix(".fit"))
+        return Path("Art") / name if name is not None else None
+
+    def operation_layout(self, operation_file: str) -> ButtonLayout | None:
+        """组 OperationFile → 官方作战线布局（lazy 缓存，B2）。
+
+        MissionSelectionScreen.cpp:141-259 直源：组段 OperationFile.fit 初始化
+        Static/Text/Rect/Button（按钮 = 组内任务，MSG_FIRST_MISSION+i）。缺失 →
+        None（选择屏回退程序化列表）。"""
+        relpath = self._art_fit_relpath(operation_file)
+        if relpath is None:
+            return None
+        return self._fit_button_layout(relpath)
+
+    def mission_display_name(self, file_name: str) -> str:
+        """任务 fit [MissionSettings] MissionName → 显示名（lazy 缓存，B2）。
+
+        readMissionInfo :263-340 直源语义：TextID 缺字符串表 → FileName 回退
+        （B1 留痕）。文件缺失 → FileName 原值。"""
+        cached = self._mission_title_cache.get(file_name)
+        if cached is not None:
+            return cached
+        title = file_name
+        fit_path = self.root / "Data" / "Missions" / f"{file_name}.fit"
+        if fit_path.is_file():
+            from pymc2.infrastructure.campaign_fit import read_mission_settings
+
+            settings = read_mission_settings(fit_path.read_text(encoding="utf-8", errors="replace"), file_name)
+            if settings is not None and settings.mission_name:
+                title = settings.mission_name
+        self._mission_title_cache[file_name] = title
+        return title
 
     @property
     def briefing_layout(self) -> ButtonLayout | None:

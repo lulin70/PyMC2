@@ -9,10 +9,12 @@ MC2 参照：campaign 层 mission 列表。每关复用 create_m4_battle 模式�
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from pymc2.domain.entities.mech import TILE_SIZE_PX, Faction, Mech, Weapon
 from pymc2.domain.entities.pilot import Pilot
+from pymc2.infrastructure.campaign_fit import CampaignDef, GroupDef, advance_after_complete, available_missions
 from pymc2.services.battle_service import BattleService, ShotRng
 from pymc2.services.campaign_state import CampaignState, mech_from_dict, mech_to_dict
 from pymc2.services.loot_service import collect_loot
@@ -100,24 +102,68 @@ def _tile_center(tile_x: int, tile_y: int) -> tuple[float, float]:
 
 
 class MissionChain:
-    """任务链编排：开局按名册布置己方 + 按关卡定义布置敌方；结算推进任务指针。"""
+    """任务链编排：开局按名册布置己方 + 按关卡定义布置敌方；结算推进任务指针。
 
-    def __init__(self, missions: tuple[MissionDef, ...] = MISSION_CHAIN) -> None:
+    B2 双口径：``tree is None`` → demo 单指针（MISSION_CHAIN 逐字节不变）；
+    官方战役树在场 → 组/任务指针驱动（CampaignState.group_index/completed_
+    missions + mission_index=组内下标）。树模式战斗内容为程序化解释——
+    MISSION_CHAIN 三档编制按战役全局平坦序循环（官方任务 .fit 战斗内容回放
+    超出 B2 范围，留痕）；任务元数据（FileName/显示名）直源战役树。
+    """
+
+    def __init__(
+        self,
+        missions: tuple[MissionDef, ...] = MISSION_CHAIN,
+        tree: CampaignDef | None = None,
+        titles: Mapping[str, str] | None = None,
+    ) -> None:
         self.missions = missions
+        self.tree = tree
+        self.titles = dict(titles or {})
         self._salvage = SalvageService()
         self._refit = RefitService()
 
     # ------------------------------------------------------------------ 任务指针
 
     def has_next(self, state: CampaignState) -> bool:
-        """还有未完成的任务（mission_index 未越界）。"""
+        """还有未完成的任务：树模式 = 组指针未越界；demo = mission_index 未越界。"""
+        if self.tree is not None:
+            return state.group_index < len(self.tree.groups)
         return state.mission_index < len(self.missions)
+
+    def available(self, state: CampaignState) -> tuple[tuple[int, MissionDef], ...]:
+        """树模式当前组可选任务（组内下标 + 程序化 MissionDef）；demo 返回空表。"""
+        if self.tree is None or state.group_index >= len(self.tree.groups):
+            return ()
+        group = self.tree.groups[state.group_index]
+        return tuple(
+            (index, self._tree_mission_def(state, group, index))
+            for index, _fit_mission in available_missions(group, state.completed_missions)
+        )
 
     def current_def(self, state: CampaignState) -> MissionDef:
         """当前任务定义；越界显式报错（战役已完成）。"""
         if not self.has_next(state):
             raise IndexError(f"campaign {state.campaign_id!r} complete: no mission at index {state.mission_index}")
+        if self.tree is not None:
+            group = self.tree.groups[state.group_index]
+            index = min(max(state.mission_index, 0), len(group.missions) - 1)
+            return self._tree_mission_def(state, group, index)
         return self.missions[state.mission_index]
+
+    def _tree_mission_def(self, state: CampaignState, group: GroupDef, index: int) -> MissionDef:
+        """树任务 → 程序化 MissionDef：元数据直源战役树 + 内容按全局平坦序
+        循环 MISSION_CHAIN 三档（编制/RP 奖励；官方任务 .fit 战斗回放留痕）。"""
+        fit_mission = group.missions[index]
+        assert self.tree is not None  # 调用方树模式守卫（current_def/available 已保证）
+        flat = sum(len(g.missions) for g in self.tree.groups[: state.group_index]) + index
+        base = self.missions[flat % len(self.missions)]
+        return MissionDef(
+            mission_id=fit_mission.file_name,
+            title=self.titles.get(fit_mission.file_name, fit_mission.file_name),
+            rp_reward=base.rp_reward,
+            enemies=base.enemies,
+        )
 
     # ------------------------------------------------------------------ 开局
 
@@ -180,7 +226,16 @@ class MissionChain:
         rp_reward = mission.rp_reward if victory else 0
         if victory:
             state.requisition_points += rp_reward
-            state.mission_index += 1
+            if self.tree is None:
+                state.mission_index += 1
+            else:
+                # B2 官方进组规则（setMissionComplete 直源）：完成集合入账 +
+                # advance 裁决（进组/解锁 Hidden/续关），指针按裁决落位。
+                if mission.mission_id not in state.completed_missions:
+                    state.completed_missions.append(mission.mission_id)
+                verdict = advance_after_complete(self.tree, state.group_index, state.completed_missions)
+                state.group_index = verdict.group_index
+                state.mission_index = verdict.mission_index
         return MissionResult(
             mission_id=mission.mission_id,
             victory=victory,

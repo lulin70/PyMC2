@@ -152,3 +152,19 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   延迟 import 防循环）；真资产实证：13 组/24 任务/CBills=80000/首关
   play_logistics=False/四分支组 [5,7,8,10]（CHOICE_1..4）打印取证；无资产 →
   campaign_tree None → demo 单指针原路径（逐字节回退红线）。
+* 2026-12-22 B2 收口：G7 Operation 选择屏 + 分支逻辑落地——官方双直源
+  （LogisticsMissionInfo.cpp:785-868 setMissionComplete 纯函数重实现：完成数
+  ≥NumberToComplete 且未完成全非 Mandatory → 进组 currentMission=0 / 达标但
+  Mandatory 未完 → 全组 hidden=0 + Hidden 视频覆盖组视频 + 续
+  nextAvailableMission（不感知 Hidden 同官方）/ 不足 → 续关；:786-789 终局
+  早退 + MissionSelectionScreen.cpp:236-310 按钮 MSG_FIRST_MISSION+i 语义）；
+  CampaignState 扩 group_index/completed_missions（旧档缺键零迁移，树模式
+  mission_index=组内下标）；MissionChain 双口径（tree=None demo 逐字节不变 /
+  树模式程序化内容循环——官方任务 .fit 战斗回放超范围留痕）；Operation 选择屏
+  官方合成口径（MCL_CM_Layout 底图 + 组 OperationFile.fit 覆盖层 +
+  Button{i} 地图标记序号 + CMRect3 官方列表区完整标题——标记小防文字溢出）+
+  程序化回退面板；Data/Art fit 大小写不敏感索引（mac 宽容/CI Linux 严格双端
+  一致）+ mission_display_name（[MissionSettings] MissionName → FileName 回退）；
+  战败重试不重进选择屏（failed_mission_id 指针）；e2e uat_b2 双截图目检通过
+  （官方合成屏：行星标记 1/2/3 + 列表三线 / 程序化回退面板）；真资产实证：
+  组 5（CHOICE_1）4 任务 NumberToComplete=2 初始 1 Hidden → 3 线可选。

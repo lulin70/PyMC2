@@ -285,6 +285,10 @@ class CampaignState:
     经 AblInterpreter.globals 绑定同 dict 实现存档恢复；缺键（旧档）默认空表。
     W9 2.19 扩展：inventory = 战利品库存（装备名 list[str]）；序列化缺键默认空表
     （W8 先例，旧档零迁移）。
+    B2 扩展：group_index = 官方战役树组指针（currentStage 直源；demo 单指针口径
+    恒 0）；completed_missions = 已完成任务 FileName 集合（官方 per-mission
+    completed 标志持久化，进组规则可全推导）；树模式下 mission_index 语义 =
+    组内任务下标。序列化缺键默认（旧档零迁移）。
     """
 
     campaign_id: str
@@ -293,9 +297,11 @@ class CampaignState:
     roster: list[Mech] = field(default_factory=list)
     mission_globals: dict[str, int | float | bool] = field(default_factory=dict)
     inventory: list[str] = field(default_factory=list)
+    group_index: int = 0
+    completed_missions: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        """战役存档快照（名册逐台序列化 + ABL 脚本全局 + 战利品库存）。"""
+        """战役存档快照（名册逐台序列化 + ABL 脚本全局 + 战利品库存 + 组指针）。"""
         return {
             "campaign_id": self.campaign_id,
             "mission_index": self.mission_index,
@@ -303,11 +309,14 @@ class CampaignState:
             "roster": [mech_to_dict(mech) for mech in self.roster],
             "mission_globals": dict(self.mission_globals),
             "inventory": list(self.inventory),
+            "group_index": self.group_index,
+            "completed_missions": list(self.completed_missions),
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CampaignState:
-        """从存档重建战役状态（mission_globals/inventory 缺键 → 空表，旧档兼容零破坏）。"""
+        """从存档重建战役状态（mission_globals/inventory/group_index/completed
+        缺键 → 缺省，旧档兼容零破坏）。"""
         return cls(
             campaign_id=str(data["campaign_id"]),
             mission_index=int(data["mission_index"]),
@@ -315,6 +324,8 @@ class CampaignState:
             roster=[mech_from_dict(entry) for entry in data["roster"]],
             mission_globals={str(key): value for key, value in dict(data.get("mission_globals", {})).items()},
             inventory=[str(item) for item in data.get("inventory", ())],
+            group_index=int(data.get("group_index", 0)),
+            completed_missions=[str(item) for item in data.get("completed_missions", ())],
         )
 
 

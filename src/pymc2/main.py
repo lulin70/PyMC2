@@ -94,6 +94,7 @@ from pymc2.presentation.mechlopedia import (
     draw_mechlopedia,
     handle_mechlopedia_event,
 )
+from pymc2.presentation.operation_select import OPERATION_BACK, OperationSelectState, draw_operation_select
 from pymc2.presentation.options_menu import (
     OptionsMenuState,
     draw_options_menu,
@@ -1734,6 +1735,36 @@ def _load_campaign_state_from_save() -> CampaignState | None:
     return CampaignState.from_dict(save.campaign)
 
 
+def _run_operation_select(
+    screen: pygame.Surface,
+    clock: pygame.time.Clock,
+    titles: Sequence[str],
+    layout: ButtonLayout | None = None,  # B2：组 OperationFile.fit 覆盖层（None=程序化面板）
+    base_layout: ButtonLayout | None = None,  # B2：MCL_CM_Layout 底图（官方合成口径）
+) -> int | None:
+    """B2 Operation 选择屏（MissionSelectionScreen.cpp:236-310 官方语义）：独立
+    事件循环（_run_main_menu 先例）。返回可选任务下标（titles 序）；QUIT → None；
+    ESC → 0（自动选首可选——官方 nextAvailableMission 续关语义）。"""
+    select = OperationSelectState(tuple(titles))
+    offset = (0, 0)
+    if layout is not None:
+        width, height = layout.canvas_size
+        offset = (max(0, (WINDOW_WIDTH_PX - width) // 2), max(0, (WINDOW_HEIGHT_PX - height) // 2))
+    while True:
+        origin = draw_operation_select(screen, select, layout, offset, base_layout)
+        pygame.display.flip()
+        clock.tick(60)
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+            picked = select.handle(event, origin, 36)
+            if picked is None:
+                continue
+            if picked == OPERATION_BACK:
+                return 0
+            return picked
+
+
 def _run_main_menu(
     screen: pygame.Surface,
     clock: pygame.time.Clock,
@@ -1787,6 +1818,11 @@ def _run_main_menu(
                 if action == "quit":
                     return None
                 if action == "campaign":
+                    if chain.tree is not None:  # B2：官方战役树接管选线 → 直进战役循环（Operations 屏语义）
+                        new_state = start_campaign()
+                        if not _run_intro(screen, clock, audio):  # G2：新战役首关前开场叙事
+                            return None
+                        return new_state
                     select = MissionSelectState(mission_titles(chain.missions))
                 elif action == "options":  # G3 选项屏（官方 Options 项语义；ESC 返回菜单）
                     if not _run_options(screen, clock, audio):
@@ -1827,7 +1863,22 @@ def main(argv: Sequence[str] = ()) -> int:
         mode_label = "AI Demo" if args.demo else "Interactive"
         pygame.display.set_caption(f"PyMC2 - M5 Campaign / M6 Mission Script ({mode_label})")
         state = start_campaign()
-        chain = MissionChain()
+        # B2：官方战役树注入（无资产 → None → demo 单指针逐字节不变）。
+        tree = asset_pack.campaign_tree if asset_pack is not None else None
+        tree_titles: dict[str, str] = {}
+        if tree is not None and asset_pack is not None:
+            for group in tree.groups:
+                for fit_mission in group.missions:
+                    tree_titles.setdefault(
+                        fit_mission.file_name, asset_pack.mission_display_name(fit_mission.file_name)
+                    )
+            if tree_titles:
+                print(
+                    f"[PyMC2] 官方战役树接管：{len(tree.groups)} 组 / {sum(len(g.missions) for g in tree.groups)} 任务"
+                )
+        chain = MissionChain(tree=tree, titles=tree_titles)
+        # B2：Operation 选择屏底图（官方合成口径 = CM 战役地图 + 组覆盖层）。
+        op_base_layout = asset_pack.mission_select_layout if asset_pack is not None else None
         # F-A 战役菜单（交互模式；--demo 双侧 AI 无人交互直进跳过）：主菜单 →
         # 新战役（任务选择）/ 读档 / 退出——返回继续战役用的 CampaignState。
         if not args.demo:
@@ -1855,6 +1906,25 @@ def main(argv: Sequence[str] = ()) -> int:
         retries = 0
         failed_mission_id: str | None = None
         while chain.has_next(state):
+            # B2 Operation 选择屏：树模式先解析当前组可选任务（单可选直选——官方
+            # nextAvailableMission 语义）；组内多线且非 demo 非重试 → 玩家选作战线
+            # 起跑（MissionSelectionScreen.cpp:236-310 语义）。
+            if chain.tree is not None:
+                active_tree = chain.tree  # 局部收窄（树模式守卫——mypy union 消解）
+                available = chain.available(state)
+                if available:
+                    state.mission_index = available[0][0]
+                if not args.demo and failed_mission_id is None and asset_pack is not None and len(available) > 1:
+                    picked = _run_operation_select(
+                        screen,
+                        clock,
+                        [m.title for _idx, m in available],
+                        asset_pack.operation_layout(active_tree.groups[state.group_index].operation_file),
+                        op_base_layout,
+                    )
+                    if picked is None:
+                        return 0
+                    state.mission_index = available[picked][0]
             mission = chain.current_def(state)
             if mission.mission_id != failed_mission_id:
                 retries = 0  # 换关重置重试计数
@@ -1916,6 +1986,7 @@ def main(argv: Sequence[str] = ()) -> int:
             if not game.running:
                 return 0
             if result.victory:
+                failed_mission_id = None  # B2：胜后重进 Operation 选择屏（组内多线时）
                 refit_shell = (
                     (screen, clock, (refit_bay, refit_purchase, refit_pilot)) if asset_pack is not None else None
                 )

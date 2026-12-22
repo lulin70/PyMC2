@@ -182,3 +182,71 @@ def load_campaign_tree(pack: MC2AssetPack) -> CampaignDef | None:
     if not fit_path.is_file():
         return None
     return parse_campaign_fit(fit_path.read_text(encoding="utf-8", errors="replace"))
+
+
+# ------------------------------------------------------------------ B2 进组规则
+# 官方直源：LogisticsMissionInfo.cpp:785-868 setMissionComplete（纯函数重实现——
+# completed 集合即官方 per-mission completed 标志的持久化，其余全部可推导）。
+
+
+@dataclass(frozen=True)
+class GroupAdvance:
+    """setMissionComplete 裁决结果：新组指针/新任务指针/Hidden 解锁/组视频覆盖。
+
+    官方语义（:832-857）：完成数 >= NumberToComplete 且未完成任务全非 Mandatory
+    → currentStage++ 且 currentMission=0；否则全组 hidden=0（Hidden 任务带视频
+    → 覆盖组视频并重置 videoShown）且 currentMission=nextAvailableMission；
+    完成数不足 → currentMission=nextAvailableMission（:858-863）。
+    """
+
+    group_index: int
+    mission_index: int
+    unlocked_hidden: bool
+    video_override: str | None
+
+
+def completed_in_group(group: GroupDef, completed_missions: list[str]) -> int:
+    """组内已完成任务数（官方 :803-812 numberCompleted）。"""
+    return sum(1 for mission in group.missions if mission.file_name in completed_missions)
+
+
+def hidden_unlocked(group: GroupDef, completed_missions: list[str]) -> bool:
+    """Hidden 任务是否已解锁（官方 hidden=0 可推导态：完成数达标的组必然走过
+    解锁或进组分支——组仍为当前组且完成数 >= NumberToComplete 即已解锁）。"""
+    return completed_in_group(group, completed_missions) >= group.number_to_complete
+
+
+def available_missions(group: GroupDef, completed_missions: list[str]) -> tuple[tuple[int, MissionDef], ...]:
+    """当前组可选任务（官方 MissionSelectionScreen.cpp:236-310 getCurrentMissions
+    语义：未完成可用；Hidden 解锁前不可选）。返回 (组内下标, 任务定义) 序列。"""
+    unlocked = hidden_unlocked(group, completed_missions)
+    return tuple(
+        (index, mission)
+        for index, mission in enumerate(group.missions)
+        if mission.file_name not in completed_missions and (not mission.hidden or unlocked)
+    )
+
+
+def advance_after_complete(tree: CampaignDef, group_index: int, completed_missions: list[str]) -> GroupAdvance:
+    """官方 setMissionComplete 重实现：刚完成任务后的指针裁决。
+
+    :786-789 边界（currentStage >= groupCount 早退）→ 指针不变；
+    nextAvailableMission 取组内首个未完成下标（:814，不感知 Hidden 与官方一致）。
+    """
+    if group_index >= len(tree.groups):
+        return GroupAdvance(group_index, 0, False, None)  # 官方 :786-789 早退（战役已终局）
+    group = tree.groups[group_index]
+    next_available = next(
+        (index for index, mission in enumerate(group.missions) if mission.file_name not in completed_missions),
+        -1,
+    )
+    if completed_in_group(group, completed_missions) >= group.number_to_complete:
+        leftover = [mission for mission in group.missions if mission.file_name not in completed_missions]
+        if not any(mission.mandatory for mission in leftover):
+            return GroupAdvance(group_index + 1, 0, False, None)  # 官方 :836-839 进组
+        video = next(
+            (mission.video_override for mission in group.missions if mission.hidden and mission.video_override),
+            None,
+        )
+        return GroupAdvance(group_index, next_available, True, video)  # 官方 :840-855 解锁分支
+    return GroupAdvance(group_index, next_available, False, None)  # 官方 :858-863 续关分支
