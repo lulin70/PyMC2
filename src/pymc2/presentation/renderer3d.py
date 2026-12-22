@@ -21,7 +21,6 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
@@ -57,6 +56,37 @@ _HUD_BAR_H = 110
 _HUD_TOP_H = 34
 _WALK_PHASE_MS = 160.0  # walk 相位时长（mech3d.WalkPhaseClock fps 口径换算）
 _HIT_PULSE_AMP = 6.0  # F-D 受击脉冲幅度（deg，方向性抖动近似）
+
+
+def _gesture_pose(knock_p: float | None, pulse: float, hit_dir: str) -> tuple[float, float]:
+    """波4 官方 gesture 姿态偏移（纯函数——3D 管线 gesture 接入，mech.h:97-122
+    Hit/Fall/GetUp 方向语义直源）：
+
+    - 击倒（knock_p 0..1）：翻滚 pitch ±FALL_ROTATION_DEG——A3 官方映射
+      （ASE_FALL_SUFFIX_BY_DIR：front/left/right→FallForward 正角、back→
+      FallBackward 负角）；
+    - 受击脉冲（pulse > 0）：快起缓衰包络（单摆+回稳——官方 Hit 单次 jolt
+      语义，替换 A3 正弦振荡）× 方向分派：front→后仰 recoil（pitch 负）、
+      back→前倾（pitch 正）、left/right→侧倾（roll ∓，HitLeft/Right 语义）。
+
+    返回 (pitch_deg, roll_deg)。"""
+    pitch_deg = 0.0
+    roll_deg = 0.0
+    if knock_p is not None:
+        pitch_deg += knock_p * FALL_ROTATION_DEG * (-1.0 if hit_dir == "back" else 1.0)
+    if pulse > 0.0:
+        t = 1.0 - min(pulse / HIT_PULSE_S, 1.0)  # elapsed 0→1
+        envelope = min(t / 0.2, 1.0) * (1.0 - max((t - 0.2) / 0.8, 0.0))
+        amp = _HIT_PULSE_AMP * envelope
+        if hit_dir == "front":
+            pitch_deg -= amp
+        elif hit_dir == "back":
+            pitch_deg += amp
+        elif hit_dir == "left":
+            roll_deg -= amp
+        else:
+            roll_deg += amp
+    return pitch_deg, roll_deg
 
 
 @dataclass
@@ -598,15 +628,10 @@ class Renderer3D:
                 continue
             moving = getattr(unit, "move_target", None) is not None
             knock_p = getattr(unit, "knockdown_progress", None)  # F-D 击倒进度（float | None）
-            pitch_deg = 0.0
             knocked = isinstance(knock_p, float)
-            if knock_p is not None and knocked:
-                # F-D：击倒翻滚（0→90°→0，复用 Fall 90° 旋转语义；同构近似留痕）。
-                pitch_deg = knock_p * FALL_ROTATION_DEG
             pulse = getattr(unit, "hit_pulse_s", 0.0)  # F-D 受击方向脉冲
-            if isinstance(pulse, float) and pulse > 0.0:
-                amp = _HIT_PULSE_AMP * (pulse / HIT_PULSE_S)
-                pitch_deg += amp * math.sin(math.tau * pulse / 0.15)
+            hit_dir = str(getattr(unit, "hit_dir", "back"))
+            pitch_deg, roll_deg = _gesture_pose(knock_p if knocked else None, pulse if pulse > 0.0 else 0.0, hit_dir)
             if knocked:
                 mesh = static_mesh  # 倒地期不走 walk 相位（冻结语义渲染侧收口）
             elif moving and walk_meshes:
@@ -619,7 +644,9 @@ class Renderer3D:
             if self._mesh is not None:
                 z = self._mesh.height_at(unit.x, unit.y) + 0.5
             heading_deg = int(getattr(unit, "heading", 0)) * (360.0 / 16.0)
-            gl.render_mech(self._camera, (unit.x, unit.y), heading_deg=heading_deg, z=z, pitch_deg=pitch_deg)
+            gl.render_mech(
+                self._camera, (unit.x, unit.y), heading_deg=heading_deg, z=z, pitch_deg=pitch_deg, roll_deg=roll_deg
+            )
 
     def _render_mech_shadows(self, gl: GLScene, service: BattleService) -> None:
         """机甲物影逐帧批（T5-7：官方 mechShape->RenderShadows——mech3d.cpp:2848
