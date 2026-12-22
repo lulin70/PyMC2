@@ -1529,11 +1529,19 @@ def _open_briefing(
     _open_briefing_state(game, mission.mission_id, mission.title, objectives, c_bills)
 
 
-def _run_options(screen: pygame.Surface, clock: pygame.time.Clock, audio: AudioBus | None) -> bool:
+def _run_options(
+    screen: pygame.Surface,
+    clock: pygame.time.Clock,
+    audio: AudioBus | None,
+    layout: object | None = None,
+) -> bool:
     """G3 选项屏（官方 MainMenu Options 项语义）：←→ 调 Music/Betty 音量
     （0.1 步进）→ AudioBus 即时生效 + save_volumes 落盘（prefs 官方键）。
+    C2 位图化：layout = 官方 mcl_options.fit 件（asset_pack 注入，缺失 →
+    程序化回退）；画布 800×600 居中偏移（240,60）。
     ESC 返回主菜单；QUIT 返回 False（菜单层收口退出）。"""
     state = OptionsMenuState(*load_volumes())
+    offset = SHELL_OFFSET if layout is not None else (0, 0)
     while True:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -1545,7 +1553,7 @@ def _run_options(screen: pygame.Surface, clock: pygame.time.Clock, audio: AudioB
                 if audio is not None:
                     audio.set_volumes(state.music_volume, state.betty_volume)
                 save_volumes(state.music_volume, state.betty_volume)
-        draw_options_menu(screen, state)
+        draw_options_menu(screen, state, layout, offset)
         pygame.display.flip()
         clock.tick(60)
 
@@ -1815,6 +1823,7 @@ def _run_main_menu(
     audio: AudioBus | None = None,  # G2：开场叙事 Cinema1.wav（None = 静默叙事卡）
     layout: ButtonLayout | None = None,  # V5b：官方 mcl_mm.fit 布局（None=程序化回退）
     mission_layout: ButtonLayout | None = None,  # V5c：官方 MCL_CM_Layout.fit 布局
+    options_layout: ButtonLayout | None = None,  # C2：官方 mcl_options.fit 布局（None=程序化回退）
 ) -> CampaignState | None:
     """F-A 主菜单（MainMenu→MissionSelection 官方语义 MVP）：独立事件循环
     （_show_settlement 先例——handle_event/run_frame 存量路由零扰动）。
@@ -1868,7 +1877,7 @@ def _run_main_menu(
                         return new_state
                     select = MissionSelectState(mission_titles(chain.missions))
                 elif action == "options":  # G3 选项屏（官方 Options 项语义；ESC 返回菜单）
-                    if not _run_options(screen, clock, audio):
+                    if not _run_options(screen, clock, audio, layout=options_layout):
                         return None
                 elif action == "load":
                     loaded = _load_campaign_state_from_save()
@@ -1931,8 +1940,16 @@ def main(argv: Sequence[str] = ()) -> int:
             menu_layout = asset_pack.main_menu_layout if asset_pack is not None else None
             # V5c：官方任务选择 MCL_CM_Layout.fit 注入（None → 程序化列表逐字节不变）。
             mission_layout = asset_pack.mission_select_layout if asset_pack is not None else None
+            # C2：官方选项 mcl_options.fit 注入（None → 程序化选项屏逐字节不变）。
+            options_layout = asset_pack.options_layout if asset_pack is not None else None
             menu_state = _run_main_menu(
-                screen, clock, chain, audio=menu_audio, layout=menu_layout, mission_layout=mission_layout
+                screen,
+                clock,
+                chain,
+                audio=menu_audio,
+                layout=menu_layout,
+                mission_layout=mission_layout,
+                options_layout=options_layout,
             )
             if menu_state is None:
                 return 0

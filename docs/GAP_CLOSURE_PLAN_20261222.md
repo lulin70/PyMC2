@@ -232,3 +232,15 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   （画布 800×600 居中 240,60 与整备壳同源）；门滑入/滑出动画挂起留痕
   （静态初帧口径）；单测合成 fit fixture + e2e uat_c1 双进度截图目检通过
   （35%/80% 官方舱门底图 + 蓝条裁切 + 任务名叠加）。
+* 2026-12-22 C2 收口：G13 选项屏位图化落地——官方直源
+  （OptionsScreenWrapper.cpp:36 mcl_options.fit 入口 + OptionsArea.cpp:115
+  LogisticsScreen::init Static/Text/Rect/Button 前缀族；fit 实证：
+  Static0..38 机框铺底 + Button0..3 四页签 @95/247/399/550,132 +
+  Button4 cancel @144,525 / Button5 accept @481,525 176×40；按钮 tga
+  无内嵌文字——官方 TextID 字体渲染语义）；mc2_assets 扩 options_layout
+  （默认前缀泛化，复用共享管线）；draw_options_menu 位图双路径（官方
+  件齐 → 铺底 + 页签/取消/确定文案中心叠加 + 音量控件入页签内容区；
+  layout 缺失 → _draw_options_procedural 现状逐字节不变——回退红线）；
+  main._run_main_menu/_run_options 接 options_layout 注入（画布 800×600
+  居中 240,60）；单测合成 fit fixture + e2e uat_c2 截图目检通过（官方
+  机框 + 四页签文案 + Music/Betty 音量条 70%/40% + 取消/确定）。

@@ -209,6 +209,7 @@ SALVAGE_FIT_RELPATH = Path("Art/MCUI_MR_Layout.fit")  # B3：结算/打捞屏（
 LOADING_SCREEN_FIT_RELPATH = Path(
     "Art/mcl_loadingscreen.fit"
 )  # C1：载入屏（LoadScreenWrapper::changeRes :116-123 直源）
+OPTIONS_FIT_RELPATH = Path("Art/mcl_options.fit")  # C2：选项屏（OptionsScreenWrapper.cpp:36 直源）
 _FIT_UNPARSED = object()  # fit 布局缓存哨兵（None=已解析但零结果）
 # fit 键值统一类型（B1：b 布尔前缀入档——bool 运行时是 int 子类，值面兼容 l/f/st）。
 FitValue = int | float | str
@@ -1679,6 +1680,14 @@ class MC2AssetPack:
         （AnimationTopIn/Out 等八块）本波挂起留痕（静态初帧口径）。
         缺失/零解析 → None（渲染层回退程序化载入屏逐字节不变）。"""
         return self._fit_button_layout(LOADING_SCREEN_FIT_RELPATH, static_prefix="AnimObject", button_prefix=None)
+
+    @property
+    def options_layout(self) -> ButtonLayout | None:
+        """mcl_options.fit 官方选项屏解析（lazy 缓存，C2）：OptionsScreenWrapper.cpp:36
+        直源——Static0..38 铺底 + Button0..5（四页签 graphics/audio/gameplay/hotkeys
+        + cancel/accept；OptionsArea.cpp:115 LogisticsScreen::init 同构前缀族）。
+        缺失/零解析 → None（渲染层回退程序化选项屏逐字节不变）。"""
+        return self._fit_button_layout(OPTIONS_FIT_RELPATH)
 
     @property
     def loading_bar(self) -> LoadingBarParts | None:
