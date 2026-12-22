@@ -201,7 +201,8 @@ class TestRenderText:
             pygame.quit()
 
     def test_non_ascii_skipped(self, tmp_path: Path) -> None:
-        """非 ASCII 处理：纯 CJK → None（调用方回退系统字体）。"""
+        """波2 DBCS 整条消息语义：含 CJK → 整串 None（调用方回退系统字体
+        ——gos_DBCS m_msg 全消息运行时渲染直源，不做逐字符混排）。"""
         pygame.init()
         pygame.display.set_mode((800, 600))  # convert_alpha 依赖显示面（C1/C4 同口径）
         try:
@@ -210,6 +211,7 @@ class TestRenderText:
             font = parse_d3f(path)
             assert font is not None
             assert render_text(font, "机甲") is None
+            assert render_text(font, "A甲B") is None  # 整条消息回退（混排不走 d3f）
             assert render_text(font, "LOADING... 50%") is not None  # 纯单字节 → d3f 字形
         finally:
             pygame.quit()

@@ -25,8 +25,9 @@
 白字语义，缺省白）。
 
 DBCS：gos_DBCS（Font3D_DBCS_Storage.hpp m_msg 8192 缓冲）= 运行时系统
-字体渲染整条消息——PyMC2 CJK 文案沿用系统 TTF 口径一致（d3f CharCount
-有效域 33-256 单字节，Font3D.hpp:71 直源）。"""
+字体渲染整条消息（波2 钉死：render_text 任一 ord>255 → 整串 None 回退）
+——PyMC2 CJK 文案沿用系统 TTF 口径一致（d3f CharCount 有效域 33-256 单
+字节，Font3D.hpp:71 直源）。"""
 
 from __future__ import annotations
 
@@ -156,10 +157,16 @@ def _mask_surface(mask: bytes, width: int, height: int) -> pygame.Surface:
 
 
 def render_text(font: D3FFont, text: str, color: tuple[int, int, int] = _DEFAULT_COLOR) -> pygame.Surface | None:
-    """ASCII 文本 → 官方字形组装面（单色掩码 × 调用时着色——官方 drawText
-    语义；缺省白 = load_screen 官方白字口径；非 ASCII 字符跳过——CJK 由
-    调用方系统字体渲染，gos_DBCS 运行时系统字体语义一致）。空串/无有效
-    字形 → None（调用方回退）。"""
+    """文本 → 官方字形组装面（单色掩码 × 调用时着色——官方 drawText 语义；
+    缺省白 = load_screen 官方白字口径）。
+
+    波2 DBCS 整条消息语义（gos_DBCS m_msg 8192 全消息缓冲直源——Font3D_
+    DBCS_Storage.hpp）：任一字符超出单字节域（ord > 255）→ 整串返回 None
+    （调用方回退系统字体=gos_DBCS 运行时渲染语义），不做逐字符混排（官方
+    DBCS 路径全消息接管）。单字节扩展字符（128-255）仍走 d3f 字形（CharCount
+    33-256 直源）。空串/无有效字形 → None（调用方回退）。"""
+    if any(ord(ch) > 255 for ch in text):
+        return None  # DBCS 整条消息回退（gos_DBCS 全消息语义——波2 钉死）
     parts: list[tuple[pygame.Surface, int, int]] = []
     cursor_x = 0
     for ch in text:
