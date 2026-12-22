@@ -105,3 +105,11 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   为 enum .value 小写而映射键大写——真实对局从未命中直源 hit 特效，查表侧
   归一化 .upper()。bolt .obj（LASER.FIT 等）RGB 未解析留痕（程序化色系口径）；
   e2e uat_a2 三弹种开火目检通过。
+* 2026-12-22 A3 收口：G2 受击/起身 gesture 落地——官方 gesture 全表直源
+  （mech.h:97-122：WALK_HIT_B/F、WALK_FALL_B/F、GETUP、FALLEN_F/B）+ 资产命名
+  实证（MadcatHitFront/Back/Left/Right、FallForward/Backward、GetUpFront/Back.ase
+  均 8×20 CONTROL 轨迹组）；T-C1 fall 管线泛化为 gesture 管线（suffix 参数化 +
+  独立 stem 预算 ASE_GESTURE_MAX_STEMS=8）；register_hit hit_dir 四象限 →
+  Hit/Fall/GetUp 轨迹选向映射（FallBackward/GetUpBack 随 hit_dir 接通）；
+  2D 主战管线三态分支（轻击踉跄/击倒倒地/起身帧），无资产逐字节回退站姿；
+  3D 管线程序化脉冲留痕不动；e2e uat_a3 四态截图目检通过。

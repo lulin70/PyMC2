@@ -39,7 +39,7 @@ class TestFallSprite:
         end = pack.scaled_mech_fall_sprite("px-01", 0, 1.0, _SIZE)
         assert start is not None and mid is not None and end is not None
         assert start.get_size() == (_SIZE, _SIZE)
-        assert len(pack._ase_fall_phase_set("madcatfallforward") or ()) == _WALK_PHASE_COUNT
+        assert len(pack._ase_gesture_phase_set("madcatfallforward", "fallforward") or ()) == _WALK_PHASE_COUNT
 
     def test_fall_progress_out_of_range_none(self, tmp_path: Path) -> None:
         pack = _pack_with_madcat_fall(tmp_path)
@@ -58,7 +58,7 @@ class TestFallSprite:
     def test_preload_warms_fall_stem(self, tmp_path: Path) -> None:
         pack = _pack_with_madcat_fall(tmp_path)
         pack.preload_mech_frames(["px-01"], _SIZE)
-        assert "madcatfallforward" in pack._fall_stems_baked
+        assert "madcatfallforward" in pack._gesture_stems_baked
 
 
 @pytest.mark.skipif(
@@ -71,7 +71,7 @@ class TestRealFallAsset:
     def test_madcat_fall_full_matrix(self) -> None:
         assert _REAL_ROOT is not None
         pack = MC2AssetPack.load(_REAL_ROOT)
-        phases = pack._ase_fall_phase_set("madcatfallforward")
+        phases = pack._ase_gesture_phase_set("madcatfallforward", "fallforward")
         assert phases is not None, "MadcatFallForward.ase bake 未命中"
         assert len(phases) == _WALK_PHASE_COUNT
         for i, frames in enumerate(phases):

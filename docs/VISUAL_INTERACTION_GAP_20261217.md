@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | V1 | 分辨率 | 800×600 默认视口（Viewer/View.cpp:719 screenWidth=800/screenHeight=600） | 1280×720 窗口（renderer.py:88-89） | 有意现代化，留痕 |
 | V2 | 默认相机 | 3D 俯仰相机（SHIFT+方向 旋转/俯仰、±缩放，missiongui.cpp:236-239/232-235） | 默认 top 2D 投影；`--projection true3d` 才对齐原版相机链（camera3d 语义=高复现） | 中——默认投影不一致 |
-| V3 | 机体渲染 | TGL/ASE 3D 网格实时渲染（tgl.h:660 listOfTriangles；highlanderIdle.ase） | ASE 网格直绘（资产在场）+ 程序化色块回退（无资产）；walk 相位已接 | 中高——Getup/Hit 官方 gesture 轨迹未解析（F-D 近似留痕） |
+| V3 | 机体渲染 | TGL/ASE 3D 网格实时渲染（tgl.h:660 listOfTriangles；highlanderIdle.ase） | ASE 网格直绘（资产在场）+ 程序化色块回退（无资产）；walk 相位已接 | **A3 补收（2026-12-22）**：受击/起身官方 gesture 轨迹接通——轻击 Hit{Front/Back/Left/Right} 四向踉跄帧（hit_dir 四象限直源）、击倒 Fall{Forward/Backward}、起身 GetUp{Front/Back}（mech.h:97-122 gesture 全表；fall 管线泛化同构）；3D 管线程序化脉冲留痕 |
 | V4 | 特效 | Data/Effects/mc2.fx 单一二进制特效定义（粒子/弹道/爆炸全在 fx 描述） | FXDirector 程序化粒子（烟/火/尾迹）；mc2.fx 未解析 | **已收口**（2026-12-20 V4 波）：mc2.fx 全流直源解析（mc2_fx.py，904 spec 到 EOF，EffectLibrary.cpp::Load 同构；首命中=Find 语义、复合 Effect 经 event effectID 按索引引子特效）→ FXDirector 直源消费（Effects.csv 弹种映射 ENERGY→Generic_Hit/BALLISTIC→AC_10_Hit/MISSILE→Swarm_LRM_Hit、miss→Ground_Hit_Small；子特效聚合计数/寿命/初速×0.6 标定/RGBA 颜色）；无库/名字缺失逐字节回退程序化。**A1 补收（2026-12-22）**：官方贴图粒子直源渲染——纹理名（spec 基类 MLRState MString：Smoke→FX00/Fireball/Sparks→FX01，Data/TGL/128/*.tga）+ AlphaMode 位域（>>14：火系 OneOne 加色 blit/烟尘 AlphaInvAlpha alpha 淡出）+ 渲染尺寸（2×halfHeight×pScale×0.6，CardCloud.cpp:565-596 + SpinningCloud.cpp:578 直源）；贴图缺失圆点回退。**A2 补收（2026-12-22）**：弹道飞行体三弹种官方 WeaponBolt 观感
   （weaponbolt.h:53-84 直源语义：ENERGY beam 双层线束+beamWiggle 横摆/BALLISTIC
   前亮后暗拉长弹体/MISSILE 弹体+尾焰）+ 拖尾按弹种分色 + fire 枪口焰；修复 V4 隐性

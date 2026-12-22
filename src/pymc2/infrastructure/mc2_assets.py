@@ -167,7 +167,22 @@ ASE_FRAME_CANVAS_PX = 128
 MECH_ASE_TEXTURE_SUFFIX = "rgb"
 # W5 行走动画：walk stem 命名 = 静态 stem + 后缀；烘焙 stem 上限（内存预算，D7）。
 ASE_WALK_STEM_SUFFIX = "walk"
-ASE_FALL_FORWARD_SUFFIX = "fallforward"  # T-C1：官方前向倒地动画 stem（Backward 需方向字段，暂不接——留痕 §3）
+# A3 官方 gesture 轨迹后缀（mech.h:97-122 gesture 表 + 资产命名实证 Madcat* 系列）：
+# 轻击四向（WALK_HIT_B/F 语义）、倒地双向、起身双向——统一走 gesture 烘焙管线
+# （_ase_gesture_phase_set，fallforward 管线泛化同构）。
+ASE_FALL_FORWARD_SUFFIX = "fallforward"  # T-C1：官方前向倒地 stem（Backward 随 A3 接通）
+ASE_FALL_BACKWARD_SUFFIX = "fallbackward"  # 资产实证 MadcatFallBackward.ase
+ASE_GETUP_FRONT_SUFFIX = "getupfront"  # mech.h:120 GETUP（从 FallForward 起身）
+ASE_GETUP_BACK_SUFFIX = "getupback"
+ASE_HIT_SUFFIX_BY_DIR = {  # register_hit hit_dir 四象限 → Hit 轨迹 stem 后缀
+    "front": "hitfront",
+    "back": "hitback",
+    "left": "hitleft",
+    "right": "hitright",
+}
+ASE_FALL_SUFFIX_BY_DIR = {"front": "fallforward", "left": "fallforward", "right": "fallforward", "back": "fallbackward"}
+ASE_GETUP_SUFFIX_BY_DIR = {"front": "getupfront", "left": "getupfront", "right": "getupfront", "back": "getupback"}
+ASE_GESTURE_MAX_STEMS = 8  # A3 gesture 族独立 stem 预算（hit4+fall2+getup2 与 walk 预算隔离——D7）
 ASE_WALK_MAX_STEMS = 8
 
 # Wave V3 UI 面板：buttonlayout1280.fit（相对 Data/ 的布局定义路径）与解析参数。
@@ -559,9 +574,10 @@ class MC2AssetPack:
         self._ase_walk_scaled: dict[tuple[str, int, int, int], pygame.Surface | None] = {}
         self._walk_stems_baked: set[str] = set()  # 已烘焙 walk stem（上限计数，D7）
         # T-C1 官方倒地动画：缓存结构与 walk 同构（FallForward stem，8 相位=倒地进度步）。
-        self._ase_fall_phases: dict[str, tuple[tuple[pygame.Surface, ...], ...] | None] = {}
-        self._ase_fall_scaled: dict[tuple[str, int, int, int], pygame.Surface | None] = {}
-        self._fall_stems_baked: set[str] = set()
+        # A3 泛化为 gesture 管线（hit×4/fall×2/getup×2 共 stem 后缀族）——缓存键含后缀。
+        self._ase_gesture_phases: dict[str, tuple[tuple[pygame.Surface, ...], ...] | None] = {}
+        self._ase_gesture_scaled: dict[tuple[str, int, int, int, str], pygame.Surface | None] = {}
+        self._gesture_stems_baked: set[str] = set()
         # T-C3 官方烧灼 overlay：Scorch0000-0002 RGBA 64×64 池（lazy 扫描）+ 尺寸缓存。
         self._crater_overlays: list[pygame.Surface] | None = None
         self._crater_overlay_scaled: dict[tuple[int, int], pygame.Surface] = {}
@@ -1030,22 +1046,31 @@ class MC2AssetPack:
     def scaled_mech_fall_sprite(
         self, chassis_kind: str, heading: int, progress: float, size_px: int
     ) -> pygame.Surface | None:
-        """T-C1 官方倒地动画：机甲 kind + 朝向桶 + 倒地进度（0→1）→ 官方 FallForward 帧。
+        """T-C1 官方倒地动画：机甲 kind + 朝向桶 + 倒地进度（0→1）→ 官方 FallForward 帧
+        （A3 委托 gesture 泛化管线——行为恒等）。未命中 → None（渲染层回退程序化倾倒）。"""
+        return self.scaled_mech_gesture_sprite(chassis_kind, heading, progress, size_px, suffix=ASE_FALL_FORWARD_SUFFIX)
 
-        命中链同 walk：``Data/TGL/<stem>FallForward.ase`` CONTROL 轨迹 → bake 8 相位
-        （相位 0=基准站姿 → 7=终态躺倒，进度端点精确映射 round(progress×7)）→
+    def scaled_mech_gesture_sprite(
+        self, chassis_kind: str, heading: int, progress: float, size_px: int, *, suffix: str
+    ) -> pygame.Surface | None:
+        """A3 官方 gesture 轨迹通用帧（T-C1 fall 管线泛化同构）：
+
+        机甲 kind + 朝向桶 + 轨迹进度（0→1）+ stem 后缀（fallforward/fallbackward/
+        hitfront/hitback/hitleft/hitright/getupfront/getupback）→ 官方 8 相位帧。
+        命中链同 walk：``Data/TGL/<stem><suffix>.ase`` CONTROL 轨迹 → bake 8 相位
+        （相位 0=基准站姿 → 7=终态，进度端点精确映射 round(progress×7)）→
         render_heading_frames 预渲染 16 朝向。未命中（无文件/解析失败/超 stem 上限）
-        → None，渲染层回退程序化倾倒（W9 现行为恒等）。缓存三级与 walk 同构。"""
+        → None，渲染层回退现状（逐字节回退口径）。缓存三级与 walk 同构（键含后缀）。"""
         key = chassis_kind.strip().lower()
         if not key or progress < 0.0 or progress > 1.0:
             return None
         phase = min(round(progress * (WALK_PHASE_COUNT - 1)), WALK_PHASE_COUNT - 1)
-        cache_key = (key, heading, phase, size_px)
-        if cache_key in self._ase_fall_scaled:
-            return self._ase_fall_scaled[cache_key]
+        cache_key = (key, heading, phase, size_px, suffix)
+        if cache_key in self._ase_gesture_scaled:
+            return self._ase_gesture_scaled[cache_key]
         frame: pygame.Surface | None = None
         for name in _sprite_name_candidates(key):
-            phases = self._ase_fall_phase_set(name + ASE_FALL_FORWARD_SUFFIX)
+            phases = self._ase_gesture_phase_set(name + suffix, suffix)
             if phases is not None:
                 native = nearest_heading_frame(phases[phase], heading)
                 if native is None:  # 相位帧集非空时不可达（空帧集防御）
@@ -1056,22 +1081,23 @@ class MC2AssetPack:
                     else native
                 )
                 break
-        self._ase_fall_scaled[cache_key] = frame
+        self._ase_gesture_scaled[cache_key] = frame
         return frame
 
-    def _ase_fall_phase_set(self, stem: str) -> tuple[tuple[pygame.Surface, ...], ...] | None:
-        """FallForward stem → 8 相位 × 16 朝向原生帧（lazy 解析 + bake + 预渲染）。
+    def _ase_gesture_phase_set(self, stem: str, base_suffix: str) -> tuple[tuple[pygame.Surface, ...], ...] | None:
+        """gesture stem → 8 相位 × 16 朝向原生帧（lazy 解析 + bake + 预渲染）。
 
-        bake_walk_mesh_phases 与 walk 共用（Fall 轨迹同为 CONTROL 轨道，PoC 实证
-        MadcatFallForward/Backward/HitFront 均产出 8×20 网格组）；stem 上限同
-        ASE_WALK_MAX_STEMS，超限负缓存 → None（D7 内存预算，回退程序化倾倒）。"""
-        cached = self._ase_fall_phases.get(stem)
+        bake_walk_mesh_phases 与 walk 共用（gesture 轨迹同为 CONTROL 轨道，PoC 实证
+        MadcatFallForward/Backward/HitFront 均产出 8×20 网格组）；stem 上限
+        ASE_GESTURE_MAX_STEMS（gesture 族独立预算），超限负缓存 → None（D7 内存
+        预算，回退现状）。base_suffix 用于无专属贴图时回退基础 stem 贴图。"""
+        cached = self._ase_gesture_phases.get(stem)
         if cached is not None:
             return cached
-        if stem in self._ase_fall_phases:
+        if stem in self._ase_gesture_phases:
             return None  # 已负缓存（无文件 / 静态场景 / 解析失败 / 超限）
-        if stem not in self._fall_stems_baked and len(self._fall_stems_baked) >= ASE_WALK_MAX_STEMS:
-            self._ase_fall_phases[stem] = None  # 超限负缓存（D7 内存预算）
+        if stem not in self._gesture_stems_baked and len(self._gesture_stems_baked) >= ASE_GESTURE_MAX_STEMS:
+            self._ase_gesture_phases[stem] = None  # 超限负缓存（D7 内存预算）
             return None
         phases: tuple[tuple[pygame.Surface, ...], ...] | None = None
         ase_path = self._find_ase(stem)
@@ -1081,9 +1107,9 @@ class MC2AssetPack:
                 groups = bake_walk_mesh_phases(scene)
                 if groups is not None:
                     texture = self._sprites.get(stem + MECH_ASE_TEXTURE_SUFFIX)
-                    if texture is None and stem.endswith(ASE_FALL_FORWARD_SUFFIX):
-                        # walk 先例（T-C2 目检缺陷）：Fall stem 无专属贴图 → 回退基础 stem 贴图。
-                        texture = self._sprites.get(stem[: -len(ASE_FALL_FORWARD_SUFFIX)] + MECH_ASE_TEXTURE_SUFFIX)
+                    if texture is None and stem.endswith(base_suffix):
+                        # walk 先例（T-C2 目检缺陷）：gesture stem 无专属贴图 → 回退基础 stem 贴图。
+                        texture = self._sprites.get(stem[: -len(base_suffix)] + MECH_ASE_TEXTURE_SUFFIX)
                     phases = tuple(
                         render_heading_frames(
                             AseScene(
@@ -1094,15 +1120,15 @@ class MC2AssetPack:
                         )
                         for group in groups
                     )
-            except (AseParseError, OSError, ValueError):  # 单文件损坏跳过 → 回退程序化倾倒
+            except (AseParseError, OSError, ValueError):  # 单文件损坏跳过 → 回退现状
                 phases = None
             if phases is not None and (
                 len(phases) != WALK_PHASE_COUNT or any(len(frames) != HEADING_STEPS for frames in phases)
             ):
                 phases = None  # 相位/朝向不全按未命中处理（选帧需全量网格）
         if phases is not None:
-            self._fall_stems_baked.add(stem)
-        self._ase_fall_phases[stem] = phases
+            self._gesture_stems_baked.add(stem)
+        self._ase_gesture_phases[stem] = phases
         return phases
 
     def crater_overlay(self, seed: int, size_px: int) -> pygame.Surface | None:

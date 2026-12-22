@@ -36,6 +36,7 @@ from pymc2.domain.elevation import ELEVATION_MAX, ElevationGrid
 from pymc2.domain.entities.mech import (
     FALL_ROTATION_DEG,
     FALL_SINK_PX,
+    HIT_PULSE_S,
     MAP_SIZE_PX,
     MAP_TILES,
     TILE_SIZE_PX,
@@ -50,7 +51,14 @@ from pymc2.domain.entities.vehicle import VEHICLE_HEADING_STEPS, Vehicle
 from pymc2.domain.scripting.objective import ObjectiveSet, ObjectiveStatus, ObjectiveType  # W1 HUD
 from pymc2.domain.systems.ballistic import Projectile
 from pymc2.domain.terrain_rules import ROAD_COL, ROAD_ROW, water_tiles_from_grid
-from pymc2.infrastructure.mc2_assets import ButtonLayout, MC2AssetPack
+from pymc2.infrastructure.mc2_assets import (
+    ASE_FALL_FORWARD_SUFFIX,
+    ASE_FALL_SUFFIX_BY_DIR,
+    ASE_GETUP_SUFFIX_BY_DIR,
+    ASE_HIT_SUFFIX_BY_DIR,
+    ButtonLayout,
+    MC2AssetPack,
+)
 from pymc2.infrastructure.mesh_render import WALK_PHASE_COUNT, mech_shadow_surface
 from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak 纹理映射数据源
 from pymc2.presentation.anim_clock import AnimationClock
@@ -1820,6 +1828,15 @@ class Renderer:
                 self._fall_dust_done.discard(unit.id)  # 倒地收口：尘土留痕复位
         if falling_mech is not None:
             self._draw_fall_unit(falling_mech, sx, sy, half, ratio, fall_progress)
+        elif isinstance(unit, Mech) and unit.alive and unit.knockdown_progress is not None:
+            # A3 击倒 gesture 分支（官方 knockdown 语义——mech.h:112-121）：falling/down
+            # → Fall{Forward/Backward} 轨迹帧（按 hit_dir 选向）；rising → GetUp 帧。
+            # 无资产 → 回退站姿（现状恒等——knock 此前无 2D 表现）。
+            self._draw_knock_unit(unit, sx, sy)
+        elif isinstance(unit, Mech) and unit.alive and unit.hit_pulse_s > 0.0:
+            # A3 轻击 gesture 分支（MECH_GESTURE_WALK_HIT_B/F 语义）：Hit{Dir} 四向
+            # 踉跄帧（progress = 脉冲已流逝比）。无资产 → 回退站姿（现状恒等）。
+            self._draw_hit_gesture_unit(unit, sx, sy)
         elif unit.alive:
             sprite = self._unit_sprite(unit, ratio)
             if sprite is not None:
@@ -2283,6 +2300,41 @@ class Renderer:
         pygame.draw.lines(self.screen, _ENERGY_BEAM_GLOW_COLOR, False, points, 4)
         pygame.draw.lines(self.screen, _ENERGY_BEAM_CORE_COLOR, False, points, 1)
         pygame.draw.circle(self.screen, _ENERGY_PROJECTILE_COLOR, (sx, sy), 3)
+
+    def _draw_knock_unit(self, unit: Mech, sx: int, sy: int) -> None:
+        """A3 击倒 gesture 合成：falling/down → Fall 轨迹帧（progress 0→1 选相位，
+        按 hit_dir 选 FallForward/FallBackward）；rising → GetUp 帧（progress 1→0
+        反向选相位——起身进度）。官方帧自带姿态无需旋转/沉降；无资产 → 保留原
+        站姿 blit（现状恒等回退）。"""
+        progress = unit.knockdown_progress
+        if progress is None or not unit.alive or self._assets is None:
+            return
+        rising = unit.getup_active
+        suffix = (ASE_GETUP_SUFFIX_BY_DIR if rising else ASE_FALL_SUFFIX_BY_DIR).get(
+            unit.hit_dir, ASE_FALL_FORWARD_SUFFIX
+        )
+        gesture = self._assets.scaled_mech_gesture_sprite(
+            unit.id, unit.heading, progress, MECH_SPRITE_PX, suffix=suffix
+        )
+        if gesture is not None:
+            self.screen.blit(gesture, gesture.get_rect(center=(sx, sy)))
+            pygame.draw.rect(self.screen, _MECH_BORDER_COLOR, gesture.get_rect(center=(sx, sy)), 2)
+
+    def _draw_hit_gesture_unit(self, unit: Mech, sx: int, sy: int) -> None:
+        """A3 轻击 gesture 合成（MECH_GESTURE_WALK_HIT_B/F 语义）：Hit{Dir} 四向
+        踉跄轨迹帧，progress = 脉冲已流逝比（击中瞬间 0 → 恢复 1）。无资产 →
+        保留原站姿 blit（现状恒等回退）。"""
+        if not unit.alive or self._assets is None:
+            return
+        suffix = ASE_HIT_SUFFIX_BY_DIR.get(unit.hit_dir)
+        if suffix is None:
+            return
+        progress = (HIT_PULSE_S - unit.hit_pulse_s) / HIT_PULSE_S
+        gesture = self._assets.scaled_mech_gesture_sprite(
+            unit.id, unit.heading, progress, MECH_SPRITE_PX, suffix=suffix
+        )
+        if gesture is not None:
+            self.screen.blit(gesture, gesture.get_rect(center=(sx, sy)))
 
     def _draw_objectives(self) -> None:
         """W1 任务 2：HUD 目标面板（左上角半透明背景 + 分组标题 + 程序化复选框）。

@@ -90,7 +90,7 @@ class TestOfficialFallRealSession:
         _kill_enemy(game, battle)
         for _ in range(30):  # 推进至 fall 进度 ≈0.5（官方中途相位入镜）
             main_module.run_frame(game, FRAME_DT)
-        assert "madcatfallforward" in pack._fall_stems_baked  # 官方倒地 bake 落位
+        assert "madcatfallforward" in pack._gesture_stems_baked  # 官方倒地 bake 落位
         enemy = battle.get("ex-01")
         assert enemy is not None and enemy.fall_progress is not None
         assert save_screenshot(game.screen, "tc1_top_mid_fall.png").exists()
@@ -118,6 +118,6 @@ class TestFallFallbackUnchanged:
         """进度→相位映射端点语义（0→相位0 站姿，1→相位7 躺倒）。"""
         assert _REAL_ROOT is not None
         pack = MC2AssetPack.load(_REAL_ROOT)
-        phases = pack._ase_fall_phase_set("madcatfallforward")
+        phases = pack._ase_gesture_phase_set("madcatfallforward", "fallforward")
         assert phases is not None
         assert phases[0] is not phases[7]  # 站姿帧组与躺倒帧组非同一网格组
