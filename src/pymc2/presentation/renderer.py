@@ -58,6 +58,7 @@ from pymc2.infrastructure.mc2_assets import (
     ASE_HIT_SUFFIX_BY_DIR,
     ButtonLayout,
     MC2AssetPack,
+    WeaponBoltColors,
 )
 from pymc2.infrastructure.mesh_render import WALK_PHASE_COUNT, mech_shadow_surface
 from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak 纹理映射数据源
@@ -2255,6 +2256,18 @@ class Renderer:
         line = self._font.render(text, True, _LABEL_COLOR)
         self.screen.blit(line, (8, self.screen.get_height() - 20))
 
+    def _bolt_colors(self, projectile: Projectile, service: BattleService) -> WeaponBoltColors | None:
+        """波3 官方四段弹色解析单点：攻击者武器 → pack.weapon_bolt_colors
+        （BGR→RGB 官方 bgrTorgb 语义）。无资产/攻击者缺武器/无映射件 → None
+        （A2 程序化色系回退口径）。"""
+        if self._assets is None:
+            return None
+        attacker = service.get(projectile.attacker_id)
+        weapon = getattr(attacker, "weapon", None)
+        if weapon is None:
+            return None
+        return self._assets.weapon_bolt_colors(str(getattr(weapon, "name", "")))
+
     def _draw_projectile(self, projectile: Projectile, service: BattleService, cam_x: float, cam_y: float) -> None:
         """弹丸绘制（P2 三分类 + A2 官方 WeaponBolt 观感直源——weaponbolt.h:53-84）：
 
@@ -2264,12 +2277,14 @@ class Renderer:
         - BALLISTIC = 拉长弹体（projLength/bulgeWidth :58-60）：沿飞行方向胶囊
           （前亮黄后暗橙渐变段）；
         - MISSILE = 弹体 + 尾焰（arcEffect :80-81 弧线语义留痕，尾焰取反向三角）。
-        留痕：官方弹体 RGB 在 bolt .obj（LASER.FIT 等 Object fit）内，本波不做
-        obj 解析——程序化色系口径（A2 裁决）。"""
+        波3：武器 .fit [BoltProjectileData] 四段色直源（front=弹着端/back=枪口端，
+        bgrTorgb 官方语义）——lrm 弹体灰弹头+红橙尾焰（lrm.fit 实证）、AC 黄系、
+        gauss 青系；无映射/无资产 → A2 程序化色系（激光系调色板索引挂起留痕）。"""
         sx, sy = self.world_to_screen(projectile.x, projectile.y, cam_x, cam_y)
         sy -= self._elev_offset(
             self._tile_of_px(projectile.x, projectile.y), projectile.y, cam_y
         )  # P1-A：所在 tile 高程
+        colors = self._bolt_colors(projectile, service)
         if projectile.wtype is WeaponType.ENERGY:
             self._draw_beam(projectile, service, cam_x, cam_y)
             return
@@ -2279,29 +2294,36 @@ class Renderer:
         dist = math.hypot(dx, dy) or 1.0
         ux, uy = dx / dist, dy / dist
         if projectile.wtype is WeaponType.MISSILE:
-            pygame.draw.rect(self.screen, _MISSILE_PROJECTILE_COLOR, (sx - 2, sy - 2, 4, 4))
+            body_color = colors.front if colors is not None else _MISSILE_PROJECTILE_COLOR
+            flame_color = colors.back if colors is not None else _MISSILE_FLAME_COLOR
+            pygame.draw.rect(self.screen, body_color, (sx - 2, sy - 2, 4, 4))
             # 尾焰：反向（弹着点 → 弹丸方向）渐隐三角（Missile_flare 语义近似）
             tip_x = int(sx - ux * 10)
             tip_y = int(sy - uy * 10)
             pygame.draw.polygon(
                 self.screen,
-                _MISSILE_FLAME_COLOR,
+                flame_color,
                 [(sx - int(uy * 2), sy + int(ux * 2)), (sx + int(uy * 2), sy - int(ux * 2)), (tip_x, tip_y)],
             )
         else:
-            # 拉长弹体：沿飞行方向两段胶囊（前亮后暗——projLength 前后 RGB 语义）
+            # 拉长弹体：沿飞行方向两段胶囊（前=front 弹着端亮/后=back 枪口端暗）
+            head_color = colors.front if colors is not None else _PROJECTILE_COLOR
+            tail_color = colors.back if colors is not None else _BOLT_TAIL_COLOR
             head_x = int(sx + ux * 6)
             head_y = int(sy + uy * 6)
             tail_x = int(sx - ux * 6)
             tail_y = int(sy - uy * 6)
-            pygame.draw.line(self.screen, _BOLT_TAIL_COLOR, (tail_x, tail_y), (sx, sy), 3)
-            pygame.draw.line(self.screen, _PROJECTILE_COLOR, (sx, sy), (head_x, head_y), 3)
+            pygame.draw.line(self.screen, tail_color, (tail_x, tail_y), (sx, sy), 3)
+            pygame.draw.line(self.screen, head_color, (sx, sy), (head_x, head_y), 3)
 
     def _draw_beam(self, projectile: Projectile, service: BattleService, cam_x: float, cam_y: float) -> None:
         """A2 能量武器 beam 光束：发射者→弹丸当前位置，6 段折线正弦横摆
         （beamWiggle 语义）+ 外层宽束/内芯亮线双层。发射者不在场（已毁）→
         退化为弹丸亮点。"""
         attacker = service.get(projectile.attacker_id)
+        colors = self._bolt_colors(projectile, service)  # 波3：官方弹色（激光系映射挂起 → None 回退）
+        glow = colors.mid_edge if colors is not None else _ENERGY_BEAM_GLOW_COLOR
+        core = colors.middle if colors is not None else _ENERGY_BEAM_CORE_COLOR
         sx, sy = self.world_to_screen(projectile.x, projectile.y, cam_x, cam_y)
         sy -= self._elev_offset(self._tile_of_px(projectile.x, projectile.y), projectile.y, cam_y)
         if attacker is None or not attacker.alive:
@@ -2325,8 +2347,8 @@ class Renderer:
                     int(ay + dy * t + py * offset),
                 )
             )
-        pygame.draw.lines(self.screen, _ENERGY_BEAM_GLOW_COLOR, False, points, 4)
-        pygame.draw.lines(self.screen, _ENERGY_BEAM_CORE_COLOR, False, points, 1)
+        pygame.draw.lines(self.screen, glow, False, points, 4)
+        pygame.draw.lines(self.screen, core, False, points, 1)
         pygame.draw.circle(self.screen, _ENERGY_PROJECTILE_COLOR, (sx, sy), 3)
 
     def _draw_knock_unit(self, unit: Mech, sx: int, sy: int) -> None:

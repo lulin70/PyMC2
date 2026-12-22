@@ -216,9 +216,21 @@ _FIT_UNPARSED = object()  # fit 布局缓存哨兵（None=已解析但零结果�
 # fit 键值统一类型（B1：b 布尔前缀入档——bool 运行时是 int 子类，值面兼容 l/f/st）。
 FitValue = int | float | str
 _BUTTON_SECTION_RE = re.compile(r"^\[(\w+)\]")
-_BUTTON_ENTRY_RE = re.compile(r"^(l|f|st|b)\s+(\w+)\s*=\s*(.*)$")
+_BUTTON_ENTRY_RE = re.compile(
+    r"^([a-z]{1,2})\s+(\w+)\s*=\s*(.*)$"
+)  # 波3：扩 ul/uc（weaponbolt BoltProjectileData 官方字段）
 _BUTTON_STATIC_PREFIX = "Static"
 _BUTTON_PREFIX = "Button"  # H1 命令按钮段（官方 Button0..N——UNormal UV 正常态直绘）
+# 波3：PyMC2 武器 id → 官方弹色件（Data/Objects [BoltProjectileData] RGB 真值件——
+# ac5/ac10/ac20 同族取 ac10；RGB 全 0 件（LASER/mg 等）与激光系调色板索引件（ppc）
+# 不映射——挂起留痕见 weapon_bolt_colors）。
+_BOLT_FIT_BY_WEAPON: dict[str, str] = {
+    "ac": "ac10",
+    "autocannon": "ac10",
+    "gauss": "gauss",
+    "lrm": "lrm",
+    "srm": "srm",
+}
 _TAB_RECT_PREFIX = "TabRect"  # H1 三页签高亮区（官方 TabRect0..2 直源——H5 页签消费）
 _DROPTEAM_FIRST = "Static10"  # 首个 dropteam palette（选中机甲槽位锚点）
 _DROPTEAM_SECOND = "Static11"  # 相邻槽位（推算 stride）
@@ -300,6 +312,21 @@ class SplashLogoParts:
     dest: tuple[int, int]
     size: tuple[int, int]
     logo: pygame.Surface
+
+
+@dataclass(frozen=True)
+class WeaponBoltColors:
+    """官方武器弹道四段色（波3）：武器 .fit [BoltProjectileData] 直源
+    （weaponbolt.h:53-56 frontRGB/backRGB/middleRGB/midEdgeRGB 字段 +
+    :304-306 bgrTorgb——Editor 写 BGR，此处已转 RGB 元组）。front = 弹着端
+    （前），back = 枪口端（后）。edge_alpha/bolt_alpha = uc 透明度（0-255）。"""
+
+    front: tuple[int, int, int]
+    mid_edge: tuple[int, int, int]
+    middle: tuple[int, int, int]
+    back: tuple[int, int, int]
+    edge_alpha: int
+    bolt_alpha: int
 
 
 @dataclass(frozen=True)
@@ -738,6 +765,8 @@ class MC2AssetPack:
         self._pedia_list_rect: pygame.Rect | None | object = _FIT_UNPARSED  # C3 百科列表区 lazy 缓存哨兵
         self._splash_logo: SplashLogoParts | None | object = _FIT_UNPARSED  # C4 splash logo lazy 缓存哨兵
         self._d3f_fonts: dict[int, object] = {}  # C5 官方 .d3f 字体缓存（size → D3FFont | None）
+        self._bolt_colors: dict[str, WeaponBoltColors | None] = {}  # 波3 武器弹色缓存（weapon id → 解析结果）
+        self._mission_fits: dict[str, object] = {}  # 波5 官方任务 .fit 缓存（mission name → MissionFitDef | None）
         self._env_scaled_cache: dict[tuple[str, int], pygame.Surface | None] = {}
         self._button_layout: ButtonLayout | None = None
         self._button_layout_loaded = False
@@ -1782,6 +1811,86 @@ class MC2AssetPack:
         font: D3FFont | None = parse_d3f(d3f_path) if d3f_path.is_file() else None
         self._d3f_fonts[size] = font
         return cast("D3FFont | None", font)
+
+    def weapon_bolt_colors(self, weapon_id: str) -> WeaponBoltColors | None:
+        """武器 id → 官方四段弹色（波3，lazy 缓存）：Data/Objects/{stem}.fit
+        [BoltProjectileData] 直源——FrontRGB/MidEdgeRGB/MiddleRGB/BackRGB
+        （weaponbolt.cpp:224-238 readIdULong；BGR→RGB 按 :304-306 bgrTorgb），
+        MidEdge/Middle 缺省 0x00ffffff（:156-162 缺省链）、EdgeAlpha/BoltAlpha
+        缺省 255。RGB 全 0 件（ac/erppc/mg/plaser 实证——非彩色路径）与激光系
+        ProjectileLaserData 调色板索引色（ppc.fit uc f0Color=233——反查挂起
+        留痕）不映射。无映射/缺件/缺 Front 或 Back（官方 Fatal 面）→ None
+        （调用方回退程序化色系）。"""
+        key = str(weapon_id).strip().lower()
+        if key in self._bolt_colors:
+            return self._bolt_colors[key]
+        result = self._parse_bolt_colors(_BOLT_FIT_BY_WEAPON.get(key, ""))
+        self._bolt_colors[key] = result
+        return result
+
+    def mission_fit(self, mission_name: str) -> object | None:
+        """官方任务 .fit（波5，lazy 缓存）：Data/Missions/{name}.fit →
+        MissionFitDef（敌方编制/任务元数据/光照直读）。缺件/缺段 → None
+        （调用方回退程序化编制口径）。"""
+        from pymc2.infrastructure.mission_fit import MissionFitDef, parse_mission_fit
+
+        key = str(mission_name).strip().lower()
+        if key in self._mission_fits:
+            return cast("MissionFitDef | None", self._mission_fits[key])
+        missions_dir = self.root / "Data" / "Missions"
+        path: Path | None = None
+        if missions_dir.is_dir():
+            exact = missions_dir / f"{key}.fit"
+            if exact.is_file():
+                path = exact
+            else:
+                path = next((p for p in missions_dir.iterdir() if p.is_file() and p.name.lower() == f"{key}.fit"), None)
+        result = parse_mission_fit(path) if path is not None else None
+        self._mission_fits[key] = result
+        return cast("MissionFitDef | None", result)
+
+    def _parse_bolt_colors(self, stem: str) -> WeaponBoltColors | None:
+        stem = stem.strip().lower()
+        if not stem:
+            return None
+        objects_dir = self.root / "Data" / "Objects"
+        if not objects_dir.is_dir():
+            return None
+        path = objects_dir / f"{stem}.fit"
+        if not path.is_file():
+            match = next((p for p in objects_dir.iterdir() if p.is_file() and p.name.lower() == f"{stem}.fit"), None)
+            if match is None:
+                return None
+            path = match
+        try:
+            section = parse_fit_sections(path.read_bytes().decode(errors="replace")).get("BoltProjectileData")
+        except OSError:
+            return None
+        if section is None:
+            return None
+        front, back = section.get("FrontRGB"), section.get("BackRGB")
+        if not isinstance(front, int) or not isinstance(back, int):
+            return None  # 官方 Fatal 面（weaponbolt.cpp:226/238）
+        mid_edge = section.get("MidEdgeRGB")
+        middle = section.get("MiddleRGB")
+        edge_alpha = section.get("EdgeAlpha")
+        bolt_alpha = section.get("BoltAlpha")
+
+        def rgb(value: object, default: int) -> tuple[int, int, int]:
+            raw = value if isinstance(value, int) else default
+            return (raw & 0xFF, (raw >> 8) & 0xFF, (raw >> 16) & 0xFF)  # BGR→RGB（bgrTorgb 语义）
+
+        def alpha(value: object) -> int:
+            return value if isinstance(value, int) else 255
+
+        return WeaponBoltColors(
+            front=rgb(front, 0xFFFFFF),
+            mid_edge=rgb(mid_edge, 0xFFFFFF),
+            middle=rgb(middle, 0xFFFFFF),
+            back=rgb(back, 0xFFFFFF),
+            edge_alpha=max(0, min(255, alpha(edge_alpha))),
+            bolt_alpha=max(0, min(255, alpha(bolt_alpha))),
+        )
 
     @property
     def loading_bar(self) -> LoadingBarParts | None:
