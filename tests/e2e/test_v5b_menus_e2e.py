@@ -60,13 +60,25 @@ def test_official_briefing_journey() -> None:
     game = main_module.create_game(screen, projection="top", asset_pack=pack)
     assert game.briefing_layout is not None
     main_module._open_briefing_state(game, "m1", "测试任务", None, 1000)
+    # A4 过渡时序：切屏延迟到 out-anim 收口（mainmenu.cpp:479 直源）——泵帧穿越。
+    for _ in range(120):
+        main_module.run_frame(game, 1 / 60)
+        if game.screen_state == "briefing" and not (
+            game.screen_transition is not None and game.screen_transition.active
+        ):
+            break
     assert game.screen_state == "briefing"
     assert game.briefing_deploy_rect is not None
     assert game.briefing_deploy_rect.topleft == (666 + 240, 536 + 60)  # 官方 PLAY dest 居中偏移
     main_module.run_frame(game, 0.0)  # 官方底图渲染帧（briefing 分支挂起战斗推进）
     pygame.image.save(screen, f"{SHOT_DIR}/v5b_briefing_official.png")
     assert pygame.image.load(f"{SHOT_DIR}/v5b_briefing_official.png").get_size() == SCREEN_SIZE
-    # 官方 PLAY 点击 → 进战斗（键盘路径单测已覆盖；mcl_mn.fit Button5 直源）
+    # 官方 PLAY 点击 → 进战斗（键盘路径单测已覆盖；mcl_mn.fit Button5 直源）。
+    # A4 过渡时序：out-anim 收口才切 battle——泵帧穿越。
     event = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=game.briefing_deploy_rect.center, button=1)
     main_module.handle_event(game, event)
+    for _ in range(120):
+        main_module.run_frame(game, 1 / 60)
+        if game.screen_state == "battle":
+            break
     assert game.screen_state == "battle"

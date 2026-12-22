@@ -201,7 +201,7 @@ PILOT_READY_FIT_RELPATH = Path("Art/MCL_PR_Layout.fit")
 PURCHASE_FIT_RELPATH = Path("Art/mcl_m$.fit")
 _FIT_UNPARSED = object()  # fit 布局缓存哨兵（None=已解析但零结果）
 _BUTTON_SECTION_RE = re.compile(r"^\[(\w+)\]")
-_BUTTON_ENTRY_RE = re.compile(r"^(?:l|st)\s+(\w+)\s*=\s*(.*)$")
+_BUTTON_ENTRY_RE = re.compile(r"^(?:l|f|st)\s+(\w+)\s*=\s*(.*)$")
 _BUTTON_STATIC_PREFIX = "Static"
 _BUTTON_PREFIX = "Button"  # H1 命令按钮段（官方 Button0..N——UNormal UV 正常态直绘）
 _TAB_RECT_PREFIX = "TabRect"  # H1 三页签高亮区（官方 TabRect0..2 直源——H5 页签消费）
@@ -262,14 +262,106 @@ class TerrainAtlas:
     overlay_tiles: frozenset[tuple[int, int]]
 
 
-def parse_fit_sections(text: str) -> dict[str, dict[str, int | str]]:
-    """FITini 文本 → 扁平段字典（段名 → 键值表）；只取面板消费的 l/st 两类字段。
+@dataclass(frozen=True)
+class AnimKeyframe:
+    """aAnimation MoveInfo 直源（aanim.cpp:91-135）：单关键帧五元组。
 
-    ``//`` 注释剥离、空行跳过；值尽量转 int（含 0x 十六进制），失败保留去引号
-    字符串；非 l/st 前缀行（b 布尔等）忽略。任何输入都不抛错（坏行逐条跳过）。
+    color 为 ARGB 长（缺省 0xffffffff）；scale 缺省 1.0（``Scale{i}`` 单键或
+    ``ScaleX{i}``/``ScaleY{i}`` 双键两形态，aanim.cpp:112-133 解析序直源）。"""
+
+    time: float
+    pos_x: int
+    pos_y: int
+    color: int = 0xFFFFFFFF
+    scale_x: float = 1.0
+    scale_y: float = 1.0
+
+
+@dataclass(frozen=True)
+class AnimClip:
+    """aAnimation 解析结果（aanim.cpp:68-139 init 直源）：关键帧序列 + 循环旗标。
+
+    帧序按文件顺序收录（官方关键帧按 Time 递增排列）；空帧集视为解析失败。"""
+
+    keyframes: tuple[AnimKeyframe, ...]
+    loops: bool = False
+
+    @property
+    def duration(self) -> float:
+        """动画总时长（末帧 Time；isDone 判定面——aanim.cpp:182 currentTime 越界）。"""
+        return self.keyframes[-1].time if self.keyframes else 0.0
+
+    def sample(self, t: float) -> tuple[float, float]:
+        """时刻 t → (x, y) 位移（aanim.cpp:189-260 getXDelta/getYDelta 直源）。
+
+        区间线性插值（``p0 + dT×(p1−p0)/(t1−t0)``），delta 相对 ref(0,0)——官方
+        refX/refY 恒 0（begin/end 不改写）；末帧后保持末帧位置（t1==0 分支）。"""
+        if not self.keyframes:
+            return (0.0, 0.0)
+        t = min(max(t, 0.0), self.duration)
+        if t >= self.duration:
+            last = self.keyframes[-1]
+            return (float(last.pos_x), float(last.pos_y))
+        for j in range(len(self.keyframes) - 1):
+            k0, k1 = self.keyframes[j], self.keyframes[j + 1]
+            if k0.time <= t < k1.time:
+                span = k1.time - k0.time
+                if span <= 0.0:
+                    return (float(k1.pos_x), float(k1.pos_y))
+                ratio = (t - k0.time) / span
+                return (
+                    k0.pos_x + (k1.pos_x - k0.pos_x) * ratio,
+                    k0.pos_y + (k1.pos_y - k0.pos_y) * ratio,
+                )
+        first = self.keyframes[0]
+        return (float(first.pos_x), float(first.pos_y))
+
+
+def parse_anim_section(section: dict[str, int | float | str]) -> AnimClip | None:
+    """动画段（[InAnim]/[OutAnim] 等）→ AnimClip；零/负帧数 → None（aanim.cpp 直源）。
+
+    帧数键 ``AnimationTimeStamps``（别名 ``NumTimeStamps``，aanim.cpp:71-78 两形态）；
+    逐帧 ``Time{i}``（缺 0.0）/``Color{i}``（缺 0xffffffff）/``Pos{i}X``/``Pos{i}Y``
+    （缺 0）/``Scale{i}``（缺 1.0，回退 ScaleX{i}/ScaleY{i} 双键形态）。
+    ``AnimationLoops`` b 行被段解析器忽略——官方缺省 False 同值。"""
+    count = section.get("AnimationTimeStamps", section.get("NumTimeStamps"))
+    if not isinstance(count, int) or count <= 0:
+        return None
+    keyframes: list[AnimKeyframe] = []
+    for i in range(count):
+        time_value = section.get(f"Time{i}", 0.0)
+        pos_x = section.get(f"Pos{i}X", 0)
+        pos_y = section.get(f"Pos{i}Y", 0)
+        color = section.get(f"Color{i}", 0xFFFFFFFF)
+        scale = section.get(f"Scale{i}")
+        if isinstance(scale, (int, float)):
+            scale_x = scale_y = float(scale)
+        else:
+            scale_x = float(section.get(f"ScaleX{i}", 1.0))
+            scale_y = float(section.get(f"ScaleY{i}", scale_x))
+        keyframes.append(
+            AnimKeyframe(
+                time=float(time_value) if isinstance(time_value, (int, float)) else 0.0,
+                pos_x=pos_x if isinstance(pos_x, int) else 0,
+                pos_y=pos_y if isinstance(pos_y, int) else 0,
+                color=color if isinstance(color, int) else 0xFFFFFFFF,
+                scale_x=scale_x,
+                scale_y=scale_y,
+            )
+        )
+    return AnimClip(keyframes=tuple(keyframes))
+
+
+def parse_fit_sections(text: str) -> dict[str, dict[str, int | float | str]]:
+    """FITini 文本 → 扁平段字典（段名 → 键值表）；取面板/动画消费的 l/f/st 三类字段。
+
+    ``//`` 注释剥离、空行跳过；值尽量转 int（含 0x 十六进制），再试 float（A4
+    InAnim/OutAnim 的 ``f Time0 = 0.3`` 时间戳），失败保留去引号字符串；b 布尔
+    前缀行忽略（AnimationLoops 官方缺省 False——mcl_mm.fit 实测无此键）。
+    任何输入都不抛错（坏行逐条跳过）。
     """
-    sections: dict[str, dict[str, int | str]] = {}
-    current: dict[str, int | str] | None = None
+    sections: dict[str, dict[str, int | float | str]] = {}
+    current: dict[str, int | float | str] | None = None
     for raw_line in text.splitlines():
         line = raw_line.split("//", 1)[0].strip()
         if not line:
@@ -288,18 +380,23 @@ def parse_fit_sections(text: str) -> dict[str, dict[str, int | str]]:
         try:
             current[key] = int(raw_value, 0)
         except ValueError:
-            current[key] = raw_value.strip('"')
+            try:
+                current[key] = float(raw_value)
+            except ValueError:
+                current[key] = raw_value.strip('"')
     return sections
 
 
-def _static_sections(sections: dict[str, dict[str, int | str]]) -> list[dict[str, int | str]]:
+def _static_sections(sections: dict[str, dict[str, int | float | str]]) -> list[dict[str, int | float | str]]:
     """按 Static0..N 连续编号收集静态部件段（官方布局编号无空洞，遇缺即止）。"""
     return _numbered_sections(sections, _BUTTON_STATIC_PREFIX)
 
 
-def _numbered_sections(sections: dict[str, dict[str, int | str]], prefix: str) -> list[dict[str, int | str]]:
+def _numbered_sections(
+    sections: dict[str, dict[str, int | float | str]], prefix: str
+) -> list[dict[str, int | float | str]]:
     """按 {prefix}0..N 连续编号收集段（官方布局编号无空洞，遇缺即止）。"""
-    result: list[dict[str, int | str]] = []
+    result: list[dict[str, int | float | str]] = []
     index = 0
     while True:
         section = sections.get(f"{prefix}{index}")
@@ -309,7 +406,7 @@ def _numbered_sections(sections: dict[str, dict[str, int | str]], prefix: str) -
         index += 1
 
 
-def _section_pos(section: dict[str, int | str], x_key: str, y_key: str) -> tuple[int, int] | None:
+def _section_pos(section: dict[str, int | float | str], x_key: str, y_key: str) -> tuple[int, int] | None:
     """段内两个坐标键 → 整数二元组；缺任一键返回 None。"""
     x_value, y_value = section.get(x_key), section.get(y_key)
     if isinstance(x_value, int) and isinstance(y_value, int):
@@ -318,7 +415,7 @@ def _section_pos(section: dict[str, int | str], x_key: str, y_key: str) -> tuple
 
 
 def _piece_from_section(
-    section: dict[str, int | str],
+    section: dict[str, int | float | str],
     sheets: dict[str, pygame.Surface],
     name: str,
 ) -> PanelPiece | None:
@@ -348,7 +445,7 @@ def _piece_from_section(
 
 
 def _build_button_layout(
-    sections: dict[str, dict[str, int | str]],
+    sections: dict[str, dict[str, int | float | str]],
     sheets: dict[str, pygame.Surface],
     static_prefix: str = _BUTTON_STATIC_PREFIX,
     button_prefix: str | None = _BUTTON_PREFIX,
@@ -599,6 +696,8 @@ class MC2AssetPack:
         self._button_layout_loaded = False
         self._blip: pygame.Surface | None = None
         self._blip_loaded = False
+        # A4 屏切换过渡：mcl_mm.fit [InAnim]/[OutAnim] 剪辑缓存（_FIT_UNPARSED 哨兵）。
+        self._screen_transitions: tuple[AnimClip | None, AnimClip | None] | None | object = _FIT_UNPARSED
         # W1 任务 1：pak texture_id → Textures/64/*.tga 路径索引（triple fallback）
         self._texture_index: dict[int, Path] = {}
         self._undefined_tga_path: Path | None = None  # undefined.tga fallback sprite
@@ -1361,6 +1460,25 @@ class MC2AssetPack:
         Static0..13 图集铺底（mcl_mm_1/2/3/5/12.tga 800×549 画布）+ Button0..9
         空白按钮板（256×32，TextID 无字符串表 → 文案本地叠加）。缺失/零解析 → None。"""
         return self._fit_button_layout(MAIN_MENU_FIT_RELPATH)
+
+    @property
+    def screen_transition_clips(self) -> tuple[AnimClip | None, AnimClip | None] | None:
+        """mcl_mm.fit [InAnim]/[OutAnim] 屏切换过渡剪辑（lazy 缓存，A4）。
+
+        mainmenu.cpp:125-126 直源（beginAnim/endAnim 块引用）——(入屏, 出屏) 二元组；
+        fit 缺失 / 两块全缺 → None（渲染层过渡禁用，切屏输出逐字节不变）。单块缺失
+        以 None 占位（只播另一段）。"""
+        if isinstance(self._screen_transitions, tuple):
+            return self._screen_transitions
+        self._screen_transitions = None
+        fit_path = self.root / "Data" / MAIN_MENU_FIT_RELPATH
+        if fit_path.is_file():
+            sections = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace"))
+            in_anim = parse_anim_section(sections.get("InAnim", {}))
+            out_anim = parse_anim_section(sections.get("OutAnim", {}))
+            if in_anim is not None or out_anim is not None:
+                self._screen_transitions = (in_anim, out_anim)
+        return self._screen_transitions
 
     @property
     def briefing_layout(self) -> ButtonLayout | None:

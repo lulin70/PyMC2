@@ -117,3 +117,13 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   是整数 0..191（64+191=255），flicker 升路径旧钳制 256 在 CI Python 3.12 浮点
   顺序下越过断言面（255.32 实证）；LIGHTENING_LEVEL_MAX 统一钳制（61f7d1d，
   CI run 50976827657 success）。
+* 2026-12-22 A4 收口：G4 屏切换过渡动画落地——官方三直源（aanim.cpp:68-139 init
+  键序 AnimationTimeStamps/Time/Pos/Color/Scale + :189-260 getXDelta/getYDelta
+  区间线性插值与末帧保持 + mainmenu.cpp:162-176/254/479-481 切屏时序/按钮按下
+  endAnim.begin/isDone 才切屏 + :744-785 黑罩 interpolateColor 0x00→0x7f→0x00）；
+  mcl_mm.fit [InAnim]（6 帧 0.66s 衰减回弹滑入 Pos0Y=-550）/[OutAnim]（2 帧 0.3s
+  上滑出）直读；fit 段解析器扩 f 浮点键；ScreenTransition 状态机（out 收口单次
+  交付切屏载荷 + take_switch）；main.py 五切换点统一 _request_screen 入口 +
+  过渡期输入屏蔽（官方 isAnimating 语义）+ _finish_frame 收尾（平移/黑罩/flip）；
+  无资产 → 过渡禁用直切（逐字节回退红线）；e2e uat_a4 三截图目检通过
+  （out 中帧战场屏上滑渐暗 / in 中帧 Lab 屏滑入露黑 / settled 归位）。

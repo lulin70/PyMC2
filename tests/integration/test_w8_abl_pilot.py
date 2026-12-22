@@ -326,14 +326,15 @@ class TestPilotPanelIntegration:
         # run_frame 挂起战斗推进（战局状态不变）
         frames_before = game.frames
         main_module.run_frame(game, 1 / 60)
-        assert game.frames == frames_before  # 面板分支 return：战斗帧未推进
+        # A4 统一帧收尾：面板分支也呈现一帧（frames+1），但战斗未推进（alive 钉）。
+        assert game.frames == frames_before + 1
         alive_after = {uid: (u.x, u.y, u.alive) for uid, u in battle.mechs.items()}
         assert alive_after == alive_before
         # R 退出 → 战斗推进恢复
         main_module.handle_event(game, self._key(pygame.K_r))
         assert game.screen_state == "battle"
         main_module.run_frame(game, 1 / 60)
-        assert game.frames == frames_before + 1
+        assert game.frames == frames_before + 2
 
     def test_i8_drag_rebind_applies(self, screen: pygame.Surface) -> None:
         """I8：事件流拖拽 → assign_pilot 生效 → 名册 pilot 变化（交换语义）。"""

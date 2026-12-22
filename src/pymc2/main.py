@@ -103,6 +103,7 @@ from pymc2.presentation.particles import FXDirector
 from pymc2.presentation.pilot_panel import PilotPanelState, draw_pilot_panel, handle_pilot_event
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, Renderer, plan_decorations
 from pymc2.presentation.renderer3d import Renderer3D
+from pymc2.presentation.screen_transition import ScreenSwitch, ScreenTransition
 from pymc2.presentation.tactical_hud import bake_minimap
 from pymc2.services.ai_commander import AiCommander
 from pymc2.services.battle_service import BattleService, create_m2_battle
@@ -358,6 +359,9 @@ class Game:
     camera_views: list[tuple[float, float]] = field(
         default_factory=lambda: [DEFAULT_CAMERA_VIEW for _ in range(len(CAMERA_VIEW_KEYS))]
     )
+    # A4 屏切换过渡（mainmenu.cpp InAnim/OutAnim 直源）：create_game 从 pack 注入
+    # mcl_mm.fit 剪辑；None = 无资产 → 切屏直赋（输出逐字节不变，零资产红线）。
+    screen_transition: ScreenTransition | None = None
 
 
 def _bind_combat_hook(game: Game) -> None:
@@ -437,6 +441,9 @@ def create_game(
     # V5b 官方主菜单/简报布局（mcl_mm.fit / mcl_mn.fit lazy 解析缓存；同回退口径）。
     game.main_menu_layout = asset_pack.main_menu_layout if asset_pack is not None else None
     game.briefing_layout = asset_pack.briefing_layout if asset_pack is not None else None
+    # A4 屏切换过渡剪辑（mcl_mm.fit [InAnim]/[OutAnim] lazy 缓存；无资产包 → None 直切）。
+    transition_clips = asset_pack.screen_transition_clips if asset_pack is not None else None
+    game.screen_transition = ScreenTransition(transition_clips[0], transition_clips[1]) if transition_clips else None
     # V4 mc2.fx 直源库注入（lazy 解析缓存；无资产包/损坏流 → None 程序化特效回退）。
     # A1：纹理查表回调（pack._sprites 小写 stem 索引——FX 名 → Data/TGL/128 tga）。
     if asset_pack is not None:
@@ -890,10 +897,14 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
     if event.type == pygame.QUIT:
         game.running = False
         return
+    # A4 过渡期输入屏蔽（mainmenu.cpp 官方语义：动画中菜单不响应——isAnimating
+    # 期按钮消息不结算）。无资产（transition None）恒放行——存量路径零改动。
+    if game.screen_transition is not None and game.screen_transition.active:
+        return
     # W2 装配编辑器事件路由（FR-4.1）：lab 激活时拦截全部输入，仅放行 L 退出。
     if game.screen_state == "mech_lab":
         if event.type == pygame.KEYDOWN and event.key == pygame.K_l:
-            game.screen_state = "battle"
+            _request_screen(game, "battle")
             return
         if game.mech_lab is not None:
             handle_mech_lab_event(game.mech_lab, event)
@@ -902,7 +913,7 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
     # （对齐 mech_lab 分派模式：战斗输入挂起、战局状态不变）。
     if game.screen_state == "roster":
         if event.type == pygame.KEYDOWN and event.key == ROSTER_KEY:
-            game.screen_state = "battle"
+            _request_screen(game, "battle")
             return
         if game.pilot_panel is not None:
             handle_pilot_event(game.pilot_panel, event)
@@ -910,8 +921,7 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
     # G3 机体百科路由（复用 roster 拦截模式）：P/ESC 退出，其余交名册状态机。
     if game.screen_state == "mechlopedia":
         if event.type == pygame.KEYDOWN and event.key in (MECHLOPEDIA_KEY, pygame.K_ESCAPE):
-            game.screen_state = "battle"
-            game.mechlopedia = None
+            _request_screen(game, "battle", apply=lambda g: setattr(g, "mechlopedia", None))
             return
         if game.mechlopedia is not None:
             handle_mechlopedia_event(game.mechlopedia, event)
@@ -922,14 +932,14 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
     # QUIT 已在最前统一处理）。
     if game.screen_state == "briefing":
         if event.type == pygame.KEYDOWN and is_confirm_key(event.key):
-            game.screen_state = "battle"  # 确认进战斗（briefing 态收口）
+            _request_screen(game, "battle")  # 确认进战斗（briefing 态收口）
         elif (
             event.type == pygame.MOUSEBUTTONDOWN
             and event.button == 1
             and game.briefing_deploy_rect is not None
             and game.briefing_deploy_rect.collidepoint(event.pos)
         ):
-            game.screen_state = "battle"  # V5b 官方 PLAY 几何接管（mcl_mn.fit Button5 直源）
+            _request_screen(game, "battle")  # V5b 官方 PLAY 几何接管（mcl_mn.fit Button5 直源）
         return
     if event.type == pygame.MOUSEMOTION:
         if game.drag_start is not None:
@@ -1108,7 +1118,7 @@ def _toggle_pilot_panel(game: Game) -> None:
     assign_pilot 包装（headless 直测同路径，I9）。
     """
     if game.screen_state == "roster":
-        game.screen_state = "battle"
+        _request_screen(game, "battle")
         return
     if game.campaign is not None and game.campaign.roster:
         units = list(game.campaign.roster)
@@ -1118,7 +1128,7 @@ def _toggle_pilot_panel(game: Game) -> None:
         game.pilot_panel = PilotPanelState(units, on_assign=lambda mech, pilot: assign_pilot(mech, pilot, units))
     else:
         game.pilot_panel.units = units  # 读档/换战后槽位表刷新（旧引用防悬空）
-    game.screen_state = "roster"
+    _request_screen(game, "roster")
 
 
 def _toggle_mechlopedia(game: Game) -> None:
@@ -1126,11 +1136,10 @@ def _toggle_mechlopedia(game: Game) -> None:
 
     名册 = 参战单位全量（Mech/Vehicle/Turret——百科语义：敌我皆可察看）。"""
     if game.screen_state == "mechlopedia":
-        game.screen_state = "battle"
-        game.mechlopedia = None
+        _request_screen(game, "battle", apply=lambda g: setattr(g, "mechlopedia", None))
         return
     game.mechlopedia = MechlopediaState(list(game.service.mechs.values()))
-    game.screen_state = "mechlopedia"
+    _request_screen(game, "mechlopedia")
 
 
 def _toggle_mech_lab(game: Game) -> None:
@@ -1140,7 +1149,7 @@ def _toggle_mech_lab(game: Game) -> None:
     default_player，FR-5.1 出击路径同源）。
     """
     if game.screen_state == "mech_lab":
-        game.screen_state = "battle"
+        _request_screen(game, "battle")
         return
     if game.mech_lab is None:
         offset = (0, 0)
@@ -1158,7 +1167,7 @@ def _toggle_mech_lab(game: Game) -> None:
 
         state.on_confirm = _confirm
         game.mech_lab = state
-    game.screen_state = "mech_lab"
+    _request_screen(game, "mech_lab")
 
 
 def _poll_held_move(game: Game) -> None:
@@ -1184,6 +1193,18 @@ def _poll_held_move(game: Game) -> None:
             return
 
 
+def _request_screen(game: Game, state: str, apply: Callable[[Game], None] | None = None) -> None:
+    """A4 统一切屏入口（mainmenu.cpp:254/479-481 直源时序）：有剪辑 → out-anim
+    收口后应用（apply 回调携旧屏清理语义）；无资产 → 立即直赋（逐字节回退）。"""
+    transition = game.screen_transition
+    if transition is not None and transition.has_clips:
+        transition.request(ScreenSwitch(state=state, apply=apply))
+        return
+    if apply is not None:
+        apply(game)
+    game.screen_state = state
+
+
 def run_frame(game: Game, dt: float) -> None:
     """处理输入、推进一帧并渲染。
 
@@ -1192,25 +1213,28 @@ def run_frame(game: Game, dt: float) -> None:
     """
     for event in pygame.event.get():
         handle_event(game, event)
+    # A4 屏切换过渡：状态机每帧推进（out→in 收口帧单次应用切屏载荷——
+    # mainmenu.cpp:479-481 endAnim.isDone 才切屏直源时序）。
+    _tick_screen_transition(game, dt)
     # W2 装配编辑器分支（FR-4.1）：lab 激活时战斗推进挂起，仅绘制装配界面。
     if game.screen_state == "mech_lab" and game.mech_lab is not None:
         draw_mech_lab(game.screen, game.mech_lab)
+        _finish_frame(game)
         return
     # W8 驾驶员面板分支（D6/I7）：roster 激活时战斗推进挂起，仅绘制面板（战局状态不变）。
     if game.screen_state == "roster" and game.pilot_panel is not None:
         draw_pilot_panel(game.screen, game.pilot_panel)
+        _finish_frame(game)
         return
     # G3 机体百科分支（roster 同款）：mechlopedia 激活时战斗推进挂起，仅绘制百科屏。
     if game.screen_state == "mechlopedia" and game.mechlopedia is not None:
         draw_mechlopedia(game.screen, game.mechlopedia)
-        pygame.display.flip()
-        game.frames += 1
+        _finish_frame(game)
         return
     # 2.33 简报分支（M2）：briefing 激活时战斗推进挂起，仅绘制三区块（确认进 battle）。
     if game.screen_state == "briefing" and game.briefing is not None:
         draw_briefing(game.screen, game.briefing, game.briefing_layout, game.briefing_offset)
-        pygame.display.flip()
-        game.frames += 1
+        _finish_frame(game)
         return
     if game.paused:
         update_camera(game, dt)  # 观察战场：暂停期相机照常
@@ -1233,8 +1257,7 @@ def run_frame(game: Game, dt: float) -> None:
             panel_tab=game.panel_tab,
         )
         _draw_battle_overlays(game)  # G3：编队栏 + 键位帮助（暂停观察态同绘）
-        pygame.display.flip()
-        game.frames += 1
+        _finish_frame(game)
         return
     if game.command_buffer:
         # 2.16 恢复逐帧出队：每帧 1 条，保序（DOD ≥3 条缓冲恢复语义）。
@@ -1270,6 +1293,40 @@ def run_frame(game: Game, dt: float) -> None:
         panel_tab=game.panel_tab,
     )
     _draw_battle_overlays(game)  # G3：编队栏（formations 数据驱动）+ 键位帮助浮层
+    _finish_frame(game)
+
+
+def _tick_screen_transition(game: Game, dt: float) -> None:
+    """A4 过渡状态机推进 + 切屏载荷单次应用（run_frame 头部，分支分派前）。"""
+    transition = game.screen_transition
+    if transition is None:
+        return
+    transition.update(dt)
+    switch = transition.take_switch()
+    if switch is not None:
+        if switch.apply is not None:
+            switch.apply(game)
+        game.screen_state = switch.state
+
+
+def _finish_frame(game: Game) -> None:
+    """A4 帧收尾（flip 前唯一出口）：过渡平移 + 黑罩 + flip + 帧计数。
+
+    平移（aanimobject.cpp:69-72 XDelta/YDelta 瞬态直源）：屏内容整体 blit 偏移，
+    空隙露黑（官方菜单本体平移同观感）；|offset|<0.5 → 零操作（idle 态逐字节不变）。
+    黑罩（mainmenu.cpp:762/776 interpolateColor 直源）：alpha 0..127 全屏黑 rect。"""
+    transition = game.screen_transition
+    if transition is not None and transition.active:
+        offset_x, offset_y = transition.offset()
+        if abs(offset_x) >= 0.5 or abs(offset_y) >= 0.5:
+            content = game.screen.copy()
+            game.screen.fill((0, 0, 0))
+            game.screen.blit(content, (round(offset_x), round(offset_y)))
+        dim = transition.dim_alpha()
+        if dim > 0:
+            overlay = pygame.Surface(game.screen.get_size(), pygame.SRCALPHA)
+            overlay.fill((0, 0, 0, dim))
+            game.screen.blit(overlay, (0, 0))
     pygame.display.flip()
     game.frames += 1
 
@@ -1455,7 +1512,7 @@ def _open_briefing_state(game: Game, mission_id: str, title: str, objectives: ob
         width, height = game.briefing_layout.canvas_size
         game.briefing_offset = (max(0, (WINDOW_WIDTH_PX - width) // 2), max(0, (WINDOW_HEIGHT_PX - height) // 2))
         game.briefing_deploy_rect = official_deploy_rect(game.briefing_layout, game.briefing_offset)
-    game.screen_state = "briefing"
+    _request_screen(game, "briefing")
 
 
 def _open_briefing(
