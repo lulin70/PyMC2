@@ -438,7 +438,11 @@ def create_game(
     game.main_menu_layout = asset_pack.main_menu_layout if asset_pack is not None else None
     game.briefing_layout = asset_pack.briefing_layout if asset_pack is not None else None
     # V4 mc2.fx 直源库注入（lazy 解析缓存；无资产包/损坏流 → None 程序化特效回退）。
-    game.fx.set_fx_library(asset_pack.fx_library if asset_pack is not None else None)
+    # A1：纹理查表回调（pack._sprites 小写 stem 索引——FX 名 → Data/TGL/128 tga）。
+    if asset_pack is not None:
+        game.fx.set_fx_library(asset_pack.fx_library, lambda name: asset_pack._sprites.get(name.lower()))
+    else:
+        game.fx.set_fx_library(None)
     # T-C5：AudioBus 官方音效资产注入（惰性首触发时 sfx_index 取 wav；None=合成恒等）。
     game.audio.set_asset_pack(asset_pack)
     # W7 表现接线（D5/D6）：combat_hook 同帧双分发 + 粒子层注入渲染尾段

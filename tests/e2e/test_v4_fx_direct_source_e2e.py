@@ -42,7 +42,8 @@ def test_fx_direct_source_impact_journey() -> None:
         {"will_hit": True, "impact_x": 640.0, "impact_y": 360.0, "damage": 5, "location": None, "wtype": "ENERGY"},
     )
     assert game.fx.pool.count_kind("explosion") == FX_BURST_COUNT_CAP  # Generic_Hit 合计 87 → 钳 48
-    assert game.fx.pool.color[0] is not None  # 直源色通道（Sparks 主视觉）
+    assert game.fx.pool.tex[0] in {"FX00", "FX01"}  # A1：贴图直源路径（create_game 注入纹理源）
+    assert game.fx.pool.color[0] is None  # 贴图自带色
     assert game.fx.pool.max_life[0] <= FX_LIFE_CAP_S
 
     # 渲染一帧取景爆点（粒子层在渲染尾段 blit——非空池必出像素）+ 截图留痕

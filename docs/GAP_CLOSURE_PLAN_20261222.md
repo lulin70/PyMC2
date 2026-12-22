@@ -91,3 +91,9 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
 ## 变更记录
 
 * 2026-12-22 初版：欠缺 1-8 + W1-W4 合并盘点，新增 G11-G17 七项；五阶段 17 波排程。
+* 2026-12-22 A1 收口：G1 贴图渲染落地——纹理名/AlphaMode/scale 尺寸三直源
+  （MLRState 纹理分支 MString + AlphaMode 位域 >>14（MLRState.hpp:73-75/115-121：
+  火系 FX01/FX02 OneOne 加色、烟尘 FX00 AlphaInvAlpha）+ CardCloud 四角
+  scale×halfX/halfY（CardCloud.cpp:565-596）×SpinningCloud pScale（:578）→
+  全高 2×halfHeight×pScale×0.6 标定）；UV 滚动留痕（FX00 四象限亮度均匀，
+  静态整贴图裁决）；lead 贴图子特效优先（AC_10_Hit 实证）；e2e uat_a1 截图目检通过。

@@ -64,6 +64,7 @@ _MLR_NORMALS = frozenset({89, 92, 98, 102, 109, 111})
 _MLR_STATE2 = frozenset({90, 91, 92, 96, 97, 98, 100, 107, 108, 109, 110, 111})
 _MLR_DET6 = frozenset({96, 97, 98, 100, 110, 111})
 _MLR_TEXTURE_MASK = 0x3FFF  # Max_Number_Of_Texture_Bits=14（MLR.hpp:101）
+_MLR_ALPHA_BIT = 14  # AlphaMode 位域起点（MLRState.hpp:73——TextureBits=14）
 
 
 class FxParseError(Exception):
@@ -72,7 +73,12 @@ class FxParseError(Exception):
 
 @dataclass(frozen=True)
 class FxSpec:
-    """特效直源规格（粒子类取发射参数；复合 Effect 类经 event_effect_ids 引子特效）。"""
+    """特效直源规格（粒子类取发射参数；复合 Effect 类经 event_effect_ids 引子特效）。
+
+    A1：texture_name = spec 基类 MLRState 纹理名直源（正式解析器口径：
+    Smoke→FX00/Fireball→FX01/Sparks→FX01/Dust→FX00——粒子渲染贴图，
+    Data/TGL/128/FX*.tga）；card_height_mean = Card 类
+    halfHeight 曲线均值（渲染尺寸标定）。"""
 
     class_id: int
     name: str
@@ -84,6 +90,10 @@ class FxSpec:
     emitter_mean: float  # 发射器 XYZ 尺寸均值
     speed_mean: float  # startingSpeed 曲线均值
     color_rgba: tuple[float, float, float, float]  # RGBA 曲线均值（0-1）
+    texture_name: str | None = None  # 基类 MLRState 纹理名（A1 直源）
+    alpha_mode: int = 0  # MLRState AlphaMode 位域值（A1：1=加色/4=标准 alpha/0=替换）
+    card_height_mean: float | None = None  # Card 类 halfHeight 均值（渲染尺寸标定）
+    p_scale_mean: float | None = None  # Card/Spinning 类 pScale 均值（渲染尺寸因子）
 
     @property
     def class_name(self) -> str:
@@ -192,13 +202,22 @@ def _seeded(r: _Reader, age_kind: Callable[[_Reader], float], seed_kind: Callabl
     return mean
 
 
-def _mlr_state(r: _Reader) -> None:
+def _mlr_state(r: _Reader) -> tuple[str | None, int]:
+    """MLRState：6×u32 + 纹理分支（renderState 低 14 位含纹理 id 时 MString+instance）。
+
+    返回 (纹理名, alpha 混合模式)。alpha 模式 = renderState>>14 & 0x7
+    （MLRState.hpp:73-75/115-121 位域直源：0=OneZero 替换、1=OneOne 加色、
+    4=AlphaInvAlpha 标准 alpha——火系贴图黑底靠加色透出，烟尘走标准 alpha）。
+    无纹理分支 → 纹理名 None——调用方按需消费。"""
     render_state = r.u32()
     for _ in range(5):
         r.u32()
+    alpha_mode = (render_state >> _MLR_ALPHA_BIT) & 0x7
     if render_state & _MLR_TEXTURE_MASK:
-        r.string()
+        name = r.string()
         r.u32()
+        return name, alpha_mode
+    return None, alpha_mode
 
 
 def _mlr_version(r: _Reader) -> int:
@@ -237,7 +256,8 @@ def _mlr_shape(r: _Reader, with_version: bool) -> int:
     return count
 
 
-def _effect_base(r: _Reader) -> tuple[str, tuple[float, ...], tuple[int, ...], float]:
+def _effect_base(r: _Reader) -> tuple[str, tuple[float, ...], tuple[int, ...], float, str | None, int]:
+    """spec 基类字段：名称/事件表/寿命/基类 MLRState 纹理名与 alpha 混合模式（A1 直源）。"""
     name = r.string()
     event_count = r.u32()
     if event_count > 64:
@@ -253,8 +273,8 @@ def _effect_base(r: _Reader) -> tuple[str, tuple[float, ...], tuple[int, ...], f
     _curve_spline(r)  # m_minimumChildSeed
     _curve_spline(r)  # m_maximumChildSeed
     _mlr_version(r)
-    _mlr_state(r)
-    return name, tuple(times), tuple(effect_ids), life_span
+    texture_name, alpha_mode = _mlr_state(r)
+    return name, tuple(times), tuple(effect_ids), life_span, texture_name, alpha_mode
 
 
 def _particle_fields(r: _Reader) -> dict:
@@ -284,7 +304,7 @@ def _particle_fields(r: _Reader) -> dict:
 def _spinning_reader(r: _Reader) -> dict:
     fields = _particle_fields(r)
     _seeded(r, _curve_constant, _curve_linear)  # pSpin
-    _seeded(r, _curve_complex, _curve_complex)  # pScale
+    fields["p_scale_mean"] = abs(_seeded(r, _curve_complex, _curve_complex))  # pScale（A1 尺寸因子）
     for _ in range(4):
         r.bool_()  # randomStartingRotation/alignZUsingX/Y/alignYUsingVelocity
     return fields
@@ -368,7 +388,7 @@ def _pert_fields(r: _Reader) -> dict:
 
 def _cardcloud_fields(r: _Reader) -> dict:
     fields = _spinning_reader(r)
-    _seeded(r, _curve_complex, _curve_complex)  # halfHeight
+    fields["card_height_mean"] = abs(_seeded(r, _curve_complex, _curve_complex))  # halfHeight
     _seeded(r, _curve_complex, _curve_complex)  # aspectRatio
     _seeded(r, _curve_complex, _curve_spline)  # pIndex
     for _ in range(4):
@@ -389,7 +409,7 @@ def _effect_cloud_tail(fields: dict, r: _Reader) -> dict:
 
 
 def _card_tail(fields: dict, r: _Reader) -> dict:
-    _seeded(r, _curve_constant, _curve_complex)  # halfHeight
+    fields["card_height_mean"] = abs(_seeded(r, _curve_constant, _curve_complex))  # halfHeight
     _seeded(r, _curve_constant, _curve_complex)  # aspectRatio
     _seeded(r, _curve_complex, _curve_spline)  # index
     for _ in range(4):
@@ -435,7 +455,7 @@ def parse_fx_library(data: bytes) -> FxLibrary:
             class_id = reader.u32()
             if class_id not in _CLASS_READERS:
                 raise FxParseError(f"未知类 id {class_id} @{reader.pos}")
-            name, times, effect_ids, life_span = _effect_base(reader)
+            name, times, effect_ids, life_span, texture_name, alpha_mode = _effect_base(reader)
             fields = _CLASS_READERS[class_id](reader) or {}
             spec = FxSpec(
                 class_id=class_id,
@@ -448,6 +468,10 @@ def parse_fx_library(data: bytes) -> FxLibrary:
                 emitter_mean=float(fields.get("emitter_mean", 0.0)),
                 speed_mean=float(fields.get("speed_mean", 0.0)),
                 color_rgba=fields.get("color_rgba", (1.0, 1.0, 1.0, 1.0)),
+                texture_name=texture_name,
+                alpha_mode=alpha_mode,
+                card_height_mean=fields.get("card_height_mean"),
+                p_scale_mean=fields.get("p_scale_mean"),
             )
             by_index.append(spec)
             if name not in by_name:

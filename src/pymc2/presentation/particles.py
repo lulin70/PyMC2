@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import math
 import random
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import pygame
@@ -55,6 +56,12 @@ FX_SPEED_SCALE_PX = 0.6
 FX_SPEED_CAP_PX = 260.0
 FX_BURST_COUNT_CAP = 48
 FX_LIFE_CAP_S = 1.5
+# A1 贴图粒子标定：Card halfHeight（官方单位）× 0.6 → 粒子直径 px（V4 同系数互证）；
+# 缺 card 字段缺省 16px；钳 4-40 防异常 spec。
+FX_SIZE_SCALE_PX = 0.6
+FX_SIZE_DEFAULT_PX = 16.0
+FX_SIZE_MIN_PX = 4.0
+FX_SIZE_MAX_PX = 40.0
 
 # 粒子种类基色（程序化合成，无资产）；fade 以透明度衰减近似 alpha 渐隐。
 PARTICLE_COLORS: dict[str, tuple[int, int, int]] = {
@@ -70,6 +77,7 @@ PARTICLE_COLORS: dict[str, tuple[int, int, int]] = {
 GROUND_PARTICLE_KINDS = frozenset({"fade_marker"})
 _ALPHA_STEPS = 8  # 透明度量化档（预合成 surface 缓存键，防逐帧分配）
 _SIZE_QUANT = 2  # 尺寸量化 px（同上）
+_FX_ALPHA_ADDITIVE = 1  # MLRState AlphaMode.OneOneMode 直源值（MLRState.hpp:117）
 
 
 class ParticlePool:
@@ -88,6 +96,10 @@ class ParticlePool:
         self.size = [0.0] * limit
         # V4 直源颜色通道：None = 回退 PARTICLE_COLORS[kind]（存量路径零差异）。
         self.color: list[tuple[int, int, int] | None] = [None] * limit
+        # A1 贴图通道：纹理名（mc2.fx 基类 MLRState 直源）——None = 程序化圆点。
+        self.tex: list[str | None] = [None] * limit
+        # A1 加色混合通道（MLRState AlphaMode=OneOne 直源）：True = BLEND_RGB_ADD blit。
+        self.additive: list[bool] = [False] * limit
 
     def spawn(
         self,
@@ -99,6 +111,8 @@ class ParticlePool:
         life: float,
         size: float,
         color: tuple[int, int, int] | None = None,
+        tex: str | None = None,
+        additive: bool = False,
     ) -> bool:
         """入池一粒（满员丢弃返回 False，不抛异常——U12 口径）。"""
         if self.count >= self.limit:
@@ -114,6 +128,8 @@ class ParticlePool:
         self.max_life[index] = life
         self.size[index] = size
         self.color[index] = color
+        self.tex[index] = tex
+        self.additive[index] = additive
         return True
 
     def update(self, dt: float) -> None:
@@ -151,6 +167,8 @@ class ParticlePool:
             self.max_life[index] = self.max_life[last]
             self.size[index] = self.size[last]
             self.color[index] = self.color[last]
+            self.tex[index] = self.tex[last]
+            self.additive[index] = self.additive[last]
         self.count = last
 
 
@@ -164,10 +182,17 @@ class FXDirector:
         self._fires: list[list[float]] = []  # 火焰源 [x, y, 剩余时长]
         self._surface_cache: dict[tuple[str, int, int], tuple[pygame.Surface, int]] = {}
         self._fx_library: FxLibrary | None = None  # V4 直源库（None=程序化回退）
+        self._texture_source: Callable[[str], pygame.Surface | None] | None = None  # A1 纹理查表
 
-    def set_fx_library(self, library: FxLibrary | None) -> None:
-        """V4：注入 mc2.fx 直源库（MC2AssetPack.fx_library；None=程序化特效不变）。"""
+    def set_fx_library(
+        self,
+        library: FxLibrary | None,
+        texture_source: Callable[[str], pygame.Surface | None] | None = None,
+    ) -> None:
+        """V4：注入 mc2.fx 直源库；A1：纹理查表回调（名→Surface，pack._sprites.get）。
+        None 库/无回调 → 程序化特效不变。"""
         self._fx_library = library
+        self._texture_source = texture_source
 
     def on_event(self, kind: str, payload: dict) -> None:
         """combat_hook 直连入口（契约表）：impact/destroy 发射；fire 由拖尾发射器自持。
@@ -184,15 +209,28 @@ class FXDirector:
             if payload.get("will_hit"):
                 burst = self._burst_params(HIT_EFFECT_BY_WTYPE.get(str(payload.get("wtype", "")), ""))
                 if burst is not None:
-                    count, life, speed, rgb = burst
-                    self._spawn_burst(x, y, count, "explosion", life, speed, size=5.0, color=rgb)
+                    count, life, speed, color, tex, size, additive = burst
+                    self._spawn_burst(
+                        x, y, count, "explosion", life, speed, size=size, color=color, tex=tex, additive=additive
+                    )
                 else:
                     self._spawn_burst(x, y, EXPLOSION_COUNT, "explosion", EXPLOSION_LIFE_S, 90.0, size=5.0)
             else:
                 burst = self._burst_params(MISS_EFFECT_NAME)
                 if burst is not None:
-                    count, life, speed, rgb = burst
-                    self._spawn_burst(x, y, min(count, MISS_DUST_COUNT), "dust", life, speed, size=3.0, color=rgb)
+                    count, life, speed, color, tex, size, additive = burst
+                    self._spawn_burst(
+                        x,
+                        y,
+                        min(count, MISS_DUST_COUNT),
+                        "dust",
+                        life,
+                        speed,
+                        size=size,
+                        color=color,
+                        tex=tex,
+                        additive=additive,
+                    )
                 else:
                     self._spawn_burst(x, y, MISS_DUST_COUNT, "dust", EXPLOSION_LIFE_S * 0.5, 40.0, size=3.0)
                 self.pool.spawn("fade_marker", x, y, 0.0, 0.0, FADE_MARKER_LIFE_S, FADE_MARKER_SIZE_PX)
@@ -235,14 +273,26 @@ class FXDirector:
         self._fires = [fire for fire in self._fires if fire[2] > 0.0]
         self.pool.update(dt)
 
-    def _burst_params(self, name: str) -> tuple[int, float, float, tuple[int, int, int]] | None:
-        """V4 直源迸发参数（官方复合 Effect → 一级粒子子特效聚合）：
+    def _burst_params(
+        self, name: str
+    ) -> tuple[int, float, float, tuple[int, int, int] | None, str | None, float, bool] | None:
+        """V4/A1 直源迸发参数（官方复合 Effect → 一级粒子子特效聚合）：
 
         - count = 子特效 maxParticleCount 合计（FX_BURST_COUNT_CAP 钳）；
         - life = 子特效 lifeSpan 最大值（FX_LIFE_CAP_S 钳）；
         - speed = 初速最高子特效（主视觉）speed_mean × FX_SPEED_SCALE_PX
           （FX_SPEED_CAP_PX 钳）；
-        - color = 同子特效 RGBA 前 3 通道 ×255。
+        - color = 同子特效 RGBA 前 3 通道 ×255（贴图粒子 None——贴图自带色）；
+        - tex = 主视觉子特效 texture_name（基类 MLRState 直源——A1）；贴图路径
+          下 lead 优先取带纹理子特效（实证：AC_10_Hit 初速最高子特效是
+          Shards 无纹理 rgba 黑，主视觉是 Fireball/Sparks 贴图卡）；
+        - size = 2 × card_height_mean × p_scale_mean × FX_SIZE_SCALE_PX（官方
+          渲染口径：CardCloud.cpp:565-596 四角 = scale × halfX/halfY → 全高
+          2×halfHeight；SpinningCloud.cpp:578 scale = pScale → 全高 2×halfHeight
+          ×pScale；0.6 与 V4 speed 同源标定。缺任一 → FX_SIZE_DEFAULT_PX；
+          钳 FX_SIZE_MIN/MAX 口径）；
+        - additive = lead alpha_mode == OneOne（MLRState AlphaMode 直源：
+          火系 FX01/FX02 加色、烟尘 FX00 标准 alpha——实证 Fireball=1/Smoke=4）。
         无库/名字缺失/无粒子子特效/初速 0 → None（回退程序化）。"""
         if self._fx_library is None or not name:
             return None
@@ -258,8 +308,29 @@ class FXDirector:
         count = min(FX_BURST_COUNT_CAP, sum(child.max_particle_count for child in children))
         life = min(FX_LIFE_CAP_S, max(child.life_span for child in children))
         speed = min(FX_SPEED_CAP_PX, lead.speed_mean * FX_SPEED_SCALE_PX)
-        r, g, b = (int(round(channel * 255)) for channel in lead.color_rgba[:3])
-        return count, life, speed, (r, g, b)
+        additive = False
+        tex = None  # 色通道回退路径不透传纹理名（贴图路径独占）
+        if self._texture_source is not None:
+            textured = [child for child in children if child.texture_name is not None]
+            if textured:
+                lead = max(textured, key=lambda child: child.speed_mean)
+                color = None  # 贴图自带色（rgba 通道不叠加）
+                tex = lead.texture_name
+                additive = lead.alpha_mode == _FX_ALPHA_ADDITIVE
+                if lead.card_height_mean and lead.p_scale_mean:
+                    size = 2.0 * lead.card_height_mean * lead.p_scale_mean * FX_SIZE_SCALE_PX
+                else:
+                    size = FX_SIZE_DEFAULT_PX
+            else:
+                r, g, b = (int(round(channel * 255)) for channel in lead.color_rgba[:3])
+                color = (r, g, b)
+                size = 5.0
+            size = max(FX_SIZE_MIN_PX, min(FX_SIZE_MAX_PX, size))
+        else:
+            r, g, b = (int(round(channel * 255)) for channel in lead.color_rgba[:3])
+            color = (r, g, b)
+            size = 5.0
+        return count, life, speed, color, tex, size, additive
 
     def _spawn_burst(
         self,
@@ -272,9 +343,12 @@ class FXDirector:
         *,
         size: float,
         color: tuple[int, int, int] | None = None,
+        tex: str | None = None,
+        additive: bool = False,
     ) -> None:
         """径向迸发（爆炸/尘土共用）：均匀角向 + 随机速率（FR-2.2 可调参）。
-        V4：color 直源透传池通道（None=回退 PARTICLE_COLORS[kind]）。"""
+        V4：color 直源透传池通道；A1：tex 官方贴图名 + additive 混合模式透传
+        （None tex=程序化圆点）。"""
         for _ in range(count):
             angle = self._rng.uniform(0.0, math.tau)
             velocity = speed * self._rng.uniform(0.35, 1.0)
@@ -287,6 +361,8 @@ class FXDirector:
                 life * self._rng.uniform(0.7, 1.0),
                 size,
                 color,
+                tex,
+                additive,
             )
 
     def draw_ground(self, renderer: Renderer) -> None:
@@ -312,7 +388,9 @@ class FXDirector:
             return
         cam_x, cam_y = renderer.last_cam
         kinds, xs, ys = pool.kind, pool.x, pool.y
-        lifes, max_lifes, sizes, colors = pool.life, pool.max_life, pool.size, pool.color
+        lifes, max_lifes, sizes = pool.life, pool.max_life, pool.size
+        colors, texs = pool.color, pool.tex
+        additives = pool.additive
         blit = renderer.screen.blit
         surface_cache = self._surface_cache
         skip_ground = only_kinds is None  # 空气通道跳过贴地 kind（draw_ground 消费）
@@ -333,9 +411,21 @@ class FXDirector:
                 sy -= elev_offset(tile_of_px(x, y), y, cam_y)  # 随 tile 高程上移
                 fade = lifes[index] / max_lifes[index] if max_lifes[index] > 0.0 else 0.0
                 surface, half = self._particle(
-                    (kind, sizes[index] * depth_scale(y, cam_y), fade, colors[index]), surface_cache
+                    (
+                        kind,
+                        sizes[index] * depth_scale(y, cam_y),
+                        fade,
+                        colors[index],
+                        texs[index],
+                        additives[index],
+                    ),
+                    surface_cache,
                 )
-                blit(surface, (sx - half, sy - half))
+                blit(
+                    surface,
+                    (sx - half, sy - half),
+                    special_flags=pygame.BLEND_RGB_ADD if additives[index] else 0,
+                )
         else:  # top：恒等变换 + depth=1（_unit_depth_scale 语义内联，免逐粒方法调用）
             flat = renderer._render_flat
             elev_offset = renderer._elev_offset
@@ -353,28 +443,53 @@ class FXDirector:
                 if not flat:
                     sy -= elev_offset(tile_of_px(x, y), y, cam_y)
                 fade = lifes[index] / max_lifes[index] if max_lifes[index] > 0.0 else 0.0
-                surface, half = self._particle((kind, sizes[index], fade, colors[index]), surface_cache)
-                blit(surface, (sx - half, sy - half))
+                surface, half = self._particle(
+                    (kind, sizes[index], fade, colors[index], texs[index], additives[index]), surface_cache
+                )
+                blit(
+                    surface,
+                    (sx - half, sy - half),
+                    special_flags=pygame.BLEND_RGB_ADD if additives[index] else 0,
+                )
 
     def _particle(
         self,
-        key: tuple[str, float, float, tuple[int, int, int] | None],
+        key: tuple[str, float, float, tuple[int, int, int] | None, str | None, bool],
         surface_cache: dict[tuple[str, int, int], tuple[pygame.Surface, int]],
     ) -> tuple[pygame.Surface, int]:
-        """预合成粒子 surface（缓存键 = 种类 + 尺寸量化 + 透明度量化档 + 颜色档）：
+        """预合成粒子 surface（缓存键 = 种类 + 尺寸量化 + 透明度量化档 + 颜色/贴图档）：
         首见烘焙、复用 blit——512 粒满载时零逐帧 surface 分配（D4 对策）。
-        V4：color 非 None 覆盖 PARTICLE_COLORS[kind]（直源 RGBA 前 3 通道）。"""
-        kind, size, fade, color = key
+        V4：color 非 None 覆盖 PARTICLE_COLORS[kind]。A1：tex 非 None → 官方贴图
+        缩放烘焙（texture_source 查表；查不到 → 程序化圆点回退）；additive=True
+        → 加色烘焙（RGB×fade 预乘，blit 端 BLEND_RGB_ADD——官方 OneOneMode 语义，
+        set_alpha 无效故按 fade 预乘 RGB）。"""
+        kind, size, fade, color, tex, additive = key
         size_q = max(1, round(size / _SIZE_QUANT) * _SIZE_QUANT)
         alpha_q = max(1, min(_ALPHA_STEPS, round(fade * _ALPHA_STEPS)))
-        rgb = color if color is not None else PARTICLE_COLORS[kind]
-        cache_key = (kind, size_q, alpha_q) if color is None else (f"{kind}#{rgb}", size_q, alpha_q)
+        if tex is not None:
+            cache_key = (f"texadd#{tex}" if additive else f"tex#{tex}", size_q, alpha_q)
+        elif color is not None:
+            cache_key = (f"{kind}#{color}", size_q, alpha_q)
+        else:
+            cache_key = (kind, size_q, alpha_q)
         entry = surface_cache.get(cache_key)
         if entry is None:
             radius = max(1, size_q // 2)
-            surface = pygame.Surface((radius * 2 + 1, radius * 2 + 1), pygame.SRCALPHA)
-            pygame.draw.circle(surface, (*rgb, 255), (radius, radius), radius)
-            surface.set_alpha(round(255 * alpha_q / _ALPHA_STEPS))
+            source = self._texture_source(tex) if tex is not None and self._texture_source is not None else None
+            if source is not None:
+                surface = pygame.transform.smoothscale(source, (radius * 2 + 1, radius * 2 + 1))
+                if additive:
+                    # smoothscale 已返回新 surface（不别名 pack 资产）；OneOneMode
+                    # 加色 blit 忽略 alpha → 按 fade 预乘 RGB 实现淡出。
+                    shade = round(255 * alpha_q / _ALPHA_STEPS)
+                    surface.fill((shade, shade, shade), special_flags=pygame.BLEND_RGB_MULT)
+                else:
+                    surface.set_alpha(round(255 * alpha_q / _ALPHA_STEPS))
+            else:
+                rgb = color if color is not None else PARTICLE_COLORS[kind]
+                surface = pygame.Surface((radius * 2 + 1, radius * 2 + 1), pygame.SRCALPHA)
+                pygame.draw.circle(surface, (*rgb, 255), (radius, radius), radius)
+                surface.set_alpha(round(255 * alpha_q / _ALPHA_STEPS))
             entry = (surface, radius)  # 宽 = 2r+1 → blit (sx−r, sy−r) 即中心对齐
             surface_cache[cache_key] = entry
         return entry
