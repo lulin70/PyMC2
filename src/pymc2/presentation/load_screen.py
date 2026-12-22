@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import pygame
 
+from pymc2.infrastructure.d3f_font import render_text
 from pymc2.presentation.main_menu import _menu_font
 
 LOAD_SCREEN_MIN_S = 1.2  # 载入屏最短停留（官方资源加载等待语义的确定性近似）
@@ -85,11 +86,14 @@ def draw_load_screen(
     layout: object | None = None,
     bar: object | None = None,
     offset: tuple[int, int] = (0, 0),
+    official_font: object | None = None,
 ) -> None:
     """载入屏绘制（C1 位图化双路径）：官方 mcl_loadingscreen.fit 铺底 +
     [LoadingBar] 双 TGA 按 progress% 横向裁切（LoadScreen.cpp:486-566 ProgressTimer
     直源）+ 官方文本槽位（AnimObject18 @249,171）任务名/LOADING% 叠加；
-    layout 或 bar 缺失 → 现状程序化绘制逐字节不变（回退红线）。
+    C5：LOADING 文案走官方 .d3f 字形（fit Font=27781「agency fb 17」直源
+    语义——ASCII 段官方字形，任务名 CJK 仍系统字体）；layout 或 bar 缺失
+    → 现状程序化绘制逐字节不变（回退红线）。
 
     画布 800×600 → offset 居中（官方 800 口径窗口映射）；
     anim 滑入门动画挂起留痕（静态初帧 = 合拢态）。"""
@@ -103,10 +107,18 @@ def draw_load_screen(
     # 官方文本槽位（AnimObject18 直源）：LOADING... NN%（任务名随后一行）
     pct = int(state.progress * 100)
     text_font = _menu_font(17)
+    loading_text = f"LOADING... {pct}%"
+    official_surface = (
+        render_text(official_font, loading_text)  # type: ignore[arg-type]
+        if official_font is not None
+        else None
+    )
+    if official_surface is not None:  # C5 官方字形直源（官方白字语义）
+        surface.blit(official_surface, (249 + ox, 171 + oy + 4))
+    elif text_font is not None:
+        surface.blit(text_font.render(loading_text, True, (146, 83, 0)), (249 + ox, 171 + oy))
     if text_font is not None:
-        loading = text_font.render(f"LOADING... {pct}%", True, (146, 83, 0))
-        surface.blit(loading, (249 + ox, 171 + oy))
-        title = _menu_font(16).render(state.title, True, (220, 224, 232))
+        title = text_font.render(state.title, True, (220, 224, 232))
         surface.blit(title, title.get_rect(center=(251 + ox + 297 // 2, 203 + oy + 32 + 24)))
     # 官方进度条：底图全幅 + 前景左起 progress% 裁切（ProgressTimer 合成语义）
     bx, by = bar.dest[0] + ox, bar.dest[1] + oy  # type: ignore[attr-defined]

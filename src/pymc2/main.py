@@ -1577,11 +1577,13 @@ def _run_load_screen(
     duration_s: float = LOAD_SCREEN_MIN_S,
     layout: object | None = None,
     bar: object | None = None,
+    official_font: object | None = None,
 ) -> bool:
     """G2 载入屏（LoadScreen 官方语义）：任务确认 → 战场载入前 ≥1.2s 进度步进；
     任意键/点击可跳过。独立事件循环（_show_settlement 先例——存量路由零扰动）。
     C1 位图化：layout/bar = 官方 mcl_loadingscreen.fit 件（asset_pack 注入，
-    任一缺失 → 程序化回退）；画布 800×600 居中偏移（240,60）。
+    任一缺失 → 程序化回退）；C5：official_font = 官方 .d3f 字形（LOADING
+    文案直源）；画布 800×600 居中偏移（240,60）。
     返回 False = QUIT（调用方收口退出）。"""
     state = LoadScreenState(title, duration_s)
     offset = SHELL_OFFSET if layout is not None and bar is not None else (0, 0)
@@ -1592,7 +1594,7 @@ def _run_load_screen(
             if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
                 state.skip()  # 可跳过（官方载入等待的用户主动语义）
         state.update(1 / 60)
-        draw_load_screen(screen, state, layout, bar, offset)
+        draw_load_screen(screen, state, layout, bar, offset, official_font)
         pygame.display.flip()
         clock.tick(60)
     return True
@@ -2024,6 +2026,7 @@ def main(argv: Sequence[str] = ()) -> int:
                 f"{mission.mission_id} {mission.title}",
                 layout=asset_pack.loading_screen_layout if asset_pack is not None else None,  # C1 位图化（缺 → 回退）
                 bar=asset_pack.loading_bar if asset_pack is not None else None,
+                official_font=asset_pack.official_font(17) if asset_pack is not None else None,  # C5 官方字形
             ):
                 return 0
             battle = chain.start_mission(state)

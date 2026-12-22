@@ -269,3 +269,20 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   居中 240,60）；淡入淡出动画挂起留痕（静态初帧口径）；单测合成 fit
   fixture + e2e uat_c4 截图目检通过（官方 V 形 logo + 金色标题 +
   叙事行叠加）。
+* 2026-12-22 C5 收口：官方字体直源落地——官方直源（Font3D.hpp:35-50
+  D3DFontData1 pack(1) 布局实证：sig "D3F4" + szFaceName[64] + iSize（GDI
+  负高 -23）+ bItalic + iWeight 700 + iTextureCount 1 + dwFontHeight 28 =
+  85 字节头 + bTexture/bX/bY/bW/cA/cC 各 256 字节字形表；尾部内嵌纹理
+  128×128×4=65536 BGRA 自包含；资产实证 AgencyFB20/agencyfb17.d3f 总长
+  67161 = 1621 头表 + 4(dwSize) + 65536，dwSize 实测 256 ≠ 65536 语义未定
+  ——纹理定位从文件尾反推，不依赖 dwSize）；28 个官方 .d3f 位于
+  Assets/Graphics（Data/ 扫描根之外，pack 独立路径可达）；d3f_font.py
+  新建（parse_d3f 签名/尺寸/表越界容错 → None 回退 + D3FGlyph/D3FFont +
+  render_text ASCII 字形组装，非 ASCII 跳过——CJK 走系统 TTF，gos_DBCS
+  运行时系统字体语义一致）；mc2_assets 扩 official_font(size) 档位映射
+  （≤15→14 / 16-18→17 / ≥19→20，fit Font=27781「agency fb 17」注释直源）
+  + _d3f_fonts 缓存；draw_load_screen 接 official_font 参数（LOADING%
+  文案官方字形落 AnimObject18 @249,171 槽位，None 回退系统字体）；UI
+  全量官方字形切换挂起留痕（D1 评估口径）；单测合成 d3f fixture（含
+  dwSize=256 官方实测口径钉死）+ e2e uat_c5 截图目检通过（官方舱门底图
+  + 官方字形 LOADING... 40% + 蓝条纹进度条）。

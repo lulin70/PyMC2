@@ -737,6 +737,7 @@ class MC2AssetPack:
         self._loading_bar: LoadingBarParts | None | object = _FIT_UNPARSED  # C1 进度条 lazy 缓存哨兵
         self._pedia_list_rect: pygame.Rect | None | object = _FIT_UNPARSED  # C3 百科列表区 lazy 缓存哨兵
         self._splash_logo: SplashLogoParts | None | object = _FIT_UNPARSED  # C4 splash logo lazy 缓存哨兵
+        self._d3f_fonts: dict[int, object] = {}  # C5 官方 .d3f 字体缓存（size → D3FFont | None）
         self._env_scaled_cache: dict[tuple[str, int], pygame.Surface | None] = {}
         self._button_layout: ButtonLayout | None = None
         self._button_layout_loaded = False
@@ -1766,6 +1767,21 @@ class MC2AssetPack:
                             parts = SplashLogoParts(dest=(x_loc, y_loc), size=(width, height), logo=logo)
             self._splash_logo = parts
         return cast("SplashLogoParts | None", self._splash_logo)
+
+    def official_font(self, size: int) -> object | None:
+        """官方 .d3f 字体（lazy 缓存，C5）：Assets/Graphics/AgencyFB 档位
+        （fit 注释「use agency fb 14/17」直源语义——size≤15→14、16-18→17、
+        ≥19→20）。解析失败/缺文件 → None（调用方回退系统字体口径）。"""
+        from pymc2.infrastructure.d3f_font import D3FFont, parse_d3f
+
+        size = int(size)
+        if size in self._d3f_fonts:
+            return cast("D3FFont | None", self._d3f_fonts[size])
+        pick = 14 if size <= 15 else (17 if size <= 18 else 20)
+        d3f_path = self.root / "Assets" / "Graphics" / f"agencyfb{pick}.d3f"
+        font: D3FFont | None = parse_d3f(d3f_path) if d3f_path.is_file() else None
+        self._d3f_fonts[size] = font
+        return cast("D3FFont | None", font)
 
     @property
     def loading_bar(self) -> LoadingBarParts | None:
