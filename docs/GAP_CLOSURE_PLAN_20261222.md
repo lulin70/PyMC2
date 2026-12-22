@@ -216,3 +216,19 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   _draw_refit_stage——e2e 截图消费点）；artwork=None → 现状逐字节不变
   （回退红线）；e2e uat_b6 截图目检通过（官方 MadCat A 线稿立绘落屏
   商品区，行文本/角按钮无遮挡）。
+* 2026-12-22 C1 收口：G12 载入屏位图化落地——官方直源
+  （LoadScreen.cpp:116-123 mcl_loadingscreen.fit 入口 + :344-346
+  LogisticsScreen::init(file,...,"AnimObject") 前缀族 + :486-566
+  ProgressTimer 按 loadProgress% 横向裁切合成；fit 实证：AnimObject0..17
+  statics 四边条带拼底 800×600（门合拢初帧）+ AnimObject18 文本槽
+  (249,171)「LOADING... NN%」+ [LoadingBar] (251,203) 297×32 前景
+  MCL_LoadingScreen_014/底图 _013 双 TGA；AnimObject17 官方脏数据
+  VHeight=48d 容错跳过）；mc2_assets 扩 loading_screen_layout
+  （AnimObject 前缀泛化，复用 _fit_button_layout 共享管线）+
+  loading_bar（LoadingBarParts dataclass：dest/size/fill/back + _art_tga_surface
+  索引兜底 helper）；draw_load_screen 位图双路径（官方件齐 → 铺底 +
+  LOADING% 文本槽 + 双 TGA 裁切进度条；任一缺失 → _draw_load_screen_procedural
+  现状逐字节不变——回退红线）；main._run_load_screen 接 asset_pack 注入
+  （画布 800×600 居中 240,60 与整备壳同源）；门滑入/滑出动画挂起留痕
+  （静态初帧口径）；单测合成 fit fixture + e2e uat_c1 双进度截图目检通过
+  （35%/80% 官方舱门底图 + 蓝条裁切 + 任务名叠加）。

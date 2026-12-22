@@ -206,6 +206,9 @@ MECH_BAY_FIT_RELPATH = Path("Art/MCL_MB_Layout.fit")
 PILOT_READY_FIT_RELPATH = Path("Art/MCL_PR_Layout.fit")
 PURCHASE_FIT_RELPATH = Path("Art/mcl_m$.fit")
 SALVAGE_FIT_RELPATH = Path("Art/MCUI_MR_Layout.fit")  # B3：结算/打捞屏（MissionResults.cpp:53-66 直源）
+LOADING_SCREEN_FIT_RELPATH = Path(
+    "Art/mcl_loadingscreen.fit"
+)  # C1：载入屏（LoadScreenWrapper::changeRes :116-123 直源）
 _FIT_UNPARSED = object()  # fit 布局缓存哨兵（None=已解析但零结果）
 # fit 键值统一类型（B1：b 布尔前缀入档——bool 运行时是 int 子类，值面兼容 l/f/st）。
 FitValue = int | float | str
@@ -269,6 +272,19 @@ class TerrainAtlas:
     surface: pygame.Surface
     uv_by_key: dict[tuple[int, int], tuple[float, float, float, float]]
     overlay_tiles: frozenset[tuple[int, int]]
+
+
+@dataclass(frozen=True)
+class LoadingBarParts:
+    """官方载入屏进度条双件（C1）：mcl_loadingscreen.fit [LoadingBar] 直源
+    （LoadScreen.cpp:145-234 changeRes 读块）——底图（BarEmpty 空槽）+ 前景
+    （Bar 满条）双 TGA @ dest，ProgressTimer :486-566 按 loadProgress% 横向
+    裁切合成（底图全幅 + 前景左起 progress% 覆盖）。"""
+
+    dest: tuple[int, int]
+    size: tuple[int, int]
+    fill: pygame.Surface
+    back: pygame.Surface
 
 
 @dataclass(frozen=True)
@@ -703,6 +719,7 @@ class MC2AssetPack:
         self._ground_scaled_cache: dict[tuple[str, int, int], pygame.Surface | None] = {}
         self._env_resolve_cache: dict[str, pygame.Surface | None] = {}
         self._artwork_cache: dict[str, pygame.Surface | None] = {}  # B6 购买屏立绘缓存
+        self._loading_bar: LoadingBarParts | None | object = _FIT_UNPARSED  # C1 进度条 lazy 缓存哨兵
         self._env_scaled_cache: dict[tuple[str, int], pygame.Surface | None] = {}
         self._button_layout: ButtonLayout | None = None
         self._button_layout_loaded = False
@@ -1652,6 +1669,57 @@ class MC2AssetPack:
                     )
             self._salvage_list_rect = rect
         return cast("pygame.Rect | None", self._salvage_list_rect)
+
+    @property
+    def loading_screen_layout(self) -> ButtonLayout | None:
+        """mcl_loadingscreen.fit 官方载入屏解析（lazy 缓存，C1）：LoadScreen.cpp:344-346
+        LogisticsScreen::init(file, "Static", ..., "AnimObject") 直源——AnimObject 前缀
+        静态件泛化消费（18 statics 四边条带拼底 800×600，初帧 = 门合拢态原位；
+        AnimObject17 官方脏数据 VHeight=48d 容错跳过）。门滑入/滑出动画
+        （AnimationTopIn/Out 等八块）本波挂起留痕（静态初帧口径）。
+        缺失/零解析 → None（渲染层回退程序化载入屏逐字节不变）。"""
+        return self._fit_button_layout(LOADING_SCREEN_FIT_RELPATH, static_prefix="AnimObject", button_prefix=None)
+
+    @property
+    def loading_bar(self) -> LoadingBarParts | None:
+        """mcl_loadingscreen.fit [LoadingBar] 官方进度条双件（lazy 缓存，C1）：
+        前景 FileName（Bar）+ 底图 backgroundFileName（BarEmpty）@ XLocation,YLocation
+        W×H（800 口径 251,203 297×32）。件不全/图未命中 → None（回退程序化进度条）。"""
+        if self._loading_bar is _FIT_UNPARSED:
+            parts: LoadingBarParts | None = None
+            fit_path = self.root / "Data" / LOADING_SCREEN_FIT_RELPATH
+            if fit_path.is_file():
+                sections = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace"))
+                area = sections.get("LoadingBar")
+                if area is not None:
+                    dest = _section_pos(area, "XLocation", "YLocation")
+                    width, height = area.get("Width"), area.get("Height")
+                    fill_name, back_name = area.get("FileName"), area.get("backgroundFileName")
+                    if (
+                        dest is not None
+                        and isinstance(width, int)
+                        and isinstance(height, int)
+                        and isinstance(fill_name, str)
+                        and isinstance(back_name, str)
+                    ):
+                        fill = self._art_tga_surface(fill_name)
+                        back = self._art_tga_surface(back_name)
+                        if fill is not None and back is not None:
+                            parts = LoadingBarParts(dest=dest, size=(width, height), fill=fill, back=back)
+            self._loading_bar = parts
+        return cast("LoadingBarParts | None", self._loading_bar)
+
+    def _art_tga_surface(self, file_name: str) -> pygame.Surface | None:
+        """Art 贴图名 → Surface：_sprites 索引（Art 目录已全量收录）→ Data/Art
+        按需补载 → None。stem 小写归一（官方 CharLower 口径）。"""
+        stem = file_name.lower().removesuffix(".tga")
+        surface = self._sprites.get(stem)
+        if surface is not None:
+            return surface
+        tga_path = self.root / "Data" / "Art" / f"{stem}.tga"
+        if tga_path.is_file():
+            return _load_surface(tga_path)
+        return None
 
     def _fit_button_layout(
         self,

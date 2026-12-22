@@ -79,8 +79,48 @@ class IntroScreenState:
         self.elapsed_s = self.line_s * len(self.lines) + INTRO_LINE_S
 
 
-def draw_load_screen(surface: pygame.Surface, state: LoadScreenState) -> None:
-    """载入屏绘制：深底 + 任务名 + 进度条（含百分比刻度）。"""
+def draw_load_screen(
+    surface: pygame.Surface,
+    state: LoadScreenState,
+    layout: object | None = None,
+    bar: object | None = None,
+    offset: tuple[int, int] = (0, 0),
+) -> None:
+    """载入屏绘制（C1 位图化双路径）：官方 mcl_loadingscreen.fit 铺底 +
+    [LoadingBar] 双 TGA 按 progress% 横向裁切（LoadScreen.cpp:486-566 ProgressTimer
+    直源）+ 官方文本槽位（AnimObject18 @249,171）任务名/LOADING% 叠加；
+    layout 或 bar 缺失 → 现状程序化绘制逐字节不变（回退红线）。
+
+    画布 800×600 → offset 居中（官方 800 口径窗口映射）；
+    anim 滑入门动画挂起留痕（静态初帧 = 合拢态）。"""
+    if layout is None or bar is None:
+        _draw_load_screen_procedural(surface, state)
+        return
+    ox, oy = offset
+    surface.fill((0, 0, 0))  # 官方拼贴不满窗——清屏防跨屏文字残留
+    for piece in layout.pieces:  # type: ignore[attr-defined]
+        surface.blit(piece.surface, (piece.dest[0] + ox, piece.dest[1] + oy))
+    # 官方文本槽位（AnimObject18 直源）：LOADING... NN%（任务名随后一行）
+    pct = int(state.progress * 100)
+    text_font = _menu_font(17)
+    if text_font is not None:
+        loading = text_font.render(f"LOADING... {pct}%", True, (146, 83, 0))
+        surface.blit(loading, (249 + ox, 171 + oy))
+        title = _menu_font(16).render(state.title, True, (220, 224, 232))
+        surface.blit(title, title.get_rect(center=(251 + ox + 297 // 2, 203 + oy + 32 + 24)))
+    # 官方进度条：底图全幅 + 前景左起 progress% 裁切（ProgressTimer 合成语义）
+    bx, by = bar.dest[0] + ox, bar.dest[1] + oy  # type: ignore[attr-defined]
+    bw, bh = bar.size  # type: ignore[attr-defined]
+    surface.blit(bar.back, (bx, by))  # type: ignore[attr-defined]
+    fill_w = int(bw * state.progress)
+    if fill_w > 0:
+        surface.blit(bar.fill.subsurface(pygame.Rect(0, 0, fill_w, bh)), (bx, by))  # type: ignore[attr-defined]
+    hint = _menu_font(14).render("任意键 / 点击跳过", True, (110, 118, 132))
+    surface.blit(hint, hint.get_rect(center=(bx + bw // 2, by + bh + 48)))
+
+
+def _draw_load_screen_procedural(surface: pygame.Surface, state: LoadScreenState) -> None:
+    """程序化载入屏（现状口径——官方件缺失回退，逐字节不变）。"""
     surface.fill((16, 18, 24))
     title = _menu_font(28, bold=True).render(state.title, True, (220, 224, 232))
     surface.blit(title, title.get_rect(center=(surface.get_width() // 2, surface.get_height() // 2 - 60)))

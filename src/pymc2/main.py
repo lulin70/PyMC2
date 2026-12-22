@@ -78,6 +78,7 @@ from pymc2.presentation.load_screen import (
     draw_intro_screen,
     draw_load_screen,
 )
+from pymc2.presentation.logistics_shell import SHELL_OFFSET  # C1 载入屏画布居中（与整备壳同源）
 from pymc2.presentation.main_menu import (
     OFFICIAL_MISSION_LIST_RECT,
     MainMenuState,
@@ -1555,11 +1556,16 @@ def _run_load_screen(
     title: str,
     *,
     duration_s: float = LOAD_SCREEN_MIN_S,
+    layout: object | None = None,
+    bar: object | None = None,
 ) -> bool:
     """G2 载入屏（LoadScreen 官方语义）：任务确认 → 战场载入前 ≥1.2s 进度步进；
     任意键/点击可跳过。独立事件循环（_show_settlement 先例——存量路由零扰动）。
+    C1 位图化：layout/bar = 官方 mcl_loadingscreen.fit 件（asset_pack 注入，
+    任一缺失 → 程序化回退）；画布 800×600 居中偏移（240,60）。
     返回 False = QUIT（调用方收口退出）。"""
     state = LoadScreenState(title, duration_s)
+    offset = SHELL_OFFSET if layout is not None and bar is not None else (0, 0)
     while not state.done:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -1567,7 +1573,7 @@ def _run_load_screen(
             if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
                 state.skip()  # 可跳过（官方载入等待的用户主动语义）
         state.update(1 / 60)
-        draw_load_screen(screen, state)
+        draw_load_screen(screen, state, layout, bar, offset)
         pygame.display.flip()
         clock.tick(60)
     return True
@@ -1971,7 +1977,11 @@ def main(argv: Sequence[str] = ()) -> int:
             roster_ids = " ".join(m.id for m in state.roster) or "无"
             print(f"== 任务开始 {mission.mission_id}: {mission.title}（名册 {roster_ids}）==")
             if not args.demo and not _run_load_screen(  # G2 载入屏：任务确认 → 战场载入前（官方 LoadScreen 语义）
-                screen, clock, f"{mission.mission_id} {mission.title}"
+                screen,
+                clock,
+                f"{mission.mission_id} {mission.title}",
+                layout=asset_pack.loading_screen_layout if asset_pack is not None else None,  # C1 位图化（缺 → 回退）
+                bar=asset_pack.loading_bar if asset_pack is not None else None,
             ):
                 return 0
             battle = chain.start_mission(state)
