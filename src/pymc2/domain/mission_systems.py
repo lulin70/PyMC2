@@ -37,6 +37,9 @@ LIGHTENING_CHECK_S = 1.0
 LIGHTENING_FLASH_CHANCE = 0.5
 LIGHTENING_LEVEL_MIN = 64.0  # weather.cpp:291 lighteningLevel = 64.0 + RandomNumber(192)
 LIGHTENING_LEVEL_SPAN = 192.0
+# 电平硬上限 255：官方 RandomNumber(192) 是整数 0..191（64+191=255）——Python
+# uniform/浮点递增路径一律钳到 255（CI Python 3.12 浮点顺序曾让 flicker 升至 255.32）。
+LIGHTENING_LEVEL_MAX = LIGHTENING_LEVEL_MIN + LIGHTENING_LEVEL_SPAN - 1.0
 LIGHTENING_FALLOFF_PER_S = 60.0  # flicker 衰减（weather.cpp:323-336 同构）
 MINE_DAMAGE = 20.0  # 触雷伤害（同构近似：官方 mine 伤害随 objtype，未逆明留痕）
 ARTILLERY_SHELL_DAMAGE = 15.0  # 单发炮击伤害（同构近似留痕）
@@ -235,12 +238,15 @@ class MissionSystems:
         self.lightening_check_s -= dt
         if self.lightening_check_s <= 0.0:
             if random.random() < LIGHTENING_FLASH_CHANCE:
-                self.lightening_level = LIGHTENING_LEVEL_MIN + random.uniform(0.0, LIGHTENING_LEVEL_SPAN)
+                self.lightening_level = min(
+                    LIGHTENING_LEVEL_MAX,
+                    LIGHTENING_LEVEL_MIN + random.uniform(0.0, LIGHTENING_LEVEL_SPAN),
+                )
             self.lightening_check_s = LIGHTENING_CHECK_S
         if self.lightening_level > 0.0:
             if self.lightening_level > 192.0 and random.random() < 0.5:  # 官方 flicker 升/降骰
                 self.lightening_level = min(
-                    LIGHTENING_LEVEL_MIN + LIGHTENING_LEVEL_SPAN,
+                    LIGHTENING_LEVEL_MAX,
                     self.lightening_level + LIGHTENING_FALLOFF_PER_S * 0.33 * dt,
                 )
             else:
