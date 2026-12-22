@@ -91,7 +91,8 @@ def test_official_refit_shell_journey() -> None:
         assert action == "hire"
     assert state.requisition_points == 100 - 40 * 2 and len(shell.hired) == 2 and len(state.roster) == 2
 
-    # 购买 → 驾驶员：RP 不足 ENTER 推进；绘制 → 截图；ENTER 完成
+    # 购买 → 驾驶员：RP 不足 ENTER 推进；绘制 → 截图；PLAY 角收口
+    # （B5 语义：驾驶员阶段 ENTER/点击 = 行交互指派·撤编，推进走 PLAY 角）
     shell.handle_refit_event(state, refit, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN), rects_by_stage[1])
     assert shell.stage == 2
     _draw_backdrop(
@@ -100,7 +101,10 @@ def test_official_refit_shell_journey() -> None:
     pygame.image.save(screen, f"{SHOT_DIR}/v5c_pilot_ready_official.png")
     assert (
         shell.handle_refit_event(
-            state, refit, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN), rects_by_stage[2]
+            state,
+            refit,
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=rects_by_stage[2]["play"].center, button=1),
+            rects_by_stage[2],
         )
         == "done"
     )

@@ -191,3 +191,17 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   文案（购买屏「C-Bills 不足（需 40）」可推进不阻塞）；单账本全链审计测试
   （打捞+奖励入账 → 修理/购买消费/余额不足三端口径拒绝零副作用 + 展示行
   RP 命名清零断言）；既有 U22 展示单点钉 + 全量回归确认。
+* 2026-12-22 B5 收口：G10 驾驶员雇佣市场（池指派）落地——官方直源
+  （PilotReadyScreen.cpp:22-24 PR_MSG_ADD=62/REMOVE=63 + :546-551
+  addSelectedPilot/removeSelectedPilot 指派/撤编免费 + :285 LogisticsData::
+  newPilotsAvailable 战后池补充 + mcl_gn_deploymentteams.fit 图标/
+  mcl_pr_availablepilotentry.fit 条目框）；CampaignState 扩 pilot_pool
+  （{"name","rank"} 条目，旧档缺键零迁移）；RefitService 扩
+  replenish_pilots（战后 +1 程序化呼号轮转/军衔 rookie-veteran 档）+
+  assign_pilot_from_pool（弹池指派，被替换驾驶员回池——人员不丢失）+
+  unassign_pilot（撤编回池）；整备壳驾驶员阶段交互化（_pilot_stage_rows
+  候选/在册行 + 行光标 ↑↓/点击 + ENTER 指派·撤编 + PLAY 收口原语义；
+  MCL_PR_Layout 底图沿用 + 行高亮）；指派目标 MVP = 首台存活名册机甲
+  （官方图标选中语义留后续）；无池无册 → 通用推进原语义（回退红线）；
+  e2e uat_b5 双截图目检通过（官方撤编态：候选 Falcon/old-hand/Havoc +
+  官方驾驶员头像件 + 在册 px-01 空驾 + 跳过/完成钮；程序化回退面板）。

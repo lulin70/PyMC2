@@ -145,15 +145,43 @@ def _draw_backdrop(
     _blit_label(screen, layout, offset, PLAY_DEST, play_label, _TITLE)
 
 
+# B5 驾驶员阶段行几何（_draw_backdrop 行原点/步距直通——点击命中同源）；
+# SHELL_OFFSET = run_refit_shell 画布居中常量（行命中与绘制同源）。
+PILOT_ROW_ORIGIN = (60, 96)
+PILOT_ROW_STEP = 24
+PILOT_ROW_MAX = 14
+SHELL_OFFSET = (240, 60)
+
+
+def _pilot_stage_rows(state: CampaignState) -> tuple[list[str], list[tuple[str, int | str]]]:
+    """驾驶员阶段行与动作表：池行（assign, 池下标）→ 名册行（unassign, 机甲 id）。
+
+    官方 PilotReadyScreen 语义直源：候选驾驶员 ENTER/点击 = PR_MSG_ADD 指派；
+    在册驾驶员 ENTER/点击 = PR_MSG_REMOVE 撤编回池（人员不丢失）。"""
+    rows: list[str] = []
+    actions: list[tuple[str, int | str]] = []
+    for index, entry in enumerate(state.pilot_pool):
+        rows.append(f"[候选] {entry.get('name', '?')}  R{entry.get('rank', 0)}  → ENTER/点击 指派")
+        actions.append(("assign", index))
+    for mech in state.roster:
+        pilot = getattr(mech, "pilot", None)
+        label = "——（无驾驶员）" if pilot is None else f"{pilot.name}  K{pilot.kills}"
+        rows.append(f"[在册] {mech.id}  {label}  → ENTER/点击 撤编回池")
+        actions.append(("unassign", mech.id))
+    return rows[:PILOT_ROW_MAX], actions[:PILOT_ROW_MAX]
+
+
 class RefitShellState:
     """整备壳状态机（可测单点）：stage 0=机库 1=购买 2=驾驶员；hired=已购入机甲 id。
 
     handle_refit_event 返回动作哨兵：'quit'（QUIT）/'skip'（BACK/ESC 快进）/
-    'hire'（购入一台）/None/'done'（三屏走完）。"""
+    'hire'（购入一台）/'assign'（池→机甲指派）/'unassign'（撤编回池）/'move'
+    （驾驶员行光标）/None/''/'done'（三屏走完）。"""
 
     def __init__(self) -> None:
         self.stage = 0
         self.hired: list[str] = []
+        self.selected_row = 0  # B5：驾驶员阶段行光标（↑↓/点击同源）
 
     def handle_refit_event(
         self,
@@ -194,6 +222,10 @@ class RefitShellState:
             if hired_mech is not None:
                 self.hired.append(hired_mech.id)
             return "hire"
+        if self.stage == 2:
+            action = self._handle_pilot_stage(state, refit, event)
+            if action is not None:
+                return action  # 驾驶员阶段行交互（assign/unassign/move）——不推进屏
         enter = event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)
         if enter or clicked_play:
             if self.stage == 1 and afford and enter and not clicked_play:
@@ -205,6 +237,50 @@ class RefitShellState:
             if self.stage > 2:
                 return "done"
         return ""
+
+    def _handle_pilot_stage(self, state: CampaignState, refit: RefitService, event: pygame.event.Event) -> str | None:
+        """B5 驾驶员阶段行交互（官方 PR_MSG_ADD/REMOVE 直源语义）：↑↓ 选行、
+        ENTER/点击池行 = 指派（目标 = 选中名册行，无选中 → 首台）、名册行 = 撤编
+        回池。返回 None = 未消费（交回通用推进：PLAY/ENTER 无行时推进）。"""
+        rows, actions = _pilot_stage_rows(state)
+        if not actions:
+            return None  # 池空且名册空 → 通用推进（原语义）
+        self.selected_row = min(self.selected_row, len(rows) - 1)
+        if event.type == pygame.KEYDOWN:
+            if event.key in (pygame.K_UP, pygame.K_w):
+                self.selected_row = (self.selected_row - 1) % len(rows)
+                return "move"
+            if event.key in (pygame.K_DOWN, pygame.K_s):
+                self.selected_row = (self.selected_row + 1) % len(rows)
+                return "move"
+        clicked_row: int | None = None
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            ox, oy = SHELL_OFFSET
+            for index in range(len(rows)):
+                row_rect = pygame.Rect(
+                    ox + PILOT_ROW_ORIGIN[0],
+                    oy + PILOT_ROW_ORIGIN[1] + index * PILOT_ROW_STEP,
+                    520,
+                    PILOT_ROW_STEP,
+                )
+                if row_rect.collidepoint(event.pos):
+                    clicked_row = index
+                    break
+            if clicked_row is None:
+                return None  # 点击未命中行（角按钮等）→ 交回通用处理（PLAY 推进）
+        elif not (event.type == pygame.KEYDOWN and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER)):
+            return None  # 非行交互事件（QUIT 交回通用处理）
+        index = clicked_row if clicked_row is not None else self.selected_row
+        if index >= len(actions):
+            return None
+        kind, target = actions[index]
+        self.selected_row = index
+        if kind == "assign":
+            pool_index = int(target)
+            roster_ids = [mech.id for mech in state.roster if mech.alive]
+            target_id = roster_ids[0] if roster_ids else ""  # 官方图标选中语义 MVP：首台存活名册机甲
+            return "assign" if target_id and refit.assign_pilot_from_pool(state, pool_index, target_id) else None
+        return "unassign" if refit.unassign_pilot(state, str(target)) else None
 
 
 def run_refit_shell(
@@ -220,7 +296,7 @@ def run_refit_shell(
     layouts = (mech_bay, purchase, pilot_ready) 全非 None（调用方守卫）；
     返回 False = QUIT（战役循环收口）。修理已在调用方自动执行（summary_lines
     入机库屏）；购买交互（refit.hire 复用——RP≥40 每次一台，屏内刷新）。"""
-    offset = (240, 60)  # 官方 800×600 画布 → 1280×720 窗口居中
+    offset = SHELL_OFFSET  # 官方 800×600 画布 → 1280×720 窗口居中（B5 行命中同源）
     bay, purchase, pilot = layouts
     shell = RefitShellState()
     rects_by_stage = [corner_rects(bay, offset), corner_rects(purchase, offset), corner_rects(pilot, offset)]
@@ -258,16 +334,17 @@ def run_refit_shell(
                 accent_row=0 if afford else -1,
             )
         else:
+            pilot_rows, _pilot_actions = _pilot_stage_rows(state)
             _draw_backdrop(
                 screen,
                 pilot,
                 offset,
                 PLAY_LABELS["pilot"],
                 "PILOTS — 驾驶员",
-                "驾驶员 / 军衔 / 击杀 / 指派",
-                _pilot_rows(state),
-                "ENTER/完成 → 下一任务",
-                accent_row=-1,
+                "候选驾驶员（指派）/ 名册（撤编回池）",
+                pilot_rows,
+                f"{C_BILLS} {state.requisition_points}   ENTER/点击=指派·撤编  ESC/完成 → 下一任务",
+                accent_row=shell.selected_row if pilot_rows else -1,
             )
 
     while True:

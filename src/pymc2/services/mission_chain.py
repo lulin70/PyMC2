@@ -242,6 +242,8 @@ class MissionChain:
                 verdict = advance_after_complete(self.tree, state.group_index, state.completed_missions)
                 state.group_index = verdict.group_index
                 state.mission_index = verdict.mission_index
+            # B5 战后驾驶员池补充（官方 newPilotsAvailable 语义——程序化呼号轮转）
+            self._refit.replenish_pilots(state, 1)
         return MissionResult(
             mission_id=mission.mission_id,
             victory=victory,

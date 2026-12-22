@@ -32,6 +32,12 @@ HIRE_COST_RP = 40
 HIRE_HULL = 100
 ROSTER_UNIT_PREFIX = "px-"
 
+# B5 驾驶员池：官方 LogisticsData 语义（PR_MSG_ADD/REMOVE 指派/撤编免费 +
+# 战后 newPilotsAvailable 补充——PilotReadyScreen.cpp:22-24/:546-551/:285 直源）。
+# 程序化呼号/军衔表（官方 MCL_PR_{Name}.tga 头像按名直读留后续波）。
+PILOT_POOL_CALLSIGNS: tuple[str, ...] = ("Havoc", "Falcon", "Vulture", "Zeus", "Rook", "Tusk", "Drake", "Lynx")
+PILOT_POOL_MAX_RANK = 2  # 池补充军衔上限（rookie/veteran 档——官方新兵口径）
+
 # 库存物品 → 武器规格目录（D7）：物品名 = 掉落武器名（loot_service 口径）；
 # 已知名对齐 campaign_state 起始口径，未知名回退 Mech 缺省 standard 同参。
 _INVENTORY_WEAPON_SPECS: dict[str, tuple[int, float, float]] = {
@@ -87,6 +93,52 @@ class RefitService:
         )
         state.roster.append(mech)
         return mech
+
+    # ------------------------------------------------------------------ B5 驾驶员池
+
+    def replenish_pilots(self, state: CampaignState, count: int = 1) -> list[dict]:
+        """战后驾驶员池补充（官方 newPilotsAvailable 直源语义）：程序化呼号
+        循环 + 军衔循环（rookie/veteran 档），返回本次补充条目。"""
+        replenished: list[dict] = []
+        for _ in range(count):
+            name = PILOT_POOL_CALLSIGNS[self._pool_turn(state) % len(PILOT_POOL_CALLSIGNS)]
+            entry = {"name": name, "rank": (len(state.pilot_pool) + len(replenished)) % (PILOT_POOL_MAX_RANK + 1)}
+            state.pilot_pool.append(entry)
+            replenished.append(entry)
+        return replenished
+
+    @staticmethod
+    def _pool_turn(state: CampaignState) -> int:
+        """呼号轮转游标：池历史长度 + 名册占用同名数（保证同名不重复在册）。"""
+        used = sum(1 for mech in state.roster if mech.pilot is not None and mech.pilot.name in PILOT_POOL_CALLSIGNS)
+        return len(state.pilot_pool) + used
+
+    def assign_pilot_from_pool(self, state: CampaignState, pool_index: int, mech_id: str) -> bool:
+        """池 → 名册指派（官方 PR_MSG_ADD 直源语义）：弹池条目构造 Pilot 绑定
+        名册机甲；被替换驾驶员回池（REMOVE 对偶语义保人员不丢失）。
+
+        池越界 / 机甲未知 / 阵亡目标 → False 零副作用。"""
+        if not 0 <= pool_index < len(state.pilot_pool):
+            return False
+        mech = next((m for m in state.roster if m.id == mech_id), None)
+        if mech is None or not mech.alive:
+            return False
+        entry = state.pilot_pool.pop(pool_index)
+        pilot = Pilot(str(entry["name"]), rank=int(entry.get("rank", 0)))
+        if mech.pilot is not None:
+            state.pilot_pool.append({"name": mech.pilot.name, "rank": max(iter(mech.pilot.ranks.values()), default=0)})
+        mech.pilot = pilot
+        return True
+
+    def unassign_pilot(self, state: CampaignState, mech_id: str) -> bool:
+        """名册 → 池撤编（官方 PR_MSG_REMOVE 直源语义）：驾驶员回池、机甲空驾。
+        机甲未知 / 无驾驶员 → False 零副作用。"""
+        mech = next((m for m in state.roster if m.id == mech_id), None)
+        if mech is None or mech.pilot is None:
+            return False
+        state.pilot_pool.append({"name": mech.pilot.name, "rank": max(iter(mech.pilot.ranks.values()), default=0)})
+        mech.pilot = None
+        return True
 
     def install_item(self, state: CampaignState, mech_id: str, item_id: str) -> bool:
         """库存消费（D7）：名册机甲加装库存装备——同件存在则扣一件并挂载，不存在拒绝。

@@ -289,6 +289,9 @@ class CampaignState:
     恒 0）；completed_missions = 已完成任务 FileName 集合（官方 per-mission
     completed 标志持久化，进组规则可全推导）；树模式下 mission_index 语义 =
     组内任务下标。序列化缺键默认（旧档零迁移）。
+    B5 扩展：pilot_pool = 可用驾驶员池（官方 LogisticsData 语义：PR_MSG_ADD/
+    REMOVE 指派/撤编 + 战后 newPilotsAvailable 补充；条目 {"name": str,
+    "rank": int}）。序列化缺键默认（旧档零迁移）。
     """
 
     campaign_id: str
@@ -299,9 +302,10 @@ class CampaignState:
     inventory: list[str] = field(default_factory=list)
     group_index: int = 0
     completed_missions: list[str] = field(default_factory=list)
+    pilot_pool: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
-        """战役存档快照（名册逐台序列化 + ABL 脚本全局 + 战利品库存 + 组指针）。"""
+        """战役存档快照（名册逐台序列化 + ABL 脚本全局 + 战利品库存 + 组指针 + 驾驶员池）。"""
         return {
             "campaign_id": self.campaign_id,
             "mission_index": self.mission_index,
@@ -311,12 +315,13 @@ class CampaignState:
             "inventory": list(self.inventory),
             "group_index": self.group_index,
             "completed_missions": list(self.completed_missions),
+            "pilot_pool": [dict(entry) for entry in self.pilot_pool],
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> CampaignState:
-        """从存档重建战役状态（mission_globals/inventory/group_index/completed
-        缺键 → 缺省，旧档兼容零破坏）。"""
+        """从存档重建战役状态（mission_globals/inventory/group_index/completed/
+        pilot_pool 缺键 → 缺省，旧档兼容零破坏）。"""
         return cls(
             campaign_id=str(data["campaign_id"]),
             mission_index=int(data["mission_index"]),
@@ -326,6 +331,7 @@ class CampaignState:
             inventory=[str(item) for item in data.get("inventory", ())],
             group_index=int(data.get("group_index", 0)),
             completed_missions=[str(item) for item in data.get("completed_missions", ())],
+            pilot_pool=[dict(entry) for entry in data.get("pilot_pool", ())],
         )
 
 
