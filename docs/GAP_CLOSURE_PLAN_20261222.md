@@ -182,3 +182,12 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   PlaySalvage=False 官方门控跳过；demo/无资产/战败自动全收回退红线）；
   e2e uat_b3 双截图目检通过（官方勾选态：残骸甲 [x] +29 / C-Bills 129(+29)
   / 完成钮显形 / 程序化面板）。
+* 2026-12-22 B4 收口：G9 C-Bills 单货币化审计落地——官方直源（LogisticsData.cpp
+  单账本 CBills：:1328 任务奖励 addCBills(ResourcePoints) / :457-462
+  purchaseMech 余额门槛 / :503 sellMech 入账 / NOT_ENOUGH_RESOURCE_POINTS
+  拒绝反馈）；PyMC2 口径审计：存储键 requisition_points 单账本（旧档零迁移）
+  已是官方单货币语义——本波收口三消费端展示层 RP→C_BILLS 单点（整备壳机库
+  修理行/购买行/页脚 + main 整备 print + renderer3d 3D HUD）+ 官方拒绝反馈
+  文案（购买屏「C-Bills 不足（需 40）」可推进不阻塞）；单账本全链审计测试
+  （打捞+奖励入账 → 修理/购买消费/余额不足三端口径拒绝零副作用 + 展示行
+  RP 命名清零断言）；既有 U22 展示单点钉 + 全量回归确认。

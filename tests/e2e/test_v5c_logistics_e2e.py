@@ -79,7 +79,7 @@ def test_official_refit_shell_journey() -> None:
         "下一步",
         "PURCHASE — 购买",
         "可用行动",
-        ["购入新机甲  -40 RP（点击/ENTER）"],
+        ["购入新机甲  -40 C-Bills（点击/ENTER）"],
         "RP 100",
         accent_row=0,
     )

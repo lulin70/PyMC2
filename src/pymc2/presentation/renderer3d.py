@@ -715,7 +715,9 @@ class Renderer3D:
             hint = f"{hint} {self._time_scale:g}x"
         self._draw_text(overlay, hint, (8, 8))
         if requisition_points is not None:
-            self._draw_text(overlay, f"RP: {requisition_points}", (self.size[0] - 120, 8))
+            from pymc2.services.campaign_state import C_BILLS
+
+            self._draw_text(overlay, f"{C_BILLS}: {requisition_points}", (self.size[0] - 150, 8))
         if show_hints:
             self._draw_text(
                 overlay, "SHIFT+ARROWS rotate/tilt  WHEEL zoom  RIGHT-DRAG rotate", (8, self.size[1] - _HUD_BAR_H + 8)

@@ -1669,7 +1669,7 @@ def _run_refit_phase(
     for mech in list(state.roster):
         cost = refit.repair_cost(mech)
         if cost > 0 and refit.repair(state, mech.id):
-            line = f"修复 {mech.id}（-{cost} RP → 结余 {state.requisition_points}）"
+            line = f"修复 {mech.id}（-{cost} {C_BILLS} → 结余 {state.requisition_points}）"
             print(f"   {line}")
             summary.append(line)
     if shell is not None:
@@ -1680,7 +1680,7 @@ def _run_refit_phase(
             return run_refit_shell(screen, clock, state, refit, summary, layouts)
     hired = refit.hire(state)
     if hired is not None:
-        print(f"   新购 {hired.id}（-{HIRE_COST_RP} RP → 结余 {state.requisition_points}）")
+        print(f"   新购 {hired.id}（-{HIRE_COST_RP} {C_BILLS} → 结余 {state.requisition_points}）")
     return True
 
 

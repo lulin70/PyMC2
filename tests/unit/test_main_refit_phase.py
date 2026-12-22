@@ -54,8 +54,8 @@ class TestRunRefitPhase:
         _run_refit_phase(state, RefitService())
         out = capsys.readouterr().out
         assert "== 整备 ==" in out
-        assert "修复 px-01（-15 RP → 结余 85）" in out
-        assert "新购 px-03（-40 RP → 结余 45）" in out
+        assert "修复 px-01（-15 C-Bills → 结余 85）" in out  # B4：展示层 C_BILLS 单点
+        assert "新购 px-03（-40 C-Bills → 结余 45）" in out
         assert state.roster[0].hull == state.roster[0].max_hull
         assert [m.id for m in state.roster] == ["px-01", "px-02", "px-03"]
         assert state.requisition_points == 45

@@ -20,7 +20,7 @@ from __future__ import annotations
 import pygame
 
 from pymc2.presentation.fonts import load_ui_font
-from pymc2.services.campaign_state import CampaignState
+from pymc2.services.campaign_state import C_BILLS, CampaignState
 from pymc2.services.refit_service import HIRE_COST_RP, RefitService
 
 # 官方画布几何（三屏一致）：800×600 + 标准角按钮（dest 直源）。
@@ -95,7 +95,9 @@ def _roster_rows(state: CampaignState, refit: RefitService) -> list[str]:
     rows = []
     for mech in state.roster:
         cost = refit.repair_cost(mech)
-        rows.append(f"{mech.id}  HULL {mech.hull_ratio * 100:.0f}%  " + ("满甲" if cost <= 0 else f"修理 -{cost} RP"))
+        rows.append(
+            f"{mech.id}  HULL {mech.hull_ratio * 100:.0f}%  " + ("满甲" if cost <= 0 else f"修理 -{cost} {C_BILLS}")
+        )
     return rows
 
 
@@ -233,11 +235,16 @@ def run_refit_shell(
                 "MECH BAY — 机库",
                 "单位 / 装甲 / 修理",
                 summary_lines + _roster_rows(state, refit),
-                f"RP {state.requisition_points}   ENTER/继续 → 购买   ESC/跳过整备",
+                f"{C_BILLS} {state.requisition_points}   ENTER/继续 → 购买   ESC/跳过整备",
             )
         elif shell.stage == 1:
             afford = state.requisition_points >= HIRE_COST_RP
-            rows = [f"购入新机甲  -{HIRE_COST_RP} RP（点击/ENTER）" if afford else f"RP 不足（需 {HIRE_COST_RP}）"]
+            # B4 官方 NOT_ENOUGH_RESOURCE_POINTS 语义：余额不足显示拒绝反馈（可推进不阻塞）。
+            rows = [
+                f"购入新机甲  -{HIRE_COST_RP} {C_BILLS}（点击/ENTER）"
+                if afford
+                else f"{C_BILLS} 不足（需 {HIRE_COST_RP}）"
+            ]
             rows += [f"  + {mech_id}" for mech_id in shell.hired] or ["  （尚未购入）"]
             _draw_backdrop(
                 screen,
@@ -247,7 +254,7 @@ def run_refit_shell(
                 "PURCHASE — 购买",
                 "可用行动",
                 rows,
-                f"RP {state.requisition_points}   ENTER=购入   ESC/下一步",
+                f"{C_BILLS} {state.requisition_points}   ENTER=购入   ESC/下一步",
                 accent_row=0 if afford else -1,
             )
         else:
