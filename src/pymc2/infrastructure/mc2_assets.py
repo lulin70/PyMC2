@@ -74,6 +74,7 @@ from pymc2.infrastructure.mesh_render import (
 )
 
 if TYPE_CHECKING:
+    from pymc2.infrastructure.campaign_fit import CampaignDef
     from pymc2.infrastructure.mission_pak import MissionTerrain
 
 # 扫描目录（相对 Data/）：256 精灵优先于 128（同 stem 保留先命中者），Art 立绘兜底；
@@ -200,8 +201,10 @@ MECH_BAY_FIT_RELPATH = Path("Art/MCL_MB_Layout.fit")
 PILOT_READY_FIT_RELPATH = Path("Art/MCL_PR_Layout.fit")
 PURCHASE_FIT_RELPATH = Path("Art/mcl_m$.fit")
 _FIT_UNPARSED = object()  # fit 布局缓存哨兵（None=已解析但零结果）
+# fit 键值统一类型（B1：b 布尔前缀入档——bool 运行时是 int 子类，值面兼容 l/f/st）。
+FitValue = int | float | str
 _BUTTON_SECTION_RE = re.compile(r"^\[(\w+)\]")
-_BUTTON_ENTRY_RE = re.compile(r"^(?:l|f|st)\s+(\w+)\s*=\s*(.*)$")
+_BUTTON_ENTRY_RE = re.compile(r"^(l|f|st|b)\s+(\w+)\s*=\s*(.*)$")
 _BUTTON_STATIC_PREFIX = "Static"
 _BUTTON_PREFIX = "Button"  # H1 命令按钮段（官方 Button0..N——UNormal UV 正常态直绘）
 _TAB_RECT_PREFIX = "TabRect"  # H1 三页签高亮区（官方 TabRect0..2 直源——H5 页签消费）
@@ -317,7 +320,7 @@ class AnimClip:
         return (float(first.pos_x), float(first.pos_y))
 
 
-def parse_anim_section(section: dict[str, int | float | str]) -> AnimClip | None:
+def parse_anim_section(section: dict[str, FitValue]) -> AnimClip | None:
     """动画段（[InAnim]/[OutAnim] 等）→ AnimClip；零/负帧数 → None（aanim.cpp 直源）。
 
     帧数键 ``AnimationTimeStamps``（别名 ``NumTimeStamps``，aanim.cpp:71-78 两形态）；
@@ -352,16 +355,17 @@ def parse_anim_section(section: dict[str, int | float | str]) -> AnimClip | None
     return AnimClip(keyframes=tuple(keyframes))
 
 
-def parse_fit_sections(text: str) -> dict[str, dict[str, int | float | str]]:
-    """FITini 文本 → 扁平段字典（段名 → 键值表）；取面板/动画消费的 l/f/st 三类字段。
+def parse_fit_sections(text: str) -> dict[str, dict[str, FitValue]]:
+    """FITini 文本 → 扁平段字典（段名 → 键值表）；取面板/动画/战役树消费的
+    l/f/st/b 四类字段。
 
     ``//`` 注释剥离、空行跳过；值尽量转 int（含 0x 十六进制），再试 float（A4
     InAnim/OutAnim 的 ``f Time0 = 0.3`` 时间戳），失败保留去引号字符串；b 布尔
-    前缀行忽略（AnimationLoops 官方缺省 False——mcl_mm.fit 实测无此键）。
-    任何输入都不抛错（坏行逐条跳过）。
+    前缀行转 bool（TRUE/FALSE/1/0——B1 campaign.fit 的 Mandatory/Play* 开关，
+    LogisticsMissionInfo.cpp:220-250 直源）。任何输入都不抛错（坏行逐条跳过）。
     """
-    sections: dict[str, dict[str, int | float | str]] = {}
-    current: dict[str, int | float | str] | None = None
+    sections: dict[str, dict[str, FitValue]] = {}
+    current: dict[str, FitValue] | None = None
     for raw_line in text.splitlines():
         line = raw_line.split("//", 1)[0].strip()
         if not line:
@@ -376,27 +380,28 @@ def parse_fit_sections(text: str) -> dict[str, dict[str, int | float | str]]:
         entry_match = _BUTTON_ENTRY_RE.match(line)
         if entry_match is None:
             continue
-        key, raw_value = entry_match.group(1), entry_match.group(2).strip()
-        try:
-            current[key] = int(raw_value, 0)
-        except ValueError:
+        kind, key, raw_value = entry_match.group(1), entry_match.group(2), entry_match.group(3).strip()
+        if kind == "b":
+            current[key] = raw_value.strip('"').upper() in ("TRUE", "1")
+        else:
             try:
-                current[key] = float(raw_value)
+                current[key] = int(raw_value, 0)
             except ValueError:
-                current[key] = raw_value.strip('"')
+                try:
+                    current[key] = float(raw_value)
+                except ValueError:
+                    current[key] = raw_value.strip('"')
     return sections
 
 
-def _static_sections(sections: dict[str, dict[str, int | float | str]]) -> list[dict[str, int | float | str]]:
+def _static_sections(sections: dict[str, dict[str, FitValue]]) -> list[dict[str, FitValue]]:
     """按 Static0..N 连续编号收集静态部件段（官方布局编号无空洞，遇缺即止）。"""
     return _numbered_sections(sections, _BUTTON_STATIC_PREFIX)
 
 
-def _numbered_sections(
-    sections: dict[str, dict[str, int | float | str]], prefix: str
-) -> list[dict[str, int | float | str]]:
+def _numbered_sections(sections: dict[str, dict[str, FitValue]], prefix: str) -> list[dict[str, FitValue]]:
     """按 {prefix}0..N 连续编号收集段（官方布局编号无空洞，遇缺即止）。"""
-    result: list[dict[str, int | float | str]] = []
+    result: list[dict[str, FitValue]] = []
     index = 0
     while True:
         section = sections.get(f"{prefix}{index}")
@@ -406,7 +411,7 @@ def _numbered_sections(
         index += 1
 
 
-def _section_pos(section: dict[str, int | float | str], x_key: str, y_key: str) -> tuple[int, int] | None:
+def _section_pos(section: dict[str, FitValue], x_key: str, y_key: str) -> tuple[int, int] | None:
     """段内两个坐标键 → 整数二元组；缺任一键返回 None。"""
     x_value, y_value = section.get(x_key), section.get(y_key)
     if isinstance(x_value, int) and isinstance(y_value, int):
@@ -415,7 +420,7 @@ def _section_pos(section: dict[str, int | float | str], x_key: str, y_key: str) 
 
 
 def _piece_from_section(
-    section: dict[str, int | float | str],
+    section: dict[str, FitValue],
     sheets: dict[str, pygame.Surface],
     name: str,
 ) -> PanelPiece | None:
@@ -445,7 +450,7 @@ def _piece_from_section(
 
 
 def _build_button_layout(
-    sections: dict[str, dict[str, int | float | str]],
+    sections: dict[str, dict[str, FitValue]],
     sheets: dict[str, pygame.Surface],
     static_prefix: str = _BUTTON_STATIC_PREFIX,
     button_prefix: str | None = _BUTTON_PREFIX,
@@ -698,6 +703,8 @@ class MC2AssetPack:
         self._blip_loaded = False
         # A4 屏切换过渡：mcl_mm.fit [InAnim]/[OutAnim] 剪辑缓存（_FIT_UNPARSED 哨兵）。
         self._screen_transitions: tuple[AnimClip | None, AnimClip | None] | None | object = _FIT_UNPARSED
+        # B1 官方战役树：Data/Campaign/campaign.fit 解析缓存（_FIT_UNPARSED 哨兵）。
+        self._campaign_tree: CampaignDef | None | object = _FIT_UNPARSED
         # W1 任务 1：pak texture_id → Textures/64/*.tga 路径索引（triple fallback）
         self._texture_index: dict[int, Path] = {}
         self._undefined_tga_path: Path | None = None  # undefined.tga fallback sprite
@@ -1479,6 +1486,19 @@ class MC2AssetPack:
             if in_anim is not None or out_anim is not None:
                 self._screen_transitions = (in_anim, out_anim)
         return self._screen_transitions
+
+    @property
+    def campaign_tree(self) -> CampaignDef | None:
+        """Data/Campaign/campaign.fit 官方战役树解析（lazy 缓存，B1）。
+
+        LogisticsMissionInfo.cpp:77-261 init 直源（缺省链与进组规则见
+        campaign_fit 模块注）。缺失/解析失败 → None（战役回退 demo 单指针）。
+        缓存哨兵 _FIT_UNPARSED 区分「已解析为 None」与「未解析」。"""
+        if self._campaign_tree is _FIT_UNPARSED:
+            from pymc2.infrastructure.campaign_fit import load_campaign_tree
+
+            self._campaign_tree = load_campaign_tree(self)
+        return self._campaign_tree  # type: ignore[return-value]
 
     @property
     def briefing_layout(self) -> ButtonLayout | None:

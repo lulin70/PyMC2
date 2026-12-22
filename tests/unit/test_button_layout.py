@@ -401,9 +401,11 @@ class TestParseFitSections:
         assert sections["Static0"]["XLocation"] == 331  # 顶边框左段（官方表同位）
         assert sections["Static0"]["FileName"] == "MCUI_TestA"  # 引号剥离
 
-    def test_comments_and_non_l_st_lines_ignored(self) -> None:
+    def test_comments_and_stray_lines_ignored(self) -> None:
         text = "FITini\n[Sec] // comment\nl Color = 0xff000000 // hex\nb outline = FALSE\nstray line\n"
-        assert parse_fit_sections(text) == {"Sec": {"Color": 0xFF000000}}  # 十六进制 int、b 前缀/裸行忽略
+        assert parse_fit_sections(text) == {
+            "Sec": {"Color": 0xFF000000, "outline": False}
+        }  # 十六进制 int、b 布尔键直源解析（B1）、注释与裸行忽略
 
     def test_empty_and_garbage_input(self) -> None:
         assert parse_fit_sections("") == {}

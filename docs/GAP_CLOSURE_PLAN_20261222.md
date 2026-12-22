@@ -137,3 +137,18 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   sunset_factor 属性；trigger 动作 set_light；audio thunder 四档合成样本；
   renderer 天光层（夜色/红晕/雨暗官方式/雪花）；e2e uat_a5 三截图目检通过
   （雪关白点弱暗 / 雷暴白闪雨丝 / 黄昏红晕夜色）。
+* 2026-12-22 B1 收口：G6 campaign.fit 官方战役树解析器落地——官方直源
+  （LogisticsMissionInfo.cpp:77-261 init 缺省链：ABLScript="NONE"/OperationFile=
+  "mcl_cm_opplayer.fit"/PurchaseFile="purchase_All"/PlayLogistics·Salvage·
+  PilotPromotion·Purchasing=true/PlaySelection=false/Video 组级必有（:152 Assert）
+  + :785-868 setMissionComplete 官方进组规则（完成数≥NumberToComplete 且全
+  Mandatory 完成 → stage++，否则解 Hidden + VideoOverride 覆盖组视频）+
+  :263-340 readMissionInfo（DropWeightLimit 缺省 300、八 EnabledDefault、TextID
+  缺字符串表 → MissionName 回退 FileName 留痕））；campaign_fit.py 新增
+  CampaignDef/GroupDef/MissionDef/MissionSettingsInfo 冻结 dataclass +
+  parse_campaign_fit（缺段 continue 同官方）+ read_mission_settings +
+  load_campaign_tree；mc2_assets fit 解析器扩 b 布尔前缀（TRUE/1 → bool）+
+  FitValue 类型别名统一签名 + campaign_tree 缓存 property（TYPE_CHECKING+
+  延迟 import 防循环）；真资产实证：13 组/24 任务/CBills=80000/首关
+  play_logistics=False/四分支组 [5,7,8,10]（CHOICE_1..4）打印取证；无资产 →
+  campaign_tree None → demo 单指针原路径（逐字节回退红线）。
