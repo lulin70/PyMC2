@@ -113,3 +113,7 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   Hit/Fall/GetUp 轨迹选向映射（FallBackward/GetUpBack 随 hit_dir 接通）；
   2D 主战管线三态分支（轻击踉跄/击倒倒地/起身帧），无资产逐字节回退站姿；
   3D 管线程序化脉冲留痕不动；e2e uat_a3 四态截图目检通过。
+* 2026-12-22 A3 波 CI 修复：H6 闪电电平钳制上限 256→255——官方 RandomNumber(192)
+  是整数 0..191（64+191=255），flicker 升路径旧钳制 256 在 CI Python 3.12 浮点
+  顺序下越过断言面（255.32 实证）；LIGHTENING_LEVEL_MAX 统一钳制（61f7d1d，
+  CI run 50976827657 success）。
