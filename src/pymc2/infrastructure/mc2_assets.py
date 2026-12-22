@@ -200,6 +200,7 @@ MISSION_SELECT_FIT_RELPATH = Path("Art/MCL_CM_Layout.fit")
 MECH_BAY_FIT_RELPATH = Path("Art/MCL_MB_Layout.fit")
 PILOT_READY_FIT_RELPATH = Path("Art/MCL_PR_Layout.fit")
 PURCHASE_FIT_RELPATH = Path("Art/mcl_m$.fit")
+SALVAGE_FIT_RELPATH = Path("Art/MCUI_MR_Layout.fit")  # B3：结算/打捞屏（MissionResults.cpp:53-66 直源）
 _FIT_UNPARSED = object()  # fit 布局缓存哨兵（None=已解析但零结果）
 # fit 键值统一类型（B1：b 布尔前缀入档——bool 运行时是 int 子类，值面兼容 l/f/st）。
 FitValue = int | float | str
@@ -708,6 +709,8 @@ class MC2AssetPack:
         # B2 Operation 布局：Data/Art/*.fit stem（lowered）→ 文件名索引 + 任务显示名缓存。
         self._art_fit_index: dict[str, str] | None = None
         self._mission_title_cache: dict[str, str] = {}
+        # B3 打捞列表区缓存（_FIT_UNPARSED 哨兵区分「已解析为 None」与「未解析」）。
+        self._salvage_list_rect: pygame.Rect | None | object = _FIT_UNPARSED
         # W1 任务 1：pak texture_id → Textures/64/*.tga 路径索引（triple fallback）
         self._texture_index: dict[int, Path] = {}
         self._undefined_tga_path: Path | None = None  # undefined.tga fallback sprite
@@ -1587,6 +1590,39 @@ class MC2AssetPack:
 
         Static0..38 铺底 + Button0..4（BACK/PLAY 标准角）。缺失/零解析 → None。"""
         return self._fit_button_layout(PURCHASE_FIT_RELPATH)
+
+    @property
+    def salvage_layout(self) -> ButtonLayout | None:
+        """MCUI_MR_Layout.fit 官方打捞屏解析（lazy 缓存，B3）：MissionResults.cpp
+        :53-66 直源（SalvageMechScreen::init@SalvageMechArea.cpp:129 前缀族）。
+
+        SalvageAreaStatic0..31 铺底 + SalvageAreaButton0（DONE=101 @626,519）+
+        SalvageAreaCheckBoxButton（列表项勾选框）。缺失/零解析 → None。"""
+        return self._fit_button_layout(
+            SALVAGE_FIT_RELPATH, static_prefix="SalvageAreaStatic", button_prefix="SalvageAreaButton"
+        )
+
+    @property
+    def salvage_list_rect(self) -> pygame.Rect | None:
+        """SalvageAreaRect3 打捞列表区（lazy 缓存，B3）：SalvageMechArea.cpp:145-152
+        salvageListBox.init 直源（left/right/top/bottom 小写键实证）。
+
+        缺失/键不全 → None（回退程序化列表区）。"""
+        if self._salvage_list_rect is _FIT_UNPARSED:
+            rect: pygame.Rect | None = None
+            fit_path = self.root / "Data" / SALVAGE_FIT_RELPATH
+            if fit_path.is_file():
+                sections = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace"))
+                area = sections.get("SalvageAreaRect3")
+                if area is not None and {"left", "right", "top", "bottom"} <= area.keys():
+                    rect = pygame.Rect(
+                        int(area["left"]),
+                        int(area["top"]),
+                        int(area["right"]) - int(area["left"]),
+                        int(area["bottom"]) - int(area["top"]),
+                    )
+            self._salvage_list_rect = rect
+        return cast("pygame.Rect | None", self._salvage_list_rect)
 
     def _fit_button_layout(
         self,

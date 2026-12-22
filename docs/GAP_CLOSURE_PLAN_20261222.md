@@ -168,3 +168,17 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   战败重试不重进选择屏（failed_mission_id 指针）；e2e uat_b2 双截图目检通过
   （官方合成屏：行星标记 1/2/3 + 列表三线 / 程序化回退面板）；真资产实证：
   组 5（CHOICE_1）4 任务 NumberToComplete=2 初始 1 Hidden → 3 线可选。
+* 2026-12-22 B3 收口：G8 结算/打捞屏落地——官方直源（SalvageMechArea.cpp
+  :129-207 SalvageMechScreen::init（SalvageArea 前缀族 + Rect3 列表区
+  salvageListBox + CBills 读数差额跟踪）+ :217-235 handleMessage（按钮 101=
+  DONE → 下一屏）+ MissionResults.cpp:41-105 双屏门控（skipSalvageScreen →
+  SalvageMechScreen@MCUI_MR_Layout.fit、skipPilotReview 序贯））；salvage_
+  service.collect 扩 selected 勾选过滤（None=全收存量口径逐字节；空集=全弃）
+  + MissionChain.complete_mission salvage_selected 透传（D7 单一入口保持）；
+  salvage_screen.py 双路径（MCUI_MR_Layout 位图铺底 + Rect3 列表行勾选 +
+  CBills 读数 @Rect14 官方位（右移避图标件）+ SalvageAreaButton0「完成」叠加
+  / 程序化面板回退）；资格规则映射留痕（官方 disabled 未摧毁非 2 级移动 →
+  本引擎已摧毁敌方残骸）；main.py 胜利+资产+非重试 → 打捞屏接管（树模式任务
+  PlaySalvage=False 官方门控跳过；demo/无资产/战败自动全收回退红线）；
+  e2e uat_b3 双截图目检通过（官方勾选态：残骸甲 [x] +29 / C-Bills 129(+29)
+  / 完成钮显形 / 程序化面板）。

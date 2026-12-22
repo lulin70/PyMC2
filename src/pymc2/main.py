@@ -104,6 +104,7 @@ from pymc2.presentation.particles import FXDirector
 from pymc2.presentation.pilot_panel import PilotPanelState, draw_pilot_panel, handle_pilot_event
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, Renderer, plan_decorations
 from pymc2.presentation.renderer3d import Renderer3D
+from pymc2.presentation.salvage_screen import SALVAGE_CONFIRM, SalvageItem, SalvageMechState, draw_salvage_screen
 from pymc2.presentation.screen_transition import ScreenSwitch, ScreenTransition
 from pymc2.presentation.tactical_hud import bake_minimap
 from pymc2.services.ai_commander import AiCommander
@@ -113,7 +114,7 @@ from pymc2.services.mission_chain import MissionChain, MissionDef, MissionResult
 from pymc2.services.mission_pak_builder import MissionPakBuildError, build_battle_from_mission_pak
 from pymc2.services.order_dispatcher import OrderDispatcher
 from pymc2.services.refit_service import HIRE_COST_RP, RefitService, assign_pilot
-from pymc2.services.salvage_service import SALVAGE_BASE_RP
+from pymc2.services.salvage_service import SALVAGE_BASE_RP, SalvageService
 from pymc2.services.save_service import SaveError, SaveService
 from pymc2.services.sensor_service import DEFAULT_SENSOR_RADIUS_TILES
 
@@ -1620,6 +1621,40 @@ def _show_settlement(
         clock.tick(60)
 
 
+def _run_salvage_phase(
+    screen: pygame.Surface,
+    clock: pygame.time.Clock,
+    state: CampaignState,
+    battle: BattleService,
+    layout: ButtonLayout | None,  # B3：MCUI_MR_Layout 官方布局（None=程序化面板）
+    list_rect: pygame.Rect | None,  # B3：SalvageAreaRect3 官方列表区
+) -> set[str] | None:
+    """B3 打捞屏（SalvageMechScreen 官方语义）：勾选要打捞的残骸 → 勾选集合。
+
+    QUIT → None（调用方收口退出）；返回集合（可空）= 玩家选择（未勾选遗弃——
+    回收选择权真实语义，官方缺省全不勾直源）。"""
+    items = [
+        SalvageItem(mech.id, mech.id, SalvageService.salvage_value(mech))
+        for mech in battle.mechs.values()
+        if mech.faction is Faction.ENEMY and not mech.alive
+    ]
+    salvage = SalvageMechState(items=items, cbills=state.requisition_points)
+    offset = (0, 0)
+    if layout is not None:
+        width, height = layout.canvas_size
+        offset = (max(0, (WINDOW_WIDTH_PX - width) // 2), max(0, (WINDOW_HEIGHT_PX - height) // 2))
+    while True:
+        origin = draw_salvage_screen(screen, salvage, layout, list_rect, offset)
+        pygame.display.flip()
+        clock.tick(60)
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return None
+            outcome = salvage.handle(event, origin, 36, 480)
+            if outcome == SALVAGE_CONFIRM:
+                return set(salvage.checked)
+
+
 def _run_refit_phase(
     state: CampaignState,
     refit: RefitService,
@@ -1974,7 +2009,34 @@ def main(argv: Sequence[str] = ()) -> int:
                 return 0  # QUIT：直接退出，不做结算
             for message in context.messages:
                 print(f"   [战报] {message}")
-            result = chain.complete_mission(state, battle, rng=battle._rng)  # 2.19+D7：战利品入结算单一入口
+            # B3 打捞屏（回收选择权）：胜利 + 资产在场 + 非重试 → 勾选打捞（官方
+            # skipSalvageScreen 门控直源——树模式任务 PlaySalvage=False 跳过）；
+            # demo/无资产/战败 → None=自动全收（逐字节回退红线）。
+            salvage_selection: set[str] | None = None
+            if not args.demo and asset_pack is not None and chain.is_victory(battle):
+                play_salvage = True
+                if chain.tree is not None:
+                    salvage_group = chain.tree.groups[state.group_index]
+                    salvage_mi = min(max(state.mission_index, 0), len(salvage_group.missions) - 1)
+                    play_salvage = salvage_group.missions[salvage_mi].play_salvage
+                if play_salvage:
+                    salvage_selection = _run_salvage_phase(
+                        screen,
+                        clock,
+                        state,
+                        battle,
+                        asset_pack.salvage_layout,
+                        asset_pack.salvage_list_rect,
+                    )
+                    if salvage_selection is None:
+                        return 0
+                    if salvage_selection:
+                        print(f"   打捞收口：{'、'.join(sorted(salvage_selection))}（未勾选残骸遗弃）")
+                    else:
+                        print("   打捞收口：放弃全部残骸")
+            result = chain.complete_mission(
+                state, battle, rng=battle._rng, salvage_selected=salvage_selection
+            )  # 2.19+D7：战利品入结算单一入口；B3 勾选透传
             # F-C：任务结束停 BGM + Betty 结果语音（胜/负官方 cmp_res_win/lose）。
             game.audio.stop_bgm()
             game.audio.play_voice("victory" if result.victory else "defeat")

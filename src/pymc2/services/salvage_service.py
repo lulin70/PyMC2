@@ -28,12 +28,16 @@ class SalvageService:
             return 0
         return round(unit.hull / unit.max_hull * SALVAGE_BASE_RP)
 
-    def collect(self, state: CampaignState, battle: BattleService) -> int:
-        """结算当前战局：累计全部已摧毁敌方机甲折算值并入账，返回本次入账 RP。"""
+    def collect(self, state: CampaignState, battle: BattleService, selected: set[str] | None = None) -> int:
+        """结算当前战局：累计已摧毁敌方机甲折算值并入账，返回本次入账 RP。
+
+        B3 回收选择权（SalvageMechScreen 勾选直源语义）：selected 非 None → 仅
+        收勾选单位（未勾选残骸遗弃战场）；None → 全部摧毁敌方（存量口径不变，
+        demo/无资产回退红线）。"""
         earned = sum(
             self.salvage_value(mech)
             for mech in battle.mechs.values()
-            if mech.faction is Faction.ENEMY and not mech.alive
+            if mech.faction is Faction.ENEMY and not mech.alive and (selected is None or mech.id in selected)
         )
         state.requisition_points += earned
         return earned

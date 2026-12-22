@@ -209,17 +209,23 @@ class MissionChain:
     # ------------------------------------------------------------------ 结算
 
     def complete_mission(
-        self, state: CampaignState, battle: BattleService, *, rng: ShotRng | None = None
+        self,
+        state: CampaignState,
+        battle: BattleService,
+        *,
+        rng: ShotRng | None = None,
+        salvage_selected: set[str] | None = None,
     ) -> MissionResult:
         """结算当前任务：salvage 入账 + 幸存者携带回写；胜利再发奖励并推进指针。
 
         rng 提供时集中收集战利品入库存（D7 结算入账单一入口：salvage+reward+loot
         不再散在视图/测试层；注入 rng 沿 LootService 强制注入口径）。缺省 None 不收
         （result.loot 恒空表）——存量调用零改动。
-        """
+        B3 回收选择权透传：salvage_selected 非 None → 仅收勾选单位（None=全部，
+        存量/demo 口径不变）。"""
         mission = self.current_def(state)
         victory = self.is_victory(battle)
-        rp_salvage = self._salvage.collect(state, battle)
+        rp_salvage = self._salvage.collect(state, battle, salvage_selected)
         lost = [m.id for m in battle.mechs.values() if m.faction is Faction.PLAYER and not m.alive]
         survivors = self._refit.carryover_survivors(state, battle)
         looted = collect_loot(state, battle, rng) if rng is not None else []
