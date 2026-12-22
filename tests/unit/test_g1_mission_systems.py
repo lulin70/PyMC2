@@ -55,7 +55,7 @@ class TestPilotNumber:
 
 class TestWeather:
     def test_modes_and_set(self) -> None:
-        assert WEATHER_MODES == ("clear", "rain", "storm")  # H6 雷暴三态（weather.cpp rainLevel 档位直源）
+        assert WEATHER_MODES == ("clear", "rain", "storm", "snow")  # A5 扩雪（weather.cpp 档位 + 程序化近似）
         systems = MissionSystems()
         assert systems.weather == "clear"
         systems.set_weather("rain")
@@ -65,7 +65,7 @@ class TestWeather:
 
     def test_unknown_mode_raises(self) -> None:
         with pytest.raises(ValueError, match="unknown weather mode"):
-            MissionSystems().set_weather("snow")
+            MissionSystems().set_weather("fog")  # snow 已入档（A5）——fog 仍未知
 
 
 class TestGate:

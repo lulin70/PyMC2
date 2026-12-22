@@ -172,8 +172,11 @@ def apply_action(action: TriggerAction, context: ScriptContext) -> None:
     if kind == "show_message":
         context.messages.append(str(params["text"]))
         return
-    if kind == "set_weather":  # G1：weather.cpp 语义 MVP
+    if kind == "set_weather":  # G1：weather.cpp 语义 MVP；A5 扩 snow 档
         context.battle.systems.set_weather(str(params["mode"]))
+        return
+    if kind == "set_light":  # A5：昼夜太阳仰角（camera.cpp DayLightPitch 键语义）
+        context.battle.systems.set_light_pitch(float(params["pitch"]))
         return
     if kind == "add_minefield":  # G1：布雷场（rect = [x0, y0, x1, y1] tile 闭区间）
         x0, y0, x1, y1 = (int(v) for v in params["rect"])

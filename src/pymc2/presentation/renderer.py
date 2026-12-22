@@ -2069,30 +2069,56 @@ class Renderer:
                         pygame.draw.circle(self.screen, (255, 210, 80), pos, 5)
 
     def _draw_weather(self, service: BattleService) -> None:
-        """G1 雨幕 overlay（weather.cpp 语义 MVP）→ H6 天气光联动：rain/storm 模式
-        全屏 dim 暗层（官方 weatherNightFactor = rainLightLevel/4 同构——storm 更暗）
-        + 确定性斜线雨丝（33ms 帧种子动画）；storm 态 lightening_level>0 白闪帧
-        （官方 lighteningLevel 影响环境光直源），画在粒子之后、UI 之前。clear 模式
-        零绘制（存量输出逐字节不变）。"""
+        """G1 雨幕 overlay → A5 天光联动（weather.cpp:268-278 + camera.cpp:1188-1215
+        直源）：夜色层（nightFactor 线性）+ 日落红晕（近地平线 <35° 渐显）+ 雨暗层
+        （weatherNightFactor = rainLightLevel/4 官方式，替代 H6 两档常量）+ 雨丝/
+        雪花（snow 为程序化近似留痕——官方 weather.cpp 无雪系统实证）+ storm 白闪
+        帧（H6 既有链）。clear 全缺 → 零绘制（存量输出逐字节不变）。"""
         systems = getattr(service, "systems", None)
-        if systems is None or systems.weather not in ("rain", "storm"):
+        if systems is None:
+            return
+        weather = systems.weather
+        rain_light = float(getattr(systems, "rain_light_level", 0.0))
+        night = float(getattr(systems, "night_factor", 0.0))
+        sunset = float(getattr(systems, "sunset_factor", 0.0))
+        if weather == "clear" and night <= 0.0 and sunset <= 0.0:
             return
         width, height = self.screen.get_size()
-        # H6 dim 暗层（rain 浅/storm 深——weather.h rainLevel 档位注记 ≥1.2 亮灯/
-        # ≥2.0 半夜/≥3.0 全夜，MVP 两档直源观感）。
-        dim_alpha = self._STORM_DIM_ALPHA if systems.weather == "storm" else self._RAIN_DIM_ALPHA
-        dim = pygame.Surface((width, height), pygame.SRCALPHA)
-        dim.fill((10, 16, 32, dim_alpha))
-        self.screen.blit(dim, (0, 0))
-        rng = random.Random(pygame.time.get_ticks() // 33)
-        for _ in range(self._RAIN_STREAK_COUNT):
-            x = rng.uniform(0, width)
-            y = rng.uniform(0, height)
-            pygame.draw.line(self.screen, self._RAIN_COLOR, (x, y), (x - 6.0, y - 18.0), 1)
+        # A5 夜色层（camera.cpp:1188-1197 nightFactor 直源；夜色取夜 ambient 深蓝向）。
+        if night > 0.0:
+            night_layer = pygame.Surface((width, height), pygame.SRCALPHA)
+            night_layer.fill((8, 10, 26, round(130 * night)))
+            self.screen.blit(night_layer, (0, 0))
+        # A5 日落红晕（camera.cpp:1209-1215 近地平线渐显；sunset 色直源）。
+        if sunset > 0.0:
+            sunset_layer = pygame.Surface((width, height), pygame.SRCALPHA)
+            sunset_layer.fill((205, 84, 31, round(90 * sunset)))
+            self.screen.blit(sunset_layer, (0, 0))
+        # A5 雨暗层（weather.cpp:276 weatherNightFactor = rainLightLevel/4 直源式；
+        # snow 弱暗半档——程序化近似口径）。
+        if rain_light > 0.0 and weather in ("rain", "storm", "snow"):
+            dim_scale = 140.0 if weather != "snow" else 70.0
+            dim = pygame.Surface((width, height), pygame.SRCALPHA)
+            dim.fill((10, 16, 32, round(dim_scale * rain_light / 4.0)))
+            self.screen.blit(dim, (0, 0))
+        # 降水粒子：雨丝（33ms 帧种子斜线）/ 雪花（66ms 慢相白点，确定性种子）。
+        if weather in ("rain", "storm"):
+            rng = random.Random(pygame.time.get_ticks() // 33)
+            for _ in range(self._RAIN_STREAK_COUNT):
+                x = rng.uniform(0, width)
+                y = rng.uniform(0, height)
+                pygame.draw.line(self.screen, self._RAIN_COLOR, (x, y), (x - 6.0, y - 18.0), 1)
+        elif weather == "snow":
+            rng = random.Random(pygame.time.get_ticks() // 66)
+            for _ in range(self._SNOW_FLAKE_COUNT):
+                x = rng.uniform(0, width)
+                y = rng.uniform(0, height)
+                radius = 1 + int(rng.random() * 2.0)
+                pygame.draw.circle(self.screen, self._SNOW_COLOR, (int(x), int(y)), radius)
         # H6 闪电闪帧（lightening_level 64..255 → 白闪 alpha；flicker 衰减在
         # systems._tick_lightening 推进——渲染层只消费）。
         flash_level = float(getattr(systems, "lightening_level", 0.0))
-        if systems.weather == "storm" and flash_level > 0.0:
+        if weather == "storm" and flash_level > 0.0:
             flash_alpha = min(200, int(flash_level * 0.8))
             flash = pygame.Surface((width, height), pygame.SRCALPHA)
             flash.fill((240, 240, 255, flash_alpha))
@@ -2103,8 +2129,10 @@ class Renderer:
     _GATE_OPEN_COLOR = (70, 96, 62)
     _RAIN_COLOR = (170, 190, 220)
     _RAIN_STREAK_COUNT = 140
-    _RAIN_DIM_ALPHA = 60  # H6 rain dim（weatherNightFactor ≈ 0.3 档同构）
-    _STORM_DIM_ALPHA = 110  # H6 storm dim（rainLevel ≥2.0 半夜档同构）
+    _SNOW_COLOR = (240, 244, 250)  # A5 雪花（程序化近似——官方无雪系统留痕）
+    _SNOW_FLAKE_COUNT = 110
+    _RAIN_DIM_ALPHA = 60  # H6 rain dim 常量退役（A5 rain_light_level 官方式替代）——保留兼容引用
+    _STORM_DIM_ALPHA = 110  # H6 storm dim 常量退役（同上）——保留兼容引用
 
     def _draw_decorations(self, cam_x: float, cam_y: float) -> None:
         """环境点缀（Wave V1）：非道路空 tile 的树/房精灵，画在地形之上、机甲之下。

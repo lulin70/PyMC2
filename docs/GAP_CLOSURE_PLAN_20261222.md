@@ -127,3 +127,13 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   过渡期输入屏蔽（官方 isAnimating 语义）+ _finish_frame 收尾（平移/黑罩/flip）；
   无资产 → 过渡禁用直切（逐字节回退红线）；e2e uat_a4 三截图目检通过
   （out 中帧战场屏上滑渐暗 / in 中帧 Lab 屏滑入露黑 / settled 归位）。
+* 2026-12-22 A5 收口：G5 天气光照落地——官方三直源（weather.cpp:192-255 雨量趋势
+  掷骰 + :257-278 rainLightLevel 官方速率 0.01/s 缓动与 weatherNightFactor=
+  rainLightLevel/4 夜因数 + :285 闪概率 BASE_LIGHTENING_CHANCE×rainLevel 官方式
+  （MVP 固定 0.5 退役）+ :294-309 雷声 THUNDER1-4 四档分级（档号非单调直源保序）
+  + camera.cpp:78-79/1188-1197 nightFactor 仰角线性（>25° 昼/<10° 夜）+ :1209-1215
+  日落 <35° 红晕 + :279-289 日落/夜色缺省 RGB）；雪=官方无雪系统实证——程序化
+  近似留痕（snow 档 2.0 弱暗 + 白点粒子）；set_light_pitch + night_factor/
+  sunset_factor 属性；trigger 动作 set_light；audio thunder 四档合成样本；
+  renderer 天光层（夜色/红晕/雨暗官方式/雪花）；e2e uat_a5 三截图目检通过
+  （雪关白点弱暗 / 雷暴白闪雨丝 / 黄昏红晕夜色）。

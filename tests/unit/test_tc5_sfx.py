@@ -83,11 +83,11 @@ class TestOfficialFirst:
         bus.on_event("destroy", {})
 
     def test_bus_without_pack_pure_synth(self) -> None:
-        """无 pack：合成四类就位、官方 key 零装载（恒等口径）。"""
+        """无 pack：合成四类 + A5 雷声池就位、官方 key 零装载（恒等口径）。"""
         bus = AudioBus()
         bus.on_event("fire", {})
         assert bus._pack is None
-        assert set(bus._sounds) == set(SFX_KINDS)
+        assert set(bus._sounds) == {*SFX_KINDS, "thunder", "thunder1", "thunder2", "thunder3", "thunder4"}
 
 
 class TestEventRouting:

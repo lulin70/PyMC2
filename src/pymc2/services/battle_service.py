@@ -756,6 +756,8 @@ class BattleService:
                 systems.call_radio("mechcrippled", uid)
         for event in systems.drain_radio():
             self._combat_event("radio", event)
+        for tier in systems.drain_thunder():  # A5：雷声分级（weather.cpp:294-309 四档直源）
+            self._combat_event("thunder", {"tier": tier})
 
     def _combat_event(self, kind: str, payload: dict) -> None:
         """combat_hook 咽喉（G1 新增 kind：radio；既有 fire/impact/destroy 直通）。"""

@@ -21,7 +21,7 @@ from pymc2.domain.mission_systems import (
 
 class TestWeatherModesDirectSource:
     def test_three_modes(self) -> None:
-        assert WEATHER_MODES == ("clear", "rain", "storm")  # weather.cpp rainLevel 档位 MVP 直源
+        assert WEATHER_MODES == ("clear", "rain", "storm", "snow")  # A5 扩雪（程序化近似留痕）
         systems = MissionSystems()
         systems.set_weather("storm")
         assert systems.weather == "storm"
@@ -52,11 +52,11 @@ class TestLighteningChain:
         random.random = rng.random  # 确定性掷骰（CI 可复现）
         try:
             flashed = False
-            for _ in range(400):  # 0.5 概率/check × 400 帧（~6.7s）必中
+            for _ in range(400):  # A5 官方式 0.03×3.5=10.5%/check × 400 帧（~6.7s）必中
                 systems._tick_lightening(1 / 60)
                 flashed = flashed or systems.lightening_level > 0.0
                 assert 0.0 <= systems.lightening_level <= 255.0
-            assert flashed, "storm 态 400 帧未闪一次（概率 0.5/check）"
+            assert flashed, "storm 态 400 帧未闪一次（官方式概率 10.5%/check）"
         finally:
             random.random = original_random
 

@@ -56,6 +56,23 @@ _SFX_EVENT_FILES: dict[str, str] = {
 }
 SFX_EVENT_FILES = _SFX_EVENT_FILES  # 公开契约别名（映射表文档留痕，测试消费）
 
+
+def synthesize_thunder(tier: int, sample_rate: int = SFX_SAMPLE_RATE) -> array.array[int]:
+    """A5 雷声四档合成（weather.cpp:294-309 THUNDER1-4 分级语义，程序化近似留痕）：
+    tier1 最近最烈（衰减最慢）→ tier4 远雷（衰减最快）；低频轰鸣 + 噪声颗粒，
+    1.2s 时长。tier 越界钳 1-4。"""
+    tier = max(1, min(4, tier))
+    total = int(sample_rate * 1.2)
+    rng = random.Random(_SFX_SEED + tier)
+    samples: array.array[int] = array.array("h")
+    for index in range(total):
+        t = index / sample_rate
+        body = (rng.random() * 2.0 - 1.0) * 0.35 * math.exp(-t * (2.0 + tier))
+        rumble = 0.6 * math.sin(math.tau * (36.0 + 8.0 * tier) * t) * math.exp(-t * (2.5 + tier))
+        samples.append(_to_pcm16(body + rumble))
+    return samples
+
+
 # F-C Betty 语音映射（docs/DEBT_REMEDIATION_PLAN_20261217.md §2 F-C）——
 # 官方 Betty 目录 cmp_* 语义实测直源：任务目标简报/胜/负/部署/战利品入账。
 # 未列 key/文件缺失 → 静默（语音是增强层，无合成回退语义）。
@@ -154,6 +171,9 @@ class AudioBus:
             self.play_event("destroy", _EVENT_FALLBACK_DESTROY)
         elif kind == "radio":  # G1：无线电语音（per-warrior，radio.cpp messageInfo 近似）
             self.play_radio(str(payload.get("event", "")), int(payload.get("pilot", 1)))
+        elif kind == "thunder":  # A5：雷声分级（weather.cpp:294-309 THUNDER1-4 四档）
+            tier = int(payload.get("tier", 4))
+            self.play_event(f"thunder{tier}", "thunder")
 
     def play_event(self, key: str, fallback_kind: str) -> None:
         """官方 key 优先播放（缺失 → 合成回退 kind；均缺失静默）。"""
@@ -300,6 +320,10 @@ class AudioBus:
             if size != -16 or channels not in (1, 2):
                 raise pygame.error(f"unsupported mixer format: {init}")
             self._sounds = {kind: self._build_sound(synthesize_sfx(kind, frequency), channels) for kind in SFX_KINDS}
+            # A5 雷声池：tier1-4 分档样本 + "thunder" 回退键（tier4 同源——合成链恒等口径）。
+            for tier in range(1, 5):
+                self._sounds[f"thunder{tier}"] = self._build_sound(synthesize_thunder(tier, frequency), channels)
+            self._sounds["thunder"] = self._sounds["thunder4"]
             self._load_official_sounds()
             self._load_voices()
             self.enabled = True

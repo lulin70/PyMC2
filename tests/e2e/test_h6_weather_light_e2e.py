@@ -41,13 +41,13 @@ def test_weather_light_journey(game: main_module.Game) -> None:
     _shot(game, "h6_rain_dim")
     systems.set_weather("storm")
     flashed = False
-    for _ in range(400):  # 0.5 概率/check × ~6.7s 必闪
+    for _ in range(3600):  # A5 官方式 0.03×3.5=10.5%/check × ~60s 必闪（P(未闪)≈0.1%）
         main_module.run_frame(game, 1 / 60)
         flashed = flashed or systems.lightening_level > 0.0
         if flashed and systems.lightening_level > 100.0:
             break
     _shot(game, "h6_storm_flash")
-    assert flashed, "storm 400 帧未闪一次"
+    assert flashed, "storm 3600 帧未闪一次"
     assert systems.weather == "storm"
     systems.set_weather("clear")
     main_module.run_frame(game, 1 / 60)

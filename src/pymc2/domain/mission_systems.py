@@ -28,13 +28,34 @@ from pymc2.domain.entities.mech_chassis import MechLocation
 if TYPE_CHECKING:
     from pymc2.domain.entities.unit import Unit
 
-WEATHER_MODES: tuple[str, ...] = ("clear", "rain", "storm")  # H6 雷暴（weather.cpp rainLevel≥2.0 档直源）
+WEATHER_MODES: tuple[str, ...] = (
+    "clear",
+    "rain",
+    "storm",
+    "snow",
+)  # A5 扩雪（官方 weather.cpp 无雪系统——程序化近似留痕）
+
+# A5 天气演化常量（weather.h:20-35 官方数值直源）。
+RAIN_UPDATE_S = 30.0  # BASE_RAIN_UPDATE_TIME：雨量趋势掷骰周期
+RAIN_LIGHT_RATE = 0.01  # BASE_RAIN_LIGHT_RATE：rainLightLevel 每秒逼近 rainLevel 速率
+RAIN_LEVEL_MAX = 4.0  # rainLevel 上限钳制（weather.cpp:242-243）
+# A5 档位 → 雨量起点（weather.h:62-67 档位注记：≥2.0 Raining Hard/≥3.0 Storm；
+# snow 程序化近似取 2.0 弱暗档）。
+WEATHER_START_LEVEL: dict[str, float] = {"clear": 0.0, "rain": 2.5, "storm": 3.5, "snow": 2.0}
+
+# A5 昼夜天光常量（camera.cpp:78-79 官方宏直源 + :283-289 夜色缺省）。
+NIGHT_START_PITCH = 25.0  # 太阳仰角 > 25° 全昼（nightFactor 0）
+NIGHT_LIGHT_PITCH = 10.0  # 仰角 < 10° 全夜（nightFactor 1）
+SUNSET_START_ANGLE = 35.0  # 日落红晕起始角（camera.cpp:1210 fSunSetStartAngle 直源）
+NIGHT_AMBIENT_RGB = (32, 32, 32)  # camera.cpp:283-285 夜 ambient 缺省
+SUNSET_LIGHT_RGB = (205, 84, 31)  # camera.cpp:279-281 日落色缺省
 
 # H6 闪电链常量（weather.cpp 同构近似直源：官方 BASE_* 数值定义不在资产内——
 # check 间隔取官方 lighteningCheck 缺省 1.0；level 区间 64+RandomNumber(192) 直源；
 # falloff/闪概率 MVP 取值留痕）。
 LIGHTENING_CHECK_S = 1.0
-LIGHTENING_FLASH_CHANCE = 0.5
+LIGHTENING_FLASH_CHANCE = 0.5  # MVP 常量退役（A5 官方式 BASE_LIGHTENING_CHANCE×rainLevel）——保留兼容旧测试引用
+BASE_LIGHTENING_CHANCE = 0.03  # weather.h:31 官方直源（闪概率 = 0.03 × rainLevel，:285）
 LIGHTENING_LEVEL_MIN = 64.0  # weather.cpp:291 lighteningLevel = 64.0 + RandomNumber(192)
 LIGHTENING_LEVEL_SPAN = 192.0
 # 电平硬上限 255：官方 RandomNumber(192) 是整数 0..191（64+191=255）——Python
@@ -55,6 +76,18 @@ CRIPPLED_HULL_RATIO = 0.3  # 重创阈值（官方阈值未逆明——同构近
 def pilot_number(unit_id: str) -> int:
     """单位 → 无线电频道号 1-14（id 确定性散列——官方 per-warrior radio 槽位近似）。"""
     return sum(ord(c) for c in unit_id) % 14 + 1
+
+
+def _thunder_tier(lightening_level: float) -> int:
+    """闪电电平 → 雷声档 1-4（weather.cpp:294-309 直源：>210 THUNDER1、>176
+    THUNDER3、>128 THUNDER2、否则 THUNDER4——官方档号非单调，直源保序）。"""
+    if lightening_level > 210.0:
+        return 1
+    if lightening_level > 176.0:
+        return 3
+    if lightening_level > 128.0:
+        return 2
+    return 4
 
 
 @dataclass
@@ -135,21 +168,65 @@ class MissionSystems:
     H6 天气光：storm 态推进 lightening 判定链（weather.cpp:280-336 直源）——
     lighteningLevel 64..255 影响环境光（渲染层闪帧消费）。"""
 
-    weather: str = "clear"  # "clear" | "rain" | "storm"（weather.cpp rainLevel 档位 MVP 直源）
+    weather: str = "clear"  # "clear" | "rain" | "storm" | "snow"（weather.cpp rainLevel 档位 MVP 直源）
+    # A5 雨量动态（weather.h:58-83 字段直源）：rain_level 0..4 档位、rain_light_level
+    # 缓动逼近（BASE_RAIN_LIGHT_RATE 0.01/s——渲染层暗化/夜因数消费）。
+    rain_level: float = 0.0
+    rain_light_level: float = 0.0
+    rain_update_s: float = RAIN_UPDATE_S
+    rain_factor: float = 0.05
+    rain_trend: float = 1.0
+    base_rain_chance: int = 100  # 档位保持掷骰（storm=100 恒 storm——e2e 确定性口径）
+    # A5 昼夜天光（camera.cpp:1177-1197 直源）：太阳仰角（90=正午全昼；缺省白昼恒定
+    # ——存量输出零改动）。
+    light_pitch: float = 90.0
     # H6 闪电状态（weather.h:69-73 字段直源）：level 0..255（64+RandomNumber(192)），
     # check 间隔 BASE_LIGHTENING_FLASH_CHECK 官方缺省 1.0s。
     lightening_level: float = 0.0
     lightening_check_s: float = LIGHTENING_CHECK_S
+    thunder_events: list[int] = field(default_factory=list)  # A5 雷声分级队列（tick 后 drain）
     mine_tiles: dict[tuple[int, int], bool] = field(default_factory=dict)  # tile → 武装态
     strikes: list[ArtilleryStrike] = field(default_factory=list)
     gates: list[Gate] = field(default_factory=list)
     radio_events: list[dict] = field(default_factory=list)  # 本帧无线电事件（hook 消费）
 
     def set_weather(self, mode: str) -> None:
-        """天气切换。未知模式显式报错（loader 已校验——双保险）。"""
+        """天气切换（A5：档位 → 雨量起点直源映射——weather.cpp:173 init 直源
+        rainLightLevel = startingRain，无渐入）。未知模式显式报错（loader 已校验）。"""
         if mode not in WEATHER_MODES:
             raise ValueError(f"unknown weather mode: {mode!r}")
         self.weather = mode
+        self.rain_level = WEATHER_START_LEVEL[mode]
+        self.rain_light_level = self.rain_level
+
+    def set_light_pitch(self, pitch: float) -> None:
+        """A5 昼夜太阳仰角（camera.cpp DayLightPitch 键语义）：0-180 度，90=正午。"""
+        self.light_pitch = min(max(pitch, 0.0), 180.0)
+
+    @property
+    def night_factor(self) -> float:
+        """昼夜因数（camera.cpp:1188-1197 直源）：仰角 >25° 全昼 0、<10° 全夜 1、
+        中间线性；仰角 = min(pitch, 180-pitch)（camera.cpp:1180-1182 折算直源）。"""
+        altitude = min(self.light_pitch, 180.0 - self.light_pitch)
+        if altitude > NIGHT_START_PITCH:
+            return 0.0
+        factor = (NIGHT_START_PITCH - altitude) / (NIGHT_START_PITCH - NIGHT_LIGHT_PITCH)
+        return min(max(factor, 0.0), 1.0)
+
+    @property
+    def sunset_factor(self) -> float:
+        """日落红晕因数（camera.cpp:1209-1211 直源）：太阳近地平线 <35° 渐显。"""
+        altitude = min(self.light_pitch, 180.0 - self.light_pitch)
+        angle_from_horizon = 90.0 - abs(90.0 - altitude)
+        if angle_from_horizon >= SUNSET_START_ANGLE or altitude <= 0.0:
+            return 0.0
+        return min((SUNSET_START_ANGLE - angle_from_horizon) / SUNSET_START_ANGLE, 1.0)
+
+    def drain_thunder(self) -> list[int]:
+        """雷声分级队列单次取空（A5：flash 命中帧入队，combat hook 消费）。"""
+        events = self.thunder_events
+        self.thunder_events = []
+        return events
 
     def add_minefield(self, tiles: frozenset[tuple[int, int]]) -> int:
         """布置雷场（tile 武装）；返回新增 tile 数（已武装 tile 不重置）。"""
@@ -208,6 +285,7 @@ class MissionSystems:
                     },
                 )
         self.strikes = [s for s in self.strikes if not s.done]
+        self._tick_weather(dt)
         self._tick_lightening(dt)
         for gate in self.gates:
             gate.update([(u.x, u.y, u.faction.value) for u in units if u.alive])
@@ -229,19 +307,22 @@ class MissionSystems:
                 self.call_radio("hittingmines", unit.id)
 
     def _tick_lightening(self, dt: float) -> None:
-        """H6 闪电判定链（weather.cpp:280-336 直源同构）：storm 态每 check 间隔
-        掷闪（命中 → level 64..255），level>192 flicker 随机升/降否则只降；非
-        storm 态 level 归零（天气切换即停闪——rainLightLevel 缓降 MVP 简化）。"""
+        """H6/A5 闪电判定链（weather.cpp:280-336 直源同构）：storm 态每 check 间隔
+        掷闪——闪概率官方式 BASE_LIGHTENING_CHANCE × rainLevel（:285 直源，MVP 固定
+        概率退役）；命中 → level 64..255 + 雷声分级入队（:294-309 四档直源）；
+        level>192 flicker 随机升/降否则只降；非 storm 态 level 归零。"""
         if self.weather != "storm":
             self.lightening_level = 0.0
             return
         self.lightening_check_s -= dt
         if self.lightening_check_s <= 0.0:
-            if random.random() < LIGHTENING_FLASH_CHANCE:
+            flash_chance = min(1.0, BASE_LIGHTENING_CHANCE * self.rain_level)
+            if random.random() < flash_chance:
                 self.lightening_level = min(
                     LIGHTENING_LEVEL_MAX,
                     LIGHTENING_LEVEL_MIN + random.uniform(0.0, LIGHTENING_LEVEL_SPAN),
                 )
+                self.thunder_events.append(_thunder_tier(self.lightening_level))  # :294-309 四档
             self.lightening_check_s = LIGHTENING_CHECK_S
         if self.lightening_level > 0.0:
             if self.lightening_level > 192.0 and random.random() < 0.5:  # 官方 flicker 升/降骰
@@ -251,6 +332,36 @@ class MissionSystems:
                 )
             else:
                 self.lightening_level = max(0.0, self.lightening_level - LIGHTENING_FALLOFF_PER_S * dt)
+
+    def _tick_weather(self, dt: float) -> None:
+        """A5 雨量光动态（weather.cpp:257-272 直源）：rain_light_level 以官方速率
+        逼近 rain_level（渐入渐出暗化）；雨量趋势演化链留痕（BASE_RAIN_UPDATE_TIME
+        30s 掷骰——base_rain_chance 档位保持口径，clear 恒 0 零开销）。"""
+        if self.rain_light_level < self.rain_level:
+            self.rain_light_level = min(self.rain_level, self.rain_light_level + RAIN_LIGHT_RATE * dt)
+        elif self.rain_light_level > self.rain_level:
+            self.rain_light_level = max(self.rain_level, self.rain_light_level - RAIN_LIGHT_RATE * dt)
+        if self.rain_level <= 0.0:
+            return
+        self.rain_update_s -= dt
+        if self.rain_update_s > 0.0:
+            return
+        self.rain_update_s = RAIN_UPDATE_S
+        # weather.cpp:218-245 趋势掷骰直源同构：低于 1.5 掷 ChanceOfRain 反转回升、
+        # 高于 3.0 掷 (100-chance)% 反转回落、上限 4.0 钳制。
+        roll = random.random() * 100.0
+        if self.rain_level <= 1.5 and self.rain_trend < 0.0:
+            if roll < self.base_rain_chance:
+                self.rain_trend = 1.0
+            else:
+                self.rain_level = 0.0
+        elif self.rain_level > 3.0 and roll < (100.0 - self.base_rain_chance):
+            self.rain_trend = -1.0
+        if self.rain_level > RAIN_LEVEL_MAX:
+            self.rain_level = RAIN_LEVEL_MAX
+        if self.rain_level <= 0.0:
+            self.rain_level = 0.0
+            self.rain_trend = 1.0
 
     def _area_damage(self, units: list[Unit], point: tuple[float, float], radius_px: float, damage: float) -> None:
         """半径内 CT 直伤（区域伤害无弹着部位语义——同构近似留痕）。"""

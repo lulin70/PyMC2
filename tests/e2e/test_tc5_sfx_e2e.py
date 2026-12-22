@@ -81,4 +81,11 @@ class TestOfficialSfxE2E:
         assert game.service.fire_at("px-01", "ex-01") is True
         main_module.run_frame(game, FRAME_DT)
         assert game.audio.enabled is True
-        assert set(game.audio._sounds) == set(SFX_KINDS)  # noqa: SLF001 - 纯合成口径
+        assert set(game.audio._sounds) == {
+            *SFX_KINDS,
+            "thunder",
+            "thunder1",
+            "thunder2",
+            "thunder3",
+            "thunder4",
+        }  # noqa: SLF001 - 纯合成口径（A5 雷声池扩容）
