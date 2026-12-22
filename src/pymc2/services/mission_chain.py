@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from pymc2.domain.entities.mech import TILE_SIZE_PX, Faction, Mech, Weapon
 from pymc2.domain.entities.pilot import Pilot
+from pymc2.domain.entities.vehicle import Vehicle
 from pymc2.infrastructure.campaign_fit import CampaignDef, GroupDef, advance_after_complete, available_missions
 from pymc2.services.battle_service import BattleService, ShotRng
 from pymc2.services.campaign_state import CampaignState, mech_from_dict, mech_to_dict
@@ -30,7 +31,10 @@ PLAYER_SPAWN_STEP_TILE_X = 2
 
 @dataclass(frozen=True)
 class EnemyUnitSpec:
-    """敌方编制单元：出生 tile + 武器参数（复用 create_m4_battle 机甲模板）。"""
+    """敌方编制单元：出生 tile + 武器参数（复用 create_m4_battle 机甲模板）。
+
+    is_vehicle（波5）：官方 ObjectProfile pv* 前缀 → Vehicle 入场（整体 HP/
+    无热量——载具缺省 autocannon 直射炮口径）。"""
 
     unit_id: str
     tile: tuple[int, int]
@@ -39,6 +43,7 @@ class EnemyUnitSpec:
     weapon_range_px: float = 360.0
     weapon_cooldown_s: float = 2.5
     pilot_name: str | None = None
+    is_vehicle: bool = False
 
 
 @dataclass(frozen=True)
@@ -116,10 +121,12 @@ class MissionChain:
         missions: tuple[MissionDef, ...] = MISSION_CHAIN,
         tree: CampaignDef | None = None,
         titles: Mapping[str, str] | None = None,
+        assets: object | None = None,
     ) -> None:
         self.missions = missions
         self.tree = tree
         self.titles = dict(titles or {})
+        self._assets = assets  # 波5：官方任务 .fit 直读（缺省 None → 程序化编制回退）
         self._salvage = SalvageService()
         self._refit = RefitService()
 
@@ -152,10 +159,21 @@ class MissionChain:
         return self.missions[state.mission_index]
 
     def _tree_mission_def(self, state: CampaignState, group: GroupDef, index: int) -> MissionDef:
-        """树任务 → 程序化 MissionDef：元数据直源战役树 + 内容按全局平坦序
-        循环 MISSION_CHAIN 三档（编制/RP 奖励；官方任务 .fit 战斗回放留痕）。"""
+        """树任务 → MissionDef：元数据直源战役树 + 内容官方任务 .fit 直读
+        （波5：[Part N] TeamID=1 敌方编制/位置/损伤——mission_fit.py 归一化
+        tile 域；缺件/缺段 → 程序化 MISSION_CHAIN 三档回退——B2 口径逐字节）。"""
         fit_mission = group.missions[index]
         assert self.tree is not None  # 调用方树模式守卫（current_def/available 已保证）
+        official_enemies = self._official_enemies(fit_mission.file_name)
+        if official_enemies is not None:
+            flat = sum(len(g.missions) for g in self.tree.groups[: state.group_index]) + index
+            base = self.missions[flat % len(self.missions)]
+            return MissionDef(
+                mission_id=fit_mission.file_name,
+                title=self.titles.get(fit_mission.file_name, fit_mission.file_name),
+                rp_reward=base.rp_reward,  # 经济换算挂起留痕（官方 ResourcePoints 22000 尺度 vs 消费端 40 尺度差 500×）
+                enemies=official_enemies,
+            )
         flat = sum(len(g.missions) for g in self.tree.groups[: state.group_index]) + index
         base = self.missions[flat % len(self.missions)]
         return MissionDef(
@@ -164,6 +182,28 @@ class MissionChain:
             rp_reward=base.rp_reward,
             enemies=base.enemies,
         )
+
+    def _official_enemies(self, mission_name: str) -> tuple[EnemyUnitSpec, ...] | None:
+        """官方任务敌方编制 → EnemyUnitSpec 元组（波5）：CSVFile=官方机甲/载具名
+        （unit_id 官方名显形——HUD/百科直读）、Damage 比例 → hull 扣减、
+        ObjectProfile pv* → Vehicle。无资产/缺件/敌方空 → None 回退。"""
+        if self._assets is None:
+            return None
+        fit = self._assets.mission_fit(mission_name)  # type: ignore[attr-defined]
+        if fit is None or not getattr(fit, "enemies", None):
+            return None
+        specs: list[EnemyUnitSpec] = []
+        for i, part in enumerate(fit.enemies, 1):  # type: ignore[union-attr]
+            hull = max(1, round(100 * (1.0 - part.damage)))
+            specs.append(
+                EnemyUnitSpec(
+                    unit_id=f"{part.csv_name.lower()}-{i:02d}",
+                    tile=part.tile,
+                    hull=hull,
+                    is_vehicle=part.is_vehicle,
+                )
+            )
+        return tuple(specs)
 
     # ------------------------------------------------------------------ 开局
 
@@ -179,17 +219,30 @@ class MissionChain:
             service.add_mech(combat_mech)
         for spec in mission.enemies:
             x, y = _tile_center(*spec.tile)
-            service.add_mech(
-                Mech(
-                    spec.unit_id,
-                    Faction.ENEMY,
-                    x,
-                    y,
-                    hull=spec.hull,
-                    weapon=Weapon("mlaser", spec.weapon_damage, spec.weapon_range_px, spec.weapon_cooldown_s),
-                    pilot=Pilot(spec.pilot_name) if spec.pilot_name is not None else None,
+            if spec.is_vehicle:
+                # 波5：官方 pv* 载具入场（整体 HP/无热量——Vehicle 缺省 autocannon 口径）
+                service.add_mech(
+                    Vehicle(
+                        spec.unit_id,
+                        Faction.ENEMY,
+                        x,
+                        y,
+                        hp=spec.hull,
+                        weapon=Weapon("autocannon", spec.weapon_damage, spec.weapon_range_px, spec.weapon_cooldown_s),
+                    )
                 )
-            )
+            else:
+                service.add_mech(
+                    Mech(
+                        spec.unit_id,
+                        Faction.ENEMY,
+                        x,
+                        y,
+                        hull=spec.hull,
+                        weapon=Weapon("mlaser", spec.weapon_damage, spec.weapon_range_px, spec.weapon_cooldown_s),
+                        pilot=Pilot(spec.pilot_name) if spec.pilot_name is not None else None,
+                    )
+                )
         return service
 
     # ------------------------------------------------------------------ 胜负判定

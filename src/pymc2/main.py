@@ -1952,7 +1952,7 @@ def main(argv: Sequence[str] = ()) -> int:
                 print(
                     f"[PyMC2] 官方战役树接管：{len(tree.groups)} 组 / {sum(len(g.missions) for g in tree.groups)} 任务"
                 )
-        chain = MissionChain(tree=tree, titles=tree_titles)
+        chain = MissionChain(tree=tree, titles=tree_titles, assets=asset_pack)  # 波5：官方任务 .fit 直读注入
         # B2：Operation 选择屏底图（官方合成口径 = CM 战役地图 + 组覆盖层）。
         op_base_layout = asset_pack.mission_select_layout if asset_pack is not None else None
         # F-A 战役菜单（交互模式；--demo 双侧 AI 无人交互直进跳过）：主菜单 →
