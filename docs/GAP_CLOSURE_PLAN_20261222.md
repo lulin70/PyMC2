@@ -244,3 +244,15 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   main._run_main_menu/_run_options 接 options_layout 注入（画布 800×600
   居中 240,60）；单测合成 fit fixture + e2e uat_c2 截图目检通过（官方
   机框 + 四页签文案 + Music/Betty 音量条 70%/40% + 取消/确定）。
+* 2026-12-22 C3 收口：G14 百科位图化落地——官方直源（Mechlopedia.cpp:55
+  mcl_en.fit 入口 + :67 listBox.init(rects[0])——fit 注释「subheading
+  list box」实证；fit 实证：Static0..34 机框 + 6 官方分类图标框（机甲/
+  建筑/武器/兵种/驾驶员/装备）+ Button0..7 + Rect0 列表区 (25,268)
+  240×243）；mc2_assets 扩 mechlopedia_layout（默认前缀泛化）+
+  mechlopedia_list_rect（Rect0 直源 lazy 哨兵）；draw_mechlopedia 位图
+  双路径（官方件齐 → 铺底 + 名册叠进 Rect0 + 体卡叠加内容区；任一缺失
+  → _draw_mechlopedia_procedural 现状逐字节不变——回退红线）；Game 字段
+  mechlopedia_layout/mechlopedia_list_rect 注入（create_game + P 键绘制
+  路由传参；画布 800×600 居中 240,60）；mcl_en_mechs.fit 机甲详情子屏
+  挂起留痕（MVP 主屏口径）；单测合成 fit fixture + e2e uat_c3 截图目检
+  通过（官方底图 + 分类图标 + 名册/体卡叠加）。

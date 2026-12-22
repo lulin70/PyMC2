@@ -210,6 +210,7 @@ LOADING_SCREEN_FIT_RELPATH = Path(
     "Art/mcl_loadingscreen.fit"
 )  # C1：载入屏（LoadScreenWrapper::changeRes :116-123 直源）
 OPTIONS_FIT_RELPATH = Path("Art/mcl_options.fit")  # C2：选项屏（OptionsScreenWrapper.cpp:36 直源）
+MECHLOPEDIA_FIT_RELPATH = Path("Art/mcl_en.fit")  # C3：百科主屏（Mechlopedia.cpp:55 直源）
 _FIT_UNPARSED = object()  # fit 布局缓存哨兵（None=已解析但零结果）
 # fit 键值统一类型（B1：b 布尔前缀入档——bool 运行时是 int 子类，值面兼容 l/f/st）。
 FitValue = int | float | str
@@ -721,6 +722,7 @@ class MC2AssetPack:
         self._env_resolve_cache: dict[str, pygame.Surface | None] = {}
         self._artwork_cache: dict[str, pygame.Surface | None] = {}  # B6 购买屏立绘缓存
         self._loading_bar: LoadingBarParts | None | object = _FIT_UNPARSED  # C1 进度条 lazy 缓存哨兵
+        self._pedia_list_rect: pygame.Rect | None | object = _FIT_UNPARSED  # C3 百科列表区 lazy 缓存哨兵
         self._env_scaled_cache: dict[tuple[str, int], pygame.Surface | None] = {}
         self._button_layout: ButtonLayout | None = None
         self._button_layout_loaded = False
@@ -1688,6 +1690,34 @@ class MC2AssetPack:
         + cancel/accept；OptionsArea.cpp:115 LogisticsScreen::init 同构前缀族）。
         缺失/零解析 → None（渲染层回退程序化选项屏逐字节不变）。"""
         return self._fit_button_layout(OPTIONS_FIT_RELPATH)
+
+    @property
+    def mechlopedia_layout(self) -> ButtonLayout | None:
+        """mcl_en.fit 官方百科主屏解析（lazy 缓存，C3）：Mechlopedia.cpp:55 直源
+        （LogisticsScreen::init Static/Text/Rect/Button 前缀族）——Static0..34 铺底 +
+        Button0..7（页签/退出）。缺失/零解析 → None（回退程序化百科逐字节不变）。"""
+        return self._fit_button_layout(MECHLOPEDIA_FIT_RELPATH)
+
+    @property
+    def mechlopedia_list_rect(self) -> pygame.Rect | None:
+        """mcl_en.fit [Rect0] 官方列表区（lazy 缓存，C3）：Mechlopedia.cpp:67
+        listBox.init(rects[0]) 直源——fit 注释「subheading list box」实证
+        (25,268) 240×243。缺失/键不全 → None（回退程序化列表区）。"""
+        if self._pedia_list_rect is _FIT_UNPARSED:
+            rect: pygame.Rect | None = None
+            fit_path = self.root / "Data" / MECHLOPEDIA_FIT_RELPATH
+            if fit_path.is_file():
+                sections = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace"))
+                area = sections.get("Rect0")
+                if area is not None and {"XLocation", "YLocation", "Width", "Height"} <= area.keys():
+                    rect = pygame.Rect(
+                        int(area["XLocation"]),
+                        int(area["YLocation"]),
+                        int(area["Width"]),
+                        int(area["Height"]),
+                    )
+            self._pedia_list_rect = rect
+        return cast("pygame.Rect | None", self._pedia_list_rect)
 
     @property
     def loading_bar(self) -> LoadingBarParts | None:

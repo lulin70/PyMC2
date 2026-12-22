@@ -333,6 +333,8 @@ class Game:
     briefing_deploy_rect: pygame.Rect | None = None  # 官方 PLAY 按钮屏矩形（None=键盘-only）
     pilot_panel: PilotPanelState | None = None  # W8 驾驶员面板状态（R 键惰性创建）
     mechlopedia: MechlopediaState | None = None  # G3 机体百科状态（P 键惰性创建）
+    mechlopedia_layout: ButtonLayout | None = None  # C3：官方 mcl_en.fit 布局（None=程序化回退）
+    mechlopedia_list_rect: pygame.Rect | None = None  # C3：官方 Rect0 列表区（None=程序化列表区）
     show_keyboard_ref: bool = False  # G3 键位帮助浮层（H 键翻转；任意键关闭）
     # H2 攻击模式/瞄准/空袭状态（原版 mState_* 语义：按键选择状态 → 下一步点击执行）。
     attack_mode: str | None = None  # "short"/"medium"/"long"/"energy"/"default"（ALT+S/M/L/A/D）
@@ -444,6 +446,9 @@ def create_game(
     # V5b 官方主菜单/简报布局（mcl_mm.fit / mcl_mn.fit lazy 解析缓存；同回退口径）。
     game.main_menu_layout = asset_pack.main_menu_layout if asset_pack is not None else None
     game.briefing_layout = asset_pack.briefing_layout if asset_pack is not None else None
+    # C3 官方百科布局 + 列表区（mcl_en.fit lazy 解析缓存；无资产包/解析失败 → None 程序化回退）。
+    game.mechlopedia_layout = asset_pack.mechlopedia_layout if asset_pack is not None else None
+    game.mechlopedia_list_rect = asset_pack.mechlopedia_list_rect if asset_pack is not None else None
     # A4 屏切换过渡剪辑（mcl_mm.fit [InAnim]/[OutAnim] lazy 缓存；无资产包 → None 直切）。
     transition_clips = asset_pack.screen_transition_clips if asset_pack is not None else None
     game.screen_transition = ScreenTransition(transition_clips[0], transition_clips[1]) if transition_clips else None
@@ -1231,7 +1236,13 @@ def run_frame(game: Game, dt: float) -> None:
         return
     # G3 机体百科分支（roster 同款）：mechlopedia 激活时战斗推进挂起，仅绘制百科屏。
     if game.screen_state == "mechlopedia" and game.mechlopedia is not None:
-        draw_mechlopedia(game.screen, game.mechlopedia)
+        draw_mechlopedia(
+            game.screen,
+            game.mechlopedia,
+            game.mechlopedia_layout,
+            game.mechlopedia_list_rect,
+            SHELL_OFFSET if game.mechlopedia_layout is not None else (0, 0),
+        )
         _finish_frame(game)
         return
     # 2.33 简报分支（M2）：briefing 激活时战斗推进挂起，仅绘制三区块（确认进 battle）。
