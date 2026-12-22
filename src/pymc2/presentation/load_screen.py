@@ -138,8 +138,38 @@ def _draw_load_screen_procedural(surface: pygame.Surface, state: LoadScreenState
     surface.blit(hint, hint.get_rect(center=(surface.get_width() // 2, bar_y + 48)))
 
 
-def draw_intro_screen(surface: pygame.Surface, state: IntroScreenState) -> None:
-    """开场叙事屏绘制：程序化标题卡（黑底 + 大标题 + 副题）+ 叙事行渐显。"""
+def draw_intro_screen(
+    surface: pygame.Surface,
+    state: IntroScreenState,
+    logo: object | None = None,
+    offset: tuple[int, int] = (0, 0),
+) -> None:
+    """开场叙事屏绘制（C4 位图化双路径）：官方 SplashIntro logo 件（黑幕 +
+    logo tga 静态初帧——rectfade/logofade0/rect2fade 淡入淡出动画挂起留痕）
+    + 程序化标题卡/叙事行叠加（官方 splash 无文字件语义）；logo 缺失 →
+    现状程序化标题卡逐字节不变（回退红线）。画布 800×600 → offset 居中。"""
+    if logo is None:
+        _draw_intro_procedural(surface, state)
+        return
+    ox, oy = offset
+    surface.fill((0, 0, 0))  # 官方 AnimObject0 黑幕初帧语义
+    surface.blit(logo.logo, (logo.dest[0] + ox, logo.dest[1] + oy))  # type: ignore[attr-defined]
+    cx, cy = 400 + ox, 200 + oy  # logo 右侧区（官方 800×600 画布中上）
+    title = _menu_font(56, bold=True).render(INTRO_TITLE, True, (226, 188, 96))
+    surface.blit(title, title.get_rect(center=(cx, cy - 20)))
+    subtitle = _menu_font(18).render(INTRO_SUBTITLE, True, (150, 156, 168))
+    surface.blit(subtitle, subtitle.get_rect(center=(cx, cy + 28)))
+    line_font = _menu_font(20)
+    start_y = cy + 140
+    for i in range(state.revealed):
+        line = line_font.render(state.lines[i], True, (210, 214, 222))
+        surface.blit(line, line.get_rect(center=(cx, start_y + i * 34)))
+    hint = _menu_font(14).render("任意键 / 点击跳过", True, (100, 106, 118))
+    surface.blit(hint, hint.get_rect(center=(cx, surface.get_height() - 40)))
+
+
+def _draw_intro_procedural(surface: pygame.Surface, state: IntroScreenState) -> None:
+    """程序化开场叙事屏（现状口径——官方件缺失回退，逐字节不变）。"""
     surface.fill((8, 10, 14))
     cx, cy = surface.get_width() // 2, surface.get_height() // 3
     title = _menu_font(56, bold=True).render(INTRO_TITLE, True, (226, 188, 96))

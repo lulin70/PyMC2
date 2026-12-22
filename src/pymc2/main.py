@@ -1598,12 +1598,20 @@ def _run_load_screen(
     return True
 
 
-def _run_intro(screen: pygame.Surface, clock: pygame.time.Clock, audio: AudioBus | None) -> bool:
-    """G2 开场叙事屏（新战役首关前）：Cinema1.wav 音轨 + 程序化标题卡
-    （Movies 实测无 bik——挂起留痕）；任意键/点击可跳过。返回 False = QUIT。"""
+def _run_intro(
+    screen: pygame.Surface,
+    clock: pygame.time.Clock,
+    audio: AudioBus | None,
+    logo: object | None = None,
+) -> bool:
+    """G2 开场叙事屏（新战役首关前）：Cinema1.wav 音轨 + 标题卡（Movies 实测
+    无 bik——挂起留痕）；任意键/点击可跳过。C4 位图化：logo = 官方 SplashIntro
+    logo 件（asset_pack 注入，缺失 → 程序化标题卡回退）；画布 800×600 居中
+    偏移（240,60）。返回 False = QUIT。"""
     if audio is not None:
         audio.play_cinematic("cinema1")  # 官方过场音轨（Data/Sound 直源；缺曲静默）
     state = IntroScreenState()
+    offset = SHELL_OFFSET if logo is not None else (0, 0)
     while not state.done:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -1611,7 +1619,7 @@ def _run_intro(screen: pygame.Surface, clock: pygame.time.Clock, audio: AudioBus
             if event.type in (pygame.KEYDOWN, pygame.MOUSEBUTTONDOWN):
                 state.skip()  # 可跳过（官方过场 cinematic skip 语义）
         state.update(1 / 60)
-        draw_intro_screen(screen, state)
+        draw_intro_screen(screen, state, logo, offset)
         pygame.display.flip()
         clock.tick(60)
     return True
@@ -1835,6 +1843,7 @@ def _run_main_menu(
     layout: ButtonLayout | None = None,  # V5b：官方 mcl_mm.fit 布局（None=程序化回退）
     mission_layout: ButtonLayout | None = None,  # V5c：官方 MCL_CM_Layout.fit 布局
     options_layout: ButtonLayout | None = None,  # C2：官方 mcl_options.fit 布局（None=程序化回退）
+    splash_logo: object | None = None,  # C4：官方 SplashIntro logo 件（None=程序化标题卡回退）
 ) -> CampaignState | None:
     """F-A 主菜单（MainMenu→MissionSelection 官方语义 MVP）：独立事件循环
     （_show_settlement 先例——handle_event/run_frame 存量路由零扰动）。
@@ -1883,7 +1892,9 @@ def _run_main_menu(
                 if action == "campaign":
                     if chain.tree is not None:  # B2：官方战役树接管选线 → 直进战役循环（Operations 屏语义）
                         new_state = start_campaign()
-                        if not _run_intro(screen, clock, audio):  # G2：新战役首关前开场叙事
+                        if not _run_intro(
+                            screen, clock, audio, logo=splash_logo
+                        ):  # G2/C4：开场叙事（官方 splash logo）
                             return None
                         return new_state
                     select = MissionSelectState(mission_titles(chain.missions))
@@ -1904,7 +1915,7 @@ def _run_main_menu(
                     continue
                 state = start_campaign()
                 state.mission_index = picked  # 官方 MissionSelection 语义：选中即起跑关
-                if picked == 0 and not _run_intro(screen, clock, audio):  # G2：新战役首关前开场叙事
+                if picked == 0 and not _run_intro(screen, clock, audio, logo=splash_logo):  # G2/C4：开场叙事
                     return None
                 return state
 
@@ -1953,6 +1964,8 @@ def main(argv: Sequence[str] = ()) -> int:
             mission_layout = asset_pack.mission_select_layout if asset_pack is not None else None
             # C2：官方选项 mcl_options.fit 注入（None → 程序化选项屏逐字节不变）。
             options_layout = asset_pack.options_layout if asset_pack is not None else None
+            # C4：官方 SplashIntro logo 注入（None → 程序化标题卡逐字节不变）。
+            splash_logo = asset_pack.splash_logo if asset_pack is not None else None
             menu_state = _run_main_menu(
                 screen,
                 clock,
@@ -1961,6 +1974,7 @@ def main(argv: Sequence[str] = ()) -> int:
                 layout=menu_layout,
                 mission_layout=mission_layout,
                 options_layout=options_layout,
+                splash_logo=splash_logo,
             )
             if menu_state is None:
                 return 0

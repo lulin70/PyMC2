@@ -256,3 +256,16 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   路由传参；画布 800×600 居中 240,60）；mcl_en_mechs.fit 机甲详情子屏
   挂起留痕（MVP 主屏口径）；单测合成 fit fixture + e2e uat_c3 截图目检
   通过（官方底图 + 分类图标 + 名册/体卡叠加）。
+* 2026-12-22 C4 收口：G15 开场 splash 位图化落地——官方直源
+  （MainMenu.cpp:56 SplashIntro::init → mcl_splashscreenintro.fit；fit
+  实证：AnimObject0 黑幕 rectfade + AnimObject1 logo 件「// logo」=
+  mcl_splashscreenintro_1.tga @0,0 256×256 logofade0 + AnimObject2 白闪
+  rect2fade）；官方 fit 脏数据容错（AnimObject1 两次「l XLocation = 0」
+  无 YLocation 键——按官方意图 (0,0) 互兑兜底）；mc2_assets 扩
+  splash_logo（SplashLogoParts dataclass：dest/size/logo）；draw_intro_screen
+  位图双路径（logo 件齐 → 黑幕 + logo 静态初帧 + 标题卡/叙事行叠加；
+  logo 缺失 → _draw_intro_procedural 现状逐字节不变——回退红线）；
+  main._run_intro 接 splash_logo 注入（_run_main_menu 传参；画布 800×600
+  居中 240,60）；淡入淡出动画挂起留痕（静态初帧口径）；单测合成 fit
+  fixture + e2e uat_c4 截图目检通过（官方 V 形 logo + 金色标题 +
+  叙事行叠加）。

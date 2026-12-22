@@ -71,7 +71,7 @@ def test_menu_new_campaign_triggers_intro_journey(screen: pygame.Surface, monkey
     calls: list[tuple[str, str]] = []
     real_intro = main_module._run_intro
 
-    def spy(surface: pygame.Surface, clock: pygame.time.Clock, audio: object) -> bool:
+    def spy(surface: pygame.Surface, clock: pygame.time.Clock, audio: object, **kwargs: object) -> bool:
         calls.append(("intro", "called"))  # 接线证明：选中首关即调用（非孤儿契约）
         return real_intro(surface, clock, None)  # type: ignore[arg-type]
 
@@ -86,7 +86,7 @@ def test_menu_new_campaign_triggers_intro_journey(screen: pygame.Surface, monkey
 
 def test_menu_quit_during_intro_aborts(screen: pygame.Surface, monkeypatch: pytest.MonkeyPatch) -> None:
     """开场叙事屏 QUIT → _run_main_menu 收口返回 None（战役不启动）。"""
-    monkeypatch.setattr(main_module, "_run_intro", lambda surface, clock, audio: False)
+    monkeypatch.setattr(main_module, "_run_intro", lambda surface, clock, audio, **kwargs: False)
     _pump_key(pygame.K_RETURN)  # 新战役
     _pump_key(pygame.K_RETURN)  # 选首关（叙事屏 QUIT）
     state = main_module._run_main_menu(screen, pygame.time.Clock(), MissionChain(), audio=None)

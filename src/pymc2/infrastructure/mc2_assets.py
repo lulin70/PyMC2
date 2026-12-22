@@ -211,6 +211,7 @@ LOADING_SCREEN_FIT_RELPATH = Path(
 )  # C1：载入屏（LoadScreenWrapper::changeRes :116-123 直源）
 OPTIONS_FIT_RELPATH = Path("Art/mcl_options.fit")  # C2：选项屏（OptionsScreenWrapper.cpp:36 直源）
 MECHLOPEDIA_FIT_RELPATH = Path("Art/mcl_en.fit")  # C3：百科主屏（Mechlopedia.cpp:55 直源）
+SPLASH_FIT_RELPATH = Path("Art/mcl_splashscreenintro.fit")  # C4：开场 splash（MainMenu.cpp:56 SplashIntro::init 直源）
 _FIT_UNPARSED = object()  # fit 布局缓存哨兵（None=已解析但零结果）
 # fit 键值统一类型（B1：b 布尔前缀入档——bool 运行时是 int 子类，值面兼容 l/f/st）。
 FitValue = int | float | str
@@ -287,6 +288,18 @@ class LoadingBarParts:
     size: tuple[int, int]
     fill: pygame.Surface
     back: pygame.Surface
+
+
+@dataclass(frozen=True)
+class SplashLogoParts:
+    """开场 splash logo 件（C4）：mcl_splashscreenintro.fit [AnimObject1] 直源
+    （MainMenu.cpp:56 SplashIntro::init；官方 fit 注释「// logo」）——
+    mcl_splashscreenintro_1.tga @ (0,0) 256×256。rectfade/logofade0/rect2fade
+    淡入淡出动画挂起留痕（静态初帧口径）。"""
+
+    dest: tuple[int, int]
+    size: tuple[int, int]
+    logo: pygame.Surface
 
 
 @dataclass(frozen=True)
@@ -723,6 +736,7 @@ class MC2AssetPack:
         self._artwork_cache: dict[str, pygame.Surface | None] = {}  # B6 购买屏立绘缓存
         self._loading_bar: LoadingBarParts | None | object = _FIT_UNPARSED  # C1 进度条 lazy 缓存哨兵
         self._pedia_list_rect: pygame.Rect | None | object = _FIT_UNPARSED  # C3 百科列表区 lazy 缓存哨兵
+        self._splash_logo: SplashLogoParts | None | object = _FIT_UNPARSED  # C4 splash logo lazy 缓存哨兵
         self._env_scaled_cache: dict[tuple[str, int], pygame.Surface | None] = {}
         self._button_layout: ButtonLayout | None = None
         self._button_layout_loaded = False
@@ -1718,6 +1732,40 @@ class MC2AssetPack:
                     )
             self._pedia_list_rect = rect
         return cast("pygame.Rect | None", self._pedia_list_rect)
+
+    @property
+    def splash_logo(self) -> SplashLogoParts | None:
+        """mcl_splashscreenintro.fit [AnimObject1] splash logo 件（lazy 缓存，C4）：
+        MainMenu.cpp:56 SplashIntro::init 直源——logo tga @ XLocation,YLocation
+        W×H（官方 fit 注释「// logo」实证）。件缺/图未命中 → None（回退程序化
+        标题卡逐字节不变）。黑幕/白闪矩形件（AnimObject0/2 无 FileName）与
+        淡入淡出动画（rectfade/logofade0/rect2fade）挂起留痕。"""
+        if self._splash_logo is _FIT_UNPARSED:
+            parts: SplashLogoParts | None = None
+            fit_path = self.root / "Data" / SPLASH_FIT_RELPATH
+            if fit_path.is_file():
+                sections = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace"))
+                area = sections.get("AnimObject1")
+                if area is not None:
+                    # 官方 fit 脏数据：AnimObject1 两次「l XLocation = 0」且无
+                    # YLocation 键——按官方意图 (0,0) 互兑兜底（实测 800×600 画布
+                    # 左上 logo 位）。
+                    x_loc = area.get("XLocation", area.get("YLocation"))
+                    y_loc = area.get("YLocation", area.get("XLocation"))
+                    width, height = area.get("Width"), area.get("Height")
+                    file_name = area.get("FileName")
+                    if (
+                        isinstance(x_loc, int)
+                        and isinstance(y_loc, int)
+                        and isinstance(width, int)
+                        and isinstance(height, int)
+                        and isinstance(file_name, str)
+                    ):
+                        logo = self._art_tga_surface(file_name)
+                        if logo is not None:
+                            parts = SplashLogoParts(dest=(x_loc, y_loc), size=(width, height), logo=logo)
+            self._splash_logo = parts
+        return cast("SplashLogoParts | None", self._splash_logo)
 
     @property
     def loading_bar(self) -> LoadingBarParts | None:
