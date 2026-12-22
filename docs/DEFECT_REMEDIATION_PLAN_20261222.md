@@ -54,3 +54,35 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
 * 2026-12-22 初版：终版审计缺陷 3-7 五波排程；S1 直源考证完成
   （Font3D.hpp d3f 双格式语义 / gos_DBCS 运行时渲染 / weaponbolt.cpp 四段 RGB
   bgrTorgb / ASE 轨迹幅度 / mc2_01.fit TeamID-Part 语义 24 任务实证）。
+* 2026-12-22 波1 收口（945f696/CI 51078873404）：d3f 双格式解析——dwSize=纹理
+  边长官方语义实证（AgencyFB20 总长 67161 = 1621+4+256²、bX max 254/bY max 196
+  > 127 → 128×128 装不下；Arial Narrow 18009 同构 128²）；旧口径 128×128×4 为
+  字节量巧合（65536 双解释等量）字形实际错切 → 1 字节 alpha 掩码 + 白底着色渲染
+  （官方 drawText 调用时着色语义）；多纹理 bTexture[256] 选块（Font3D.hpp:44）；
+  旧格式 D3DF 兼容（5136 头表，Impact11/LucidaConsol7/abbey14 实证）；真资产 28
+  件全解析 + 'A' ink 密度一致性；全量 1789 passed 2 skipped。
+* 2026-12-22 波2 收口（07ed1e5/CI 51079001540）：CJK 官方语义闭环——gos_DBCS
+  m_msg 全消息缓冲直源（官方 CJK 不在 d3f，双字节消息整条走运行时系统字体渲染
+  ——PyMC2 系统 TTF 口径即官方语义）；render_text 任一 ord>255 → 整串 None（混排
+  丢字缺陷修复：旧口径 'A甲B' 渲染为 'AB' 静默丢甲）；缺陷3 挂起留痕升级为已考证
+  闭环。
+* 2026-12-22 波3 收口（79c502c）：弹种色官方直源——武器 .fit [BoltProjectileData]
+  四段 RGB（weaponbolt.cpp:156-162 缺省 0x00ffffff + :304-306 bgrTorgb 官方 BGR
+  →RGB）；25 件全量扫证（ac10 黄/lrm 灰弹头红橙尾焰/gauss 青等）；五武器 id 映射
+  缓存 + renderer 弹体/弹束官方色消费；parse_fit_sections 扩 ul/uc 前缀；缺陷5
+  挂起收敛为激光系 ProjectileLaserData 调色板反查（uc f0Color=233 索引——无独立
+  调色板文件留痕）。
+* 2026-12-22 波4 收口（e59fe06）：3D 管线 gesture 接入——_gesture_pose 方向化
+  姿态（front→后仰 recoil/back→前倾/left-right→侧倾 roll，mech.h:97-122 官方
+  语义）+ 快起缓衰包络（官方 Hit 单次 jolt，替换 A3 正弦振荡）+ 击倒方向化
+  （A3 ASE_FALL_SUFFIX_BY_DIR 直源）+ scene3d roll_deg 局部 Y 轴；uat_wave4
+  三姿态同框目检通过；缺陷6 收口。
+* 2026-12-22 波5 收口（0129496）：树模式任务 .fit 官方回放——mission_fit.py
+  解析（Part/TeamID/CSVFile/ObjectProfile/Damage/MissionSettings/Cameras 光照）；
+  官方坐标 bbox 归一化 tile 域留痕；官方编制全量入场（mc2_01 = 3 玩家+26 敌方、
+  mc2_05 = 41 敌方官方名显形）+ pv*→Vehicle 分派 + Damage→hull 扣减；rp_reward
+  经济换算挂起留痕（官方 22000 vs 消费端 40 尺度差 500×）；uat_wave5 开局目检
+  通过；缺陷7 收口。
+* 2026-12-22 终审：全量四门禁 + 五波 CI success + 评估报告
+  GAP_DEFECT_ASSESSMENT_20261222.md 落档（缺陷 3-7 全部闭环；挂起留痕余激光系
+  调色板反查/经济换算/雪系统等口径项）。
