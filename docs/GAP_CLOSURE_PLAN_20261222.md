@@ -1,0 +1,93 @@
+# 缺口弥补总方案（GAP Closure Plan）——2026-12-22
+
+> 任务：视觉/体验欠缺 1-8 全做 + 内容深度 W1-W4 全做 + 补全剩余欠缺清单。
+> 依据：官方源码/资产实证（~/.pymc2/mc2-assets，只读零入库）+ PyMC2 现状
+> （V5c 波收口 commit 36c35dd，全量 1632 测试）。
+> 规范：ASD-STE100；每项给直源依据与验收口径；每波独立 commit+CI success。
+
+## §1 缺口总账（完备清单，16 项）
+
+| # | 项 | 源 | 资产/依据在场性 | 用户感知 |
+|---|---|---|---|---|
+| G1 | 特效贴图渲染（Card 纹理/UV 动画/Shape 形状如 Blast_Ring 冲击环） | 欠缺1 | mc2.fx 904 spec 已解析；贴图经 MLRState 纹理 id（低 14 位）索引，id→tga 映射待考证；Textures tga 全集在场 | 每次开火 |
+| G2 | 受击/起身 gesture 姿态 | 欠缺2 | ASE Hit/Getup 轨迹（F-D 留痕项）；ASE 解析器已通 | 每次受击 |
+| G3 | 弹道飞行体（激光束/导弹模型/炮弹） | 欠缺3 | 按弹种 wtype 分派；mc2.fx 拖尾 spec 已解析 | 每次开火 |
+| G4 | 屏切换过渡动画（InAnim/OutAnim） | 欠缺4 | mcl_mm.fit 已见 InAnim/OutAnim 块；aAnimObject.cpp 源码在场 | 每次切屏 |
+| G5 | 天气光照（雪/雷暴环境光/昼夜） | 欠缺8 | weather.cpp 直源（H6 闪电链已通） | 恶劣天气关卡 |
+| G6 | campaign.fit 战役树解析器 | W1 | Data/Campaign/campaign.fit 在场（未解析） | 战役结构 |
+| G7 | Operation 分支选择屏 + 分支逻辑 | W2 | MCL_CM_Op1/2/3*.fit + mcl_cm_opgeneric*.fit 在场；CM_Layout 管线已通 | 战役地图 |
+| G8 | 打捞屏（残骸回收玩家选择权） | W3前 | MCUI_MR_SalvageAreaEntryBox.fit 在场；官方 skipSalvageScreen 语义（LogisticsData.cpp:2645） | 每关结算 |
+| G9 | 货币口径重构（C-Bills 官方单货币化） | W3后 | 结算/整备/简报三处 RP 消费端（campaign_state.py:31 C_BILLS 仅显示标签） | 全局经济 |
+| G10 | 驾驶员雇佣市场 | W4 | PilotReadyScreen 语义（MissionBegin.cpp:302）；PR_Layout 管线已通 | 整备期 |
+| G11 | 购买屏机甲立绘 | 新发现 | MCL_MC_*_A/B.tga 60+ 台机甲双角度立绘在场 | 购买屏 |
+| G12 | 结算屏位图化 | 新发现 | MCUI_MR_Layout.fit（MissionResults.cpp:57/75 直源） | 每关结算 |
+| G13 | 载入屏位图化 | 新发现 | mcl_loadingscreen.fit + Bar/BarEmpty 进度条资产（MissionBegin.cpp:357） | 每关开局 |
+| G14 | 选项屏位图化 | 欠缺7部分 | mcl_options*.fit 五面板（gameplay/graphics/audio/hotkeys） | 选项 |
+| G15 | 机体百科位图化 | 欠缺7部分 | mcl_en*.fit 五分类（mechs/wep/person/bldg/sub）+ 人物/历史 tga | 百科 |
+| G16 | 开场 splash 官方化 | 新发现 | mcl_splashscreenintro.fit + 行星/星空 tga 序列（bik 缺→tga 序列替代） | 启动首屏 |
+| G17 | 字体直源（官方字形渲染） | 欠缺6部分 | font.tga 字形图集 + Font3D/AFONT 源码（含 DBCS 双字节支持） | 全 UI 文字 |
+
+**资产制约留痕（不可弥补）**：.bik 过场视频 0 个文件（Movies 仅 32 tga）→ G16 用 tga 序列近似；TextID 字符串表库内 0 命中 → 官方英文文案不可直源，G17 字形可用后渲染现有本地文案。
+
+## §2 分波弥补计划（五阶段 17 波）
+
+### 阶段 A：动态表现（感知最强，先行）
+
+| 波 | 范围 | 直源依据 | 验收 |
+|---|---|---|---|
+| A1 | mc2.fx 贴图渲染：纹理 id→tga 映射考证 + MLRShape→surface 渲染 + Card UV 动画帧 | MLRState 纹理分支（MLRState.cpp:124-203）+ GameOS 纹理管理 | Generic_Hit 火球/冲击环贴图显形（uat 截图目检） |
+| A2 | 弹道飞行体：激光束/导弹/炮弹按 wtype 分派 | Effects.csv 弹种映射（V4 已通）+ mc2.fx 拖尾 spec | 三弹种开火观感区分（uat） |
+| A3 | 受击/起身 gesture 姿态 | ASE Hit/Getup 轨迹（warrior.cpp 语义） | 受击踉跄姿态播报（uat） |
+| A4 | 屏切换过渡动画：InAnim/OutAnim 解析 + alpha 淡入淡出 | mcl_mm.fit InAnim/OutAnim 块 + aAnimObject.cpp | 菜单进出淡入淡出（uat） |
+| A5 | 天气光照：雪粒子 + 雷暴环境光 + 昼夜光联动 | weather.cpp（H6 闪电链复用） | 雪关/雷暴关观感（uat） |
+
+### 阶段 B：内容深度（玩法补全）
+
+| 波 | 范围 | 直源依据 | 验收 |
+|---|---|---|---|
+| B1 | campaign.fit 战役树解析器 + 结构考证 | campaign.fit + LogisticsMissionInfo.cpp | 官方战役树数据直读（打印取证） |
+| B2 | Operation 选择屏 + 分支逻辑 | CM_Op*.fit + MissionSelectionScreen.cpp:141-259 | 玩家选作战线起跑（uat+e2e） |
+| B3 | 结算屏位图化 + 打捞屏（回收选择权） | MCUI_MR_Layout.fit + SalvageAreaEntryBox.fit + MissionResults.cpp | 打捞交互可见（uat+e2e） |
+| B4 | 货币口径重构：C-Bills 官方单货币化 | 官方经济语义（salvage→C-Bills→修/买/雇） | 三消费端口径统一（全量回归） |
+| B5 | 驾驶员雇佣市场 | PilotReadyScreen.cpp + PR_Layout | 雇佣交互（uat+e2e） |
+| B6 | 购买屏机甲立绘 | MCL_MC_*_A/B.tga | 立绘显形（uat） |
+
+### 阶段 C：UI 位图收尾（低频屏）
+
+| 波 | 范围 | 直源依据 |
+|---|---|---|
+| C1 | 载入屏位图化 | mcl_loadingscreen.fit + Bar 资产 |
+| C2 | 选项屏位图化 | mcl_options*.fit 五面板 |
+| C3 | 机体百科位图化 | mcl_en*.fit + 人物/历史 tga |
+| C4 | 开场 splash 官方化 | splashscreenintro.fit + 行星/星空 tga |
+| C5 | 字体直源（font.tga 字形图集渲染，全 UI 换装） | Font3D/AFONT.cpp（DBCS 支持——中文字形可用性为波内裁决项） |
+
+### 阶段 D：终审打磨
+
+| 波 | 范围 |
+|---|---|
+| D1 | 全流程模拟真实用户 e2e（战役三线打通+全屏位图走查+性能基准）+ 评估报告终版 |
+
+## §3 排序原则与依赖
+
+1. **A 先行**：特效/弹道每次开火可见，单位工作量观感收益最大。
+2. **B1→B2 强依赖**（先解析后选择屏）；B3/B4 相邻（打捞屏展示口径随货币重构定）；B5/B6 独立可穿插。
+3. **C 各波独立**，可随时插入；C5 字体影响全 UI 文字渲染，放阶段末集中验收。
+4. D 终审在全部波后（模拟真实用户全流程 = 用户规则 3 的 e2e 发布前口径）。
+
+## §4 统一验收口径（每波）
+
+DevSquad 五步工作流：S1 官方直源考证（文件:行号留痕）→ S2 裁决（范围+回退口径）→
+S3 实现 → S4 四门禁（ruff format/check、mypy、全量 `.venv/bin/python -m pytest`）+
+uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资产零入库（只读）、
+无资产逐字节回退、incidental 截图还原（排除当波 uat 目录）。
+
+## §5 范围外（裁决留痕）
+
+- 多人模式（mcl_mp_* 全套资产）：超单机复刻范围，不做。
+- .bik 视频直播：资产缺，G16 tga 序列近似替代。
+- 性能优化/main.py 拆分：工程债非玩家体验项，用户已明确不优先（本方案不动；D1 顺带跑性能基准仅取证不优化）。
+
+## 变更记录
+
+* 2026-12-22 初版：欠缺 1-8 + W1-W4 合并盘点，新增 G11-G17 七项；五阶段 17 波排程。
