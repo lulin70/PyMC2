@@ -86,3 +86,28 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
 * 2026-12-22 终审：全量四门禁 + 五波 CI success + 评估报告
   GAP_DEFECT_ASSESSMENT_20261222.md 落档（缺陷 3-7 全部闭环；挂起留痕余激光系
   调色板反查/经济换算/雪系统等口径项）。
+* 2026-12-23 波 R1 收口（4194b23/CI 51254992749）：选项屏鼠标点击——用户实机
+  缺陷（点取消/确定无响应）；handle_options_click 官方几何命中 + main.py 接线
+  + 6 例钉测；C2 键盘-only 验收盲区承认。
+* 2026-12-23 波 R2 收口（127eec8/CI 51258806267）：选项屏页签点击切换——用户实机
+  缺陷（页签纯装饰）；selected_tab 四页签状态 + 点击/TAB 双路径 + 四页内容
+  （热键页官方键位表真数据、画质/玩法页诚实说明）+ 音量键页门控 + 24 例钉测。
+* 2026-12-23 波 R3（用户实机反馈：战斗是顶部视角非 MC2 后方俯视）：
+  - S1 考证：MC2 官方战斗呈现 = 真 3D 斜俯视（GameOS Direct3D + MCLib
+    mech3d.cpp；官方参照 mc2_screenbusy_scene.jpg pitch≈30 机位）；PyMC2 缺省
+    projection="top" 顶视正交即用户所见。花斑疑点排除：MadcatRGB.tga 洋红 0%
+    非 chroma、UV 渐变 GL 实验平滑（r3_uv_debug.png 留痕）= UV 管线正确；
+    V 底起/贴图同源（sprite 逐字节=TGA）、faces/tfaces 对齐、面质心采样
+    蓝主 12/275 红——「花斑」实为官方 128×128 图集放大观感（MC2 同源同清度）。
+  - S3 实施：① main.py --projection 缺省 top→true3d（top 保留显式选项）；
+    ② create_game true3d 开局相机对准玩家编队质心（MC2 机降点镜头语义；
+    top/iso 保持 (0,0) 存量红线）；③ 机甲独立环境光 MECH_AMBIENT=0.45
+    （观感调优如实留痕非官方直源——地形 0.12 下机甲 flat 法线背光面近黑）。
+  - 留痕：r3_battle_start/r3_battle_zoom/r3_uv_debug 目检截图 docs/assets/uat_r3/。
+  - R3 追加（交互启动段崩溃修复，exit 134 实证留痕 2026-12-23）：真实驱动上对
+    2D 窗口 moderngl.create_context() 段崩溃——GLScene.create(surface=窗口) 路径
+    与 main.py 2D 菜单体系互斥（OPENGL 窗口不接纳 blit）。修复：Renderer3D 统一
+    standalone 离屏 FBO 渲染 + 帧尾 _present 读回 blit（GLScene.create
+    surface=None）；交互/菜单/CI readback 三路径兼容，2D 窗口实测
+    r3_interactive_2dwindow.png 斜俯视正常呈现。
+

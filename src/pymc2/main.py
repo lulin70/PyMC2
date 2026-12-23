@@ -250,10 +250,11 @@ def parse_args(argv: Sequence[str] = ()) -> argparse.Namespace:
     parser.add_argument(
         "--projection",
         choices=("top", "isometric", "true3d"),
-        default="top",
-        help="投影模式（W3/T4-1）：top=顶视正交（默认，逐字节存量）；isometric=固定 30° "
-        "倾角仿射斜投影（仅渲染层，逻辑层世界坐标不变）；true3d=真 3D（GLScene + "
-        "Camera3D——SHIFT+方向键旋转/俯仰、滚轮缩放、右键拖拽，仅渲染层）",
+        default="true3d",
+        help="投影模式（W3/T4-1/R3）：true3d=真 3D（默认——MC2 官方战斗即真 3D "
+        "Direct3D 管线，MCLib/mech3d.cpp；GLScene + Camera3D——SHIFT+方向键旋转/"
+        "俯仰、滚轮缩放、右键拖拽，仅渲染层）；top=顶视正交（旧默认，逐字节存量）；"
+        "isometric=固定 30° 倾角仿射斜投影（仅渲染层，逻辑层世界坐标不变）",
     )
     parser.add_argument(
         "--mission-pak",
@@ -442,6 +443,15 @@ def create_game(
         requisition_points=requisition_points,
     )
     game.service.dispatcher = game.dispatcher
+    # R3：true3d 开局相机对准玩家编队（MC2 任务开始镜头落在机降点——玩家机甲群
+    # 质心居中）。top/isometric 保持存量 (0,0)（渲染逐字节回归红线不动）。
+    if projection == "true3d":
+        players = [m for m in battle.mechs.values() if m.faction is Faction.PLAYER and m.alive]
+        if players:
+            center_x = sum(m.x for m in players) / len(players)
+            center_y = sum(m.y for m in players) / len(players)
+            game.camera.x = center_x - screen.get_width() / 2
+            game.camera.y = center_y - screen.get_height() / 2
     # V5 官方装配 Lab 屏（mcl_mc.fit lazy 解析缓存；无资产包/解析失败 → None 程序化回退）。
     game.lab_layout = asset_pack.mech_lab_layout if asset_pack is not None else None
     # V5b 官方主菜单/简报布局（mcl_mm.fit / mcl_mn.fit lazy 解析缓存；同回退口径）。

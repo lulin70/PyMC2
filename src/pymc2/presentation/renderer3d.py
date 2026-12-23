@@ -114,7 +114,13 @@ class Renderer3D:
         import pygame as _pygame
 
         self.size = self.screen.get_size()
-        self._gl = GLScene.create(self.size, surface=self.screen)
+        # R3 启动崩溃修复（exit 134 段崩溃留痕 2026-12-23）：主程序窗口是 2D 面
+        # （菜单/HUD 全走 pygame blit——main.set_mode 无 OPENGL 标志），真实驱动
+        # 上对非 GL 窗口 moderngl.create_context() 直接段崩溃（macOS 实证）。GL
+        # 窗口直绘路径与 2D 菜单互斥（OPENGL 窗口不接纳 blit）→ 交互呈现统一走
+        # standalone 离屏 FBO + 帧尾读回 blit（render 尾 _present；CI/e2e readback
+        # 路径不变，read_pixels 恒可用）。
+        self._gl = GLScene.create(self.size, surface=None)
         self._camera = Camera3D(self.size)
         self._keys = CameraKeys()
         self._walk_clock_ms = 0.0
@@ -340,6 +346,21 @@ class Renderer3D:
         self._render_overlays(
             service, cam_x, cam_y, drag_rect, selected, show_hints, mission_id, requisition_points, paused
         )
+        self._present()
+
+    def _present(self) -> None:
+        """R3 帧尾呈现：standalone FBO → 2D 窗口 blit（交互模式唯一呈现路径——
+        主程序窗口恒 2D 面；见 __post_init__ 启动崩溃修复留痕）。无显示面（纯
+        离屏测试）零操作；gl 缺失（fallback 2D）零操作。"""
+        if self._gl is None or not self._gl.standalone:
+            return
+        import pygame as _pygame
+
+        if not (_pygame.get_init() and _pygame.display.get_surface() is not None):
+            return
+        data = self._gl.read_pixels(components=3)
+        frame = _pygame.image.frombuffer(data, self._gl.size, "RGB")
+        self.screen.blit(_pygame.transform.flip(frame, False, True), (0, 0))
 
     def _ensure_mesh(self, service: BattleService | None = None) -> None:
         """地形网格惰性构建（mission_terrain pak f32 网格优先，否则逻辑网格）。

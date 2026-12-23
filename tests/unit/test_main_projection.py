@@ -51,9 +51,15 @@ def _game(screen: pygame.Surface, projection: str, elevation: ElevationGrid | No
 
 
 class TestCli:
-    def test_default_top(self) -> None:
-        """缺省 projection="top"（FR-4.1）。"""
-        assert parse_args([]).projection == "top"
+    def test_default_true3d(self) -> None:
+        """缺省 projection="true3d"（R3：MC2 官方战斗即真 3D Direct3D 管线——
+        MCLib/mech3d.cpp 实证；用户实机反馈「顶部视角不是 MC2 后方俯视」回归钉）。
+        top/isometric 保留为显式选项。"""
+        assert parse_args([]).projection == "true3d"
+
+    def test_top_flag_still_available(self) -> None:
+        """--projection top 显式可选（存量逐字节口径保留）。"""
+        assert parse_args(["--projection", "top"]).projection == "top"
 
     def test_isometric_flag(self) -> None:
         """--projection isometric 生效。"""
@@ -79,6 +85,28 @@ class TestWorldPos:
         game = _game(screen, "isometric")
         game.camera.x, game.camera.y = 100.0, 50.0
         assert _world_pos(game, (33, 77)) == game.renderer.screen_to_world(33, 77, 100.0, 50.0)
+
+
+class TestTrue3dCameraCenteringR3:
+    def test_true3d_camera_centers_player_lance(self, screen: pygame.Surface) -> None:
+        """R3 回归钉：true3d 开局相机对准玩家编队质心（MC2 任务开始镜头落在
+        机降点）。top/isometric 保持 (0,0) 存量口径不动。"""
+        service = BattleService()
+        a = _mech_at((10, 10), "px-01")
+        b = _mech_at((12, 10), "px-02")
+        service.add_mech(a)
+        service.add_mech(b)
+        service.add_mech(Mech("ex-01", Faction.ENEMY, 592.0, 336.0))
+        game = create_game(screen, service=service, projection="true3d")
+        assert game.camera.x == (a.x + b.x) / 2 - SCREEN_SIZE[0] / 2
+        assert game.camera.y == a.y - SCREEN_SIZE[1] / 2
+
+    def test_top_camera_keeps_origin(self, screen: pygame.Surface) -> None:
+        """top 开局相机仍 (0,0)（存量渲染逐字节回归红线）。"""
+        service = BattleService()
+        service.add_mech(_mech_at((10, 10), "px-01"))
+        game = create_game(screen, service=service, projection="top")
+        assert (game.camera.x, game.camera.y) == (0.0, 0.0)
 
 
 class TestCameraClamp:

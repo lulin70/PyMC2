@@ -47,6 +47,11 @@ ELEVATION_STEP_PX = 16.0  # 1 高程级世界高（renderer.py 同常量，浮�
 TERRAIN_LIGHT_DIR = (0.9601, -0.2798, 0.3827)
 TERRAIN_AMBIENT = 31.0 / 255.0
 TERRAIN_DIFFUSE = 1.0
+# R3 机甲环境光（观感调优，非官方直源——如实留痕）：机甲 flat 法线背光面在
+# 地形环境光 0.12 下近全黑（MadcatRGB 深蓝底几乎不可见）；MC2 官方单位在
+# Direct3D 场景光下通体可见（mc2_screenbusy_scene.jpg 目检）。0.45 = 背光面
+# 可辨细节、向光面 1.45 峰值不过曝的折中；机甲批独立程序，不影响地形光照。
+MECH_AMBIENT = 0.45
 SHADOW_ALPHA = 63.0 / 255.0  # T5-6 物影 alpha（官方 argb 0x3f000000——tgl.cpp:3079）
 
 _TERRAIN_VERTEX_SHADER = """
@@ -771,7 +776,7 @@ class GLScene:
         u_mvp.write(mvp.T.astype(np.float32).tobytes())
         for name, value in (
             ("u_light_dir", TERRAIN_LIGHT_DIR),
-            ("u_ambient", TERRAIN_AMBIENT),
+            ("u_ambient", MECH_AMBIENT),  # R3：机甲独立环境光（地形 0.12 背光面近黑）
             ("u_diffuse", TERRAIN_DIFFUSE),
         ):
             uniform = batch.program[name]
