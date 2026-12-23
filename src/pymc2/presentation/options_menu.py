@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pygame
 
+from pymc2.presentation.keyboard_ref import KEYBOARD_REF_LINES
 from pymc2.presentation.main_menu import _menu_font
 
 _VOLUME_ITEMS: tuple[str, ...] = ("音乐 MusicVolume", "语音 BettyVolume")  # 官方 prefs 键
@@ -22,15 +23,21 @@ _BAR_FILL = (92, 148, 226)
 
 
 class OptionsMenuState:
-    """选项屏纯逻辑：两项音量（0-1 钳制）+ ←→ 调节 + ↑↓ 选择。"""
+    """选项屏纯逻辑（波R2）：四页签（画质/音频/玩法/热键——官方 fit 页签语义）
+    + 音频页两项音量（0-1 钳制）+ ←→ 调节 + ↑↓ 选择 + TAB 循环页。"""
 
     def __init__(self, music_volume: float, betty_volume: float) -> None:
         self.selected = 0
+        self.selected_tab = 1  # 缺省音频页（MVP 主控件=音量）
         self.music_volume = max(0.0, min(1.0, music_volume))
         self.betty_volume = max(0.0, min(1.0, betty_volume))
 
     def move(self, delta: int) -> None:
         self.selected = (self.selected + delta) % len(_VOLUME_ITEMS)
+
+    def cycle_tab(self, delta: int) -> None:
+        """页签循环（TAB 键/点击共用——波R2 页签切换）。"""
+        self.selected_tab = (self.selected_tab + delta) % len(_TAB_LABELS)
 
     def adjust(self, delta: float) -> None:
         """当前项 ±_STEP（0-1 钳制）。"""
@@ -58,6 +65,11 @@ def handle_options_click(
     ox, oy = offset
     px, py = pos
     if has_layout:
+        # 页签切换（波R2：用户实机缺陷——页签点击无响应）：官方四页签几何直源
+        for i, (bx, by) in enumerate(_TAB_LABEL_DESTS):
+            if pygame.Rect(bx + ox, by + oy, 152, 32).collidepoint(px, py):
+                state.selected_tab = i
+                return None  # 状态已切（无落盘面）
         for dest in (_CANCEL_DEST, _ACCEPT_DEST):
             rect = pygame.Rect(dest[0] + ox, dest[1] + oy, _CANCEL_SIZE[0], _CANCEL_SIZE[1])
             if rect.collidepoint(px, py):
@@ -82,11 +94,18 @@ def handle_options_click(
 
 
 def handle_options_event(state: OptionsMenuState, event: pygame.event.Event) -> str | None:
-    """事件 → 结果（"back" = ESC 返回 / "changed" = 音量已调 / None = 未消费）。"""
+    """事件 → 结果（"back" = ESC 返回 / "changed" = 音量已调 / None = 未消费）。
+
+    波R2：TAB 循环页签；↑↓/←→ 音量调节仅音频页生效（页签语义后各页独立）。"""
     if event.type != pygame.KEYDOWN:
         return None
     if event.key == pygame.K_ESCAPE:
         return "back"
+    if event.key == pygame.K_TAB:
+        state.cycle_tab(1)
+        return None
+    if state.selected_tab != 1:
+        return None  # 非音频页：无音量控件面（画质/玩法页说明、热键页只读）
     if event.key in (pygame.K_UP, pygame.K_w):
         state.move(-1)
     elif event.key in (pygame.K_DOWN, pygame.K_s):
@@ -131,25 +150,73 @@ def draw_options_menu(
     font_label, font_item, font_hint = _menu_font(17), _menu_font(16), _menu_font(14)
     if font_label is None:
         return
-    for (bx, by), label in zip(_TAB_LABEL_DESTS, _TAB_LABELS, strict=True):
-        rendered = font_label.render(label, True, _TITLE_COLOR)
+    for i, ((bx, by), label) in enumerate(zip(_TAB_LABEL_DESTS, _TAB_LABELS, strict=True)):
+        # 页签高亮（波R2：选中页金色——视觉反馈与点击切换配套）
+        color = _SELECTED_COLOR if i == state.selected_tab else _TITLE_COLOR
+        rendered = font_label.render(label, True, color)
         surface.blit(rendered, rendered.get_rect(center=(bx + ox + 88, by + oy + 16)))
     for dest, label in ((_CANCEL_DEST, "取消"), (_ACCEPT_DEST, "确定")):
         rendered = font_label.render(label, True, _TITLE_COLOR)
         surface.blit(rendered, rendered.get_rect(center=(dest[0] + ox + _CANCEL_SIZE[0] // 2, dest[1] + oy + 20)))
-    # 音量控件叠加（官方 audio 页键直源语义）：页签内容区（Rect1 内）两行条形。
-    values = (state.music_volume, state.betty_volume)
-    for i, item in enumerate(_VOLUME_ITEMS):
-        color = _SELECTED_COLOR if i == state.selected else _ITEM_COLOR
-        surface.blit(font_item.render(item, True, color), (ox + 300, oy + 210 + i * 72))
-        bar = pygame.Rect(ox + 300, oy + 238 + i * 72, 200, 12)
-        pygame.draw.rect(surface, _BAR_BG, bar, border_radius=3)
-        pygame.draw.rect(surface, _BAR_FILL, (bar.x, bar.y, round(bar.w * values[i]), bar.h), border_radius=3)
-        pct = font_item.render(f"{values[i] * 100:.0f}%", True, color)
-        surface.blit(pct, (bar.right + 12, bar.y - 6))
-    surface.blit(
-        font_hint.render("←→ 调节 · ↑↓ 选择 · ESC 返回（自动落盘）", True, (120, 128, 140)), (ox + 280, oy + 330)
-    )
+    _draw_tab_page(surface, state, ox, oy, font_item, font_hint)
+
+
+def _draw_tab_page(
+    surface: pygame.Surface,
+    state: OptionsMenuState,
+    ox: int,
+    oy: int,
+    font_item: pygame.font.Font,
+    font_hint: pygame.font.Font,
+) -> None:
+    """页内容分派（波R2）：音频=音量条（MVP 现有控件）；热键=官方键位表真数据；
+    画质/玩法=MVP 说明行（诚实留痕，不做假开关）。"""
+    if state.selected_tab == 1:
+        values = (state.music_volume, state.betty_volume)
+        for i, item in enumerate(_VOLUME_ITEMS):
+            color = _SELECTED_COLOR if i == state.selected else _ITEM_COLOR
+            surface.blit(font_item.render(item, True, color), (ox + 300, oy + 210 + i * 72))
+            bar = pygame.Rect(ox + 300, oy + 238 + i * 72, 200, 12)
+            pygame.draw.rect(surface, _BAR_BG, bar, border_radius=3)
+            pygame.draw.rect(surface, _BAR_FILL, (bar.x, bar.y, round(bar.w * values[i]), bar.h), border_radius=3)
+            pct = font_item.render(f"{values[i] * 100:.0f}%", True, color)
+            surface.blit(pct, (bar.right + 12, bar.y - 6))
+        surface.blit(
+            font_hint.render("←→ 调节 · ↑↓ 选择 · TAB 切页 · ESC 返回（自动落盘）", True, (120, 128, 140)),
+            (ox + 280, oy + 330),
+        )
+        return
+    if state.selected_tab == 3:  # 热键页：官方键位表真数据（keyboard_ref 同源）
+        lines = KEYBOARD_REF_LINES
+        col_x = (ox + 250, ox + 470)
+        for i, (key, desc) in enumerate(lines):
+            col = 0 if i < (len(lines) + 1) // 2 else 1
+            y = oy + 190 + (i - col * ((len(lines) + 1) // 2)) * 24
+            surface.blit(font_item.render(key, True, _SELECTED_COLOR), (col_x[col], y))
+            surface.blit(font_hint.render(desc, True, _ITEM_COLOR), (col_x[col] + 110, y + 2))
+        surface.blit(font_hint.render("TAB 切页 · ESC 返回", True, (120, 128, 140)), (ox + 340, oy + 380))
+        return
+    page = _TAB_INFO[state.selected_tab]
+    for i, line in enumerate(page):
+        color = _TITLE_COLOR if i == 0 else _ITEM_COLOR
+        surface.blit(font_item.render(line, True, color), (ox + 280, oy + 210 + i * 30))
+    surface.blit(font_hint.render("TAB 切页 · ESC 返回", True, (120, 128, 140)), (ox + 340, oy + 340))
+
+
+# 波R2 页面说明（诚实留痕：MVP 未开放的功能面不做假开关）
+_TAB_INFO: tuple[tuple[str, ...], ...] = (
+    (
+        "画质（原版 graphics 面板）",
+        "本复刻 MVP 固定 1280×720 窗口渲染",
+        "全屏切换未开放（留痕）",
+    ),
+    (),  # 音频页（真控件，不经说明面）
+    (
+        "玩法（原版 gameplay 面板）",
+        "难度/教学等开关未开放（留痕）",
+    ),
+    (),  # 热键页（真数据键位表）
+)
 
 
 def _draw_options_procedural(surface: pygame.Surface, state: OptionsMenuState) -> None:
