@@ -391,7 +391,9 @@ def test_e5_legacy_interactions_quicksave_quickload(
     assert game.service.selected_ids == ["px-01", "px-02"]
 
     # 右键移动指令 + F 火力姿态 + Q 托管开关 + L 装配编辑器进出（存量键位零破坏）
+    # R4：右键指令改 UP 派发（拖拽=旋转、未拖=指令——真实点击 DOWN+UP 语义）。
     post_mouse(400, 300, button=3)
+    post_mouse_up(400, 300, button=3)
     main_module.run_frame(game, FRAME_DT)
     for _ in range(10):
         main_module.run_frame(game, FRAME_DT)

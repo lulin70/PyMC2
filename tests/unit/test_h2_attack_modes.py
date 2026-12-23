@@ -123,6 +123,8 @@ class TestAltRouting:
         alt = pygame.KMOD_ALT
         main_module.handle_event(game, _keydown(pygame.K_u, alt))
         main_module.handle_event(game, pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(400, 336), button=3))
+        main_module.handle_event(game, pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(400, 336), button=3))
+        # R4：右键指令 UP 派发（真实点击 DOWN+UP 语义）
         assert game.airstrike_mode is False  # 一次消费
         assert len(game.service.systems.strikes) == 1  # G1 炮击系统直引（非孤儿接线）
         assert game.service.systems.strikes[0].target == (400.0, 336.0)

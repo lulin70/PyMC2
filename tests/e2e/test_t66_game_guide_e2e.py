@@ -49,6 +49,8 @@ class TestGuideMouseOps:
         origin = (unit.x, unit.y)
         target = (cx + 96, cy)
         main_module.handle_event(game, pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=target, button=3))
+        main_module.handle_event(game, pygame.event.Event(pygame.MOUSEBUTTONUP, pos=target, button=3))
+        # R4：右键指令 UP 派发（真实点击 DOWN+UP 语义）
         assert unit.move_target is not None, "右键移动指令未下发"
         _run(game, 90)
         assert ((unit.x - origin[0]) ** 2 + (unit.y - origin[1]) ** 2) ** 0.5 > 32.0, "右键移动未位移"

@@ -114,4 +114,18 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     ruff/mypy 绿；实机验证启动→战斗→结算→退出全链 exit 0（战役失败收局=
     正常游玩流程）。遗留已留痕：机甲涂装队伍变体（官方绿灰 vs MadcatRGB 蓝
     图集）、3D 雾效/阴影强度打磨、iso 地形接缝。
+* 2026-12-23 波 R4（用户实机反馈：Mac 无右键——操作须符合触控板人体工学）：
+  - S1 缺陷考证：①renderer3d.handle_camera_drag 自 T3-5 起从未接线（右键拖拽
+    旋转实为未生效——孤儿方法留痕）；②macOS 触控板滚动只发 MOUSEWHEEL、
+    不合成 button 4/5——Mac 上缩放/旋转实际全部不可用。
+  - S3 实施：①OPTION+左键拖拽 = 相机旋转/俯仰（Mac Option 单指拖主手势，
+    不与框选冲突）；②右键拖拽接线修复 + 拖拽/点击阈值分派（>4px=旋转、
+    抬起未拖=上下文指令——missiongui cameraClicked 同构，指令派发自 DOWN
+    移至 UP=真实点击语义）；③MOUSEWHEEL 分流（true3d 相机档距 / top·iso
+    三档缩放 camera_ctl.zoom_wheel）；④键位帮助/HUD 提示同步（热键页自动
+    继承 KEYBOARD_REF_LINES）。
+  - 存量测试同步：右键单 DOWN 断言 7 处补 UP（真实点击语义——测试即用户）。
+  - 钉测：test_r4_mac_camera 9 例（OPTION 拖拽/框选零扰动/右键拖拽/未拖派
+    指令/阈值抑制/MOUSEWHEEL 双路/iso 三档/top no-op）。
+
 

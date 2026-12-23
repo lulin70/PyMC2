@@ -166,6 +166,9 @@ class TestRightClickRouting:
         main_module.handle_event(
             game, pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(int(enemy.x), int(enemy.y)), button=3)
         )
+        main_module.handle_event(
+            game, pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(int(enemy.x), int(enemy.y)), button=3)
+        )  # R4：右键指令 UP 派发（真实点击 DOWN+UP 语义）
         assert game.dispatcher.order_log[-1].order_type is OrderType.RECOVER
         assert game.dispatcher.order_log[-1].target_unit_id == enemy.id
 
@@ -179,6 +182,9 @@ class TestRightClickRouting:
         main_module.handle_event(
             game, pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(int(bay.x), int(bay.y)), button=3)
         )
+        main_module.handle_event(
+            game, pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(int(bay.x), int(bay.y)), button=3)
+        )  # R4：右键指令 UP 派发（真实点击 DOWN+UP 语义）
         assert game.dispatcher.order_log[-1].order_type is OrderType.GETFIXED
         assert game.dispatcher.order_log[-1].target_tile == (int(bay.x) // 32, int(bay.y) // 32)
 
@@ -194,6 +200,9 @@ class TestRightClickRouting:
         main_module.handle_event(
             game, pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(int(enemy.x), int(enemy.y)), button=3)
         )
+        main_module.handle_event(
+            game, pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(int(enemy.x), int(enemy.y)), button=3)
+        )  # R4：右键指令 UP 派发（真实点击 DOWN+UP 语义）
         game.requisition_points = 500  # 战役路径回写（create_game 裸态为 None）
         rp_before = game.requisition_points
         for _ in range(200):

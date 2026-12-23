@@ -316,6 +316,12 @@ class Game:
     audio: AudioBus = field(default_factory=AudioBus)
     drag_start: tuple[float, float] | None = None
     drag_current: tuple[float, float] | None = None
+    # R4 Mac 人体工学：相机拖拽态（OPTION+左键 / 右键拖拽——true3d 旋转俯仰）。
+    # 右键语义 = 拖拽旋转、抬起未拖才派上下文指令（missiongui cameraClicked 同构）。
+    camera_drag_mode: str | None = None  # "option" | None
+    camera_drag_last: tuple[int, int] | None = None
+    right_down_pos: tuple[int, int] | None = None
+    right_dragged: bool = False
     frames: int = 0
     running: bool = True
     # Wave V3 面板槽位内容：任务名 + RP（None=槽位不画；RP 每帧由 main 回写，
@@ -961,8 +967,39 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             _request_screen(game, "battle")  # V5b 官方 PLAY 几何接管（mcl_mn.fit Button5 直源）
         return
     if event.type == pygame.MOUSEMOTION:
+        # R4 Mac 人体工学：OPTION+左键拖拽 = 相机旋转/俯仰（Mac 触控板友好——
+        # Option 单指拖；不与框选冲突）。鼠标位移 → handle_camera_drag 直传。
+        if game.camera_drag_mode == "option" and game.camera_drag_last is not None:
+            dx = event.pos[0] - game.camera_drag_last[0]
+            dy = event.pos[1] - game.camera_drag_last[1]
+            game.camera_drag_last = event.pos
+            if isinstance(game.renderer, Renderer3D):
+                game.renderer.handle_camera_drag(dx, dy)
+            return
+        # R4：右键按住拖拽 = 相机旋转/俯仰（增量锚点推进；>4px 才判拖——
+        # 双指点按抖动零扰动）。
+        if (
+            game.right_down_pos is not None
+            and getattr(event, "buttons", (0, 0, 0))[2]
+            and isinstance(game.renderer, Renderer3D)
+        ):
+            dx = event.pos[0] - game.right_down_pos[0]
+            dy = event.pos[1] - game.right_down_pos[1]
+            if abs(dx) + abs(dy) > 4:
+                game.right_dragged = True
+                game.right_down_pos = event.pos
+                game.renderer.handle_camera_drag(dx, dy)
+            return
         if game.drag_start is not None:
             game.drag_current = _world_pos(game, event.pos)
+        return
+    # R4 Mac 人体工学：触控板双指滚动 = 缩放（macOS 不合成 button 4/5——
+    # pygame-ce 只发 MOUSEWHEEL；true3d 相机档距 / top·iso 三档缩放两路分流）。
+    if event.type == pygame.MOUSEWHEEL:
+        if isinstance(game.renderer, Renderer3D):
+            game.renderer.handle_wheel(event.y > 0)
+        else:
+            game.camera_ctl.zoom_wheel(game, 1 if event.y > 0 else -1)
         return
     # W7 镜头事件（D1/D4 契约）：滚轮三档缩放（button 4/5）+ 中键拖拽锚点（button 2）；
     # 仅消费 2/4/5，与左键框选（1）/右键指令（3）零冲突，随后存量路径照常。
@@ -973,13 +1010,32 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
     game.camera_ctl.handle_event(game, event)
     if event.type == pygame.MOUSEBUTTONDOWN:
         if event.button == 1:
+            # R4：OPTION+左键 = 相机拖拽（跳过框选——旋转手势优先）。
+            if isinstance(game.renderer, Renderer3D) and getattr(event, "mod", 0) & pygame.KMOD_ALT:
+                game.camera_drag_mode = "option"
+                game.camera_drag_last = event.pos
+                return
             game.drag_start = _world_pos(game, event.pos)
             game.drag_current = game.drag_start
         elif event.button == 3:
-            _handle_right_click(game, _world_pos(game, event.pos))
+            # R4：右键按下仅记锚（拖拽=旋转、抬起未拖才派指令——修 T3-5 起
+            # handle_camera_drag 从未接线的缺陷留痕）。
+            game.right_down_pos = event.pos
+            game.right_dragged = False
         return
     if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+        if game.camera_drag_mode == "option":
+            game.camera_drag_mode = None  # R4：OPTION 旋转手势收口（不派框选）
+            game.camera_drag_last = None
+            return
         _finish_selection_drag(game, _world_pos(game, event.pos))
+        return
+    if event.type == pygame.MOUSEBUTTONUP and event.button == 3:
+        # R4：右键抬起——未拖拽才派上下文指令（拖拽已旋转收口）。
+        if not game.right_dragged and game.right_down_pos is not None:
+            _handle_right_click(game, _world_pos(game, game.right_down_pos))
+        game.right_down_pos = None
+        game.right_dragged = False
         return
     if event.type == pygame.KEYDOWN:
         # G3 键位帮助浮层：显示中任意键关闭（消费本次按键——先于全部键路由）。

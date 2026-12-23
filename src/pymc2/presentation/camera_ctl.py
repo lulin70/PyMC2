@@ -85,6 +85,12 @@ class CameraController:
         game.camera.y += dy
         clamp_camera(game)
 
+    def zoom_wheel(self, game: Game, direction: int) -> None:
+        """R4 Mac 人体工学：触控板双指滚动 = 三档缩放（macOS 不合成 button 4/5
+        ——pygame-ce 只发 MOUSEWHEEL；direction +1 = ZoomIn 方向 = event.y>0；
+        top 模式经 _zoom 整路 no-op 存量口径不变）。"""
+        self._zoom(game, -direction)
+
     def _zoom(self, game: Game, step: int) -> None:
         """逐档缩放：滚轮上=ZoomIn 方向（index−1）；越档 no-op（到档停，FR-1.4）；
         top 模式整路 no-op（FR-4.1 回归钉，D2）。alt 变化经 renderer.set_altitude

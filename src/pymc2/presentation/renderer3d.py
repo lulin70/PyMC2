@@ -767,8 +767,11 @@ class Renderer3D:
 
             self._draw_text(overlay, f"{C_BILLS}: {requisition_points}", (self.size[0] - 150, 8))
         if show_hints:
+            # R4 Mac 人体工学文案：OPTION/右键拖拽旋转 + 触控板滚动缩放
             self._draw_text(
-                overlay, "SHIFT+ARROWS rotate/tilt  WHEEL zoom  RIGHT-DRAG rotate", (8, self.size[1] - _HUD_BAR_H + 8)
+                overlay,
+                "SHIFT+ARROWS rotate/tilt  SCROLL/+-- zoom  RIGHT/OPTION-DRAG rotate",
+                (8, self.size[1] - _HUD_BAR_H + 8),
             )
         # 选中环：单位世界位投影 → 屏幕圆（z=地面高 +0.5）
         if self._mesh is not None:

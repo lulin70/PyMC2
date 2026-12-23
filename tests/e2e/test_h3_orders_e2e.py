@@ -42,7 +42,9 @@ def _player_id(game: main_module.Game) -> str:
 
 
 def _right_click(game: main_module.Game, pos: tuple[int, int]) -> None:
+    # R4：右键指令 UP 派发（拖拽=相机旋转、未拖=指令——真实点击 DOWN+UP 语义）。
     main_module.handle_event(game, pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=pos, button=3))
+    main_module.handle_event(game, pygame.event.Event(pygame.MOUSEBUTTONUP, pos=pos, button=3))
 
 
 def _hold_enemy_fire(game: main_module.Game) -> None:
