@@ -99,6 +99,7 @@ from pymc2.presentation.operation_select import OPERATION_BACK, OperationSelectS
 from pymc2.presentation.options_menu import (
     OptionsMenuState,
     draw_options_menu,
+    handle_options_click,
     handle_options_event,
 )
 from pymc2.presentation.particles import FXDirector
@@ -1557,6 +1558,22 @@ def _run_options(
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 return False
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                # 波R1：鼠标点击接通（取消/确定钮返回 + 音量条点击设值——用户实机缺陷修复）
+                click_action = handle_options_click(
+                    state,
+                    event.pos,
+                    offset=offset,
+                    has_layout=layout is not None,
+                    screen_size=screen.get_size(),
+                )
+                if click_action == "back":
+                    return True
+                if click_action == "changed":
+                    if audio is not None:
+                        audio.set_volumes(state.music_volume, state.betty_volume)
+                    save_volumes(state.music_volume, state.betty_volume)
+                continue
             action = handle_options_event(state, event)
             if action == "back":
                 return True

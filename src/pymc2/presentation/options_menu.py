@@ -42,6 +42,45 @@ class OptionsMenuState:
             self.betty_volume = value
 
 
+def handle_options_click(
+    state: OptionsMenuState,
+    pos: tuple[int, int],
+    *,
+    offset: tuple[int, int] = (0, 0),
+    has_layout: bool,
+    screen_size: tuple[int, int] | None = None,
+) -> str | None:
+    """鼠标点击处理（波R1 修复：C2 只接键盘的鼠标盲区——用户实机点击取消/确定
+    无响应缺陷）：官方位图布局 → 取消/确定钮（官方按钮几何 _CANCEL/_ACCEPT
+    直源）返回 "back" + 音量条点击设值（audio 页 MusicVolume/BettyVolume 官方
+    键语义——点击条上 x 比例直接定值）；程序化回退面板 → 音量条点击设值（面板
+    几何与 _draw_options_procedural 同源）。返回 "back"/"changed"/None（未命中）。"""
+    ox, oy = offset
+    px, py = pos
+    if has_layout:
+        for dest in (_CANCEL_DEST, _ACCEPT_DEST):
+            rect = pygame.Rect(dest[0] + ox, dest[1] + oy, _CANCEL_SIZE[0], _CANCEL_SIZE[1])
+            if rect.collidepoint(px, py):
+                return "back"  # 取消/确定同效（音量已即时落盘——自动落盘口径）
+        bars = [pygame.Rect(ox + 300, oy + 238 + i * 72, 200, 12) for i in range(2)]
+    else:
+        if screen_size is None:
+            return None
+        width, height = screen_size
+        panel_h = 40 + len(_VOLUME_ITEMS) * 64 + 46
+        panel = pygame.Rect((width - 520) // 2, (height - panel_h) // 2, 520, panel_h)
+        bars = [pygame.Rect(panel.x + 40, panel.y + 92 + i * 64, 320, 12) for i in range(2)]
+    for i, bar in enumerate(bars):
+        if bar.inflate(0, 24).collidepoint(px, py):  # 垂直容差（细条易点空）
+            value = max(0.0, min(1.0, (px - bar.x) / bar.w))
+            if i == 0:
+                state.music_volume = value
+            else:
+                state.betty_volume = value
+            return "changed"
+    return None
+
+
 def handle_options_event(state: OptionsMenuState, event: pygame.event.Event) -> str | None:
     """事件 → 结果（"back" = ESC 返回 / "changed" = 音量已调 / None = 未消费）。"""
     if event.type != pygame.KEYDOWN:
