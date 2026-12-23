@@ -110,4 +110,8 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     standalone 离屏 FBO 渲染 + 帧尾 _present 读回 blit（GLScene.create
     surface=None）；交互/菜单/CI readback 三路径兼容，2D 窗口实测
     r3_interactive_2dwindow.png 斜俯视正常呈现。
+  - R3 收口（6d0b83b/CI 51280772824 success）：全量 1827 passed 2 skipped +
+    ruff/mypy 绿；实机验证启动→战斗→结算→退出全链 exit 0（战役失败收局=
+    正常游玩流程）。遗留已留痕：机甲涂装队伍变体（官方绿灰 vs MadcatRGB 蓝
+    图集）、3D 雾效/阴影强度打磨、iso 地形接缝。
 
