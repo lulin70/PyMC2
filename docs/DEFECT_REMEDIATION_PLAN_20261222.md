@@ -127,5 +127,7 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   - 存量测试同步：右键单 DOWN 断言 7 处补 UP（真实点击语义——测试即用户）。
   - 钉测：test_r4_mac_camera 9 例（OPTION 拖拽/框选零扰动/右键拖拽/未拖派
     指令/阈值抑制/MOUSEWHEEL 双路/iso 三档/top no-op）。
+  - R4 收口（2f761dc/CI 51361740457 success）：全量 1835 passed 2 skipped
+    （g3_ui 键位表行数钉 19→21 同步）+ ruff/mypy 绿。
 
 
