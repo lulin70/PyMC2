@@ -156,6 +156,8 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     26 敌方入场（8 步兵+7 LRM 载具+4 centipede+4 harasser+2 urbanmech+
     1 starslayer）vs 2 玩家机甲，无波次/休眠语义 → 战败主因 = 编制全量
     （非数值错配）。平衡另立项考证官方触发器/波次（ABL 范围边缘，需裁决）。
+  - R5+R6 收口（e3b05f4/CI 51538513245 success）：全量 1844 passed 2 skipped
+    + ruff/mypy 绿。
 
 
 
