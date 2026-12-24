@@ -107,7 +107,7 @@ class TestOrderTypesDirectSource:
 
     def test_keyboard_ref_lines_updated(self) -> None:
         joined = " ".join(key for key, _action in KEYBOARD_REF_LINES)
-        assert "右键残骸 / 维修站" in joined
+        assert "左键点残骸 / 维修站" in joined  # R6/Mac 单指：左键同右键语义（c23f979）
 
     def test_rp_conversion_matches_salvage_formula(self) -> None:
         # main 层即时入账公式与战后 SalvageService.salvage_value 同式（单一公式）
