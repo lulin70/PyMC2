@@ -247,8 +247,9 @@ class _FastClock:
 
 def test_pak_session_briefing_confirm_into_battle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """T-B D5：mission-pak 会话开局简报（_run_mission_pak_session 生产入口端到端）——
-    三区块呈现（e4_5 同款像素探针 + 数据断言）→ RETURN 确认进战斗 → 敌方 AI 接敌 →
-    全歼 victory 结算。SequenceRng 注入构建器（恒命中确定性战局，P3 切片同口径）。"""
+    三区块呈现（e4_5 同款像素探针 + 数据断言）→ RETURN 确认进战斗 → 玩家推进进
+    射程自动交战 → 全歼 victory 结算（R7 防御待机：敌方不再主动接敌）。
+    SequenceRng 注入构建器（恒命中确定性战局，P3 切片同口径）。"""
     pygame.init()
     try:
         _run_pak_session_briefing(tmp_path, monkeypatch)
@@ -272,6 +273,7 @@ def _run_pak_session_briefing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     captured_at = [0]
     settle_posted = [False]
     frame_count = [0]
+    advanced = [False]
     session_game: list[main_module.Game] = []
     real_run_frame = main_module.run_frame
 
@@ -282,6 +284,22 @@ def _run_pak_session_briefing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         if frame_count[0] > 30000:  # 防呆：确定性战局异常不收敛 → QUIT 收口（断言失败留证）
             pygame.event.post(pygame.event.Event(pygame.QUIT))
             return
+        if game.screen_state == "battle" and not advanced[0]:
+            # R7 防御待机语义（官方触发器实证）：敌方不再主动接敌——玩家推进到
+            # 「敌接触半径外、己方射程内」火力窗口：载具 autocannon 400px 接触
+            # 半径 < thor-01 站位 416px < PPC 射程 420px（待机敌不还手，恒命中
+            # 全歼）。thor-02 原地射程内打炮塔（无武器不还击）。
+            advanced[0] = True
+            game.dispatcher.dispatch(
+                TacticalOrder(
+                    order_type=OrderType.MOVE_TO_POINT,
+                    unit_ids=("thor-01",),
+                    origin=OrderOrigin.PLAYER,
+                    target_tile=(23, 20),
+                    target_unit_id=None,
+                ),
+                game.service,
+            )
         if game.screen_state == "briefing" and not briefing_captured:
             briefing_captured.append((game.screen.copy(), game.briefing))
             captured_at[0] = frame_count[0]
@@ -297,7 +315,7 @@ def _run_pak_session_briefing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(main_module, "run_frame", _spy_run_frame)
     exit_code = main_module._run_mission_pak_session(args, screen, None, _FastClock())
     assert exit_code == 0
-    assert settle_posted[0], "战局未收敛（SequenceRng 恒命中应全歼）"
+    assert settle_posted[0], "战局未收敛（玩家推进后 SequenceRng 恒命中应全歼待机敌）"
 
     # --- 简报态：三区块呈现（e4_5 同款像素探针）+ 三区块数据断言 ---
     assert briefing_captured, "pak 会话开局应先入简报态（T-B D5 接线）"

@@ -31,6 +31,9 @@ from pymc2.services.order_dispatcher import OrderDispatcher
 
 DEFAULT_DECISION_INTERVAL_TICKS = 30
 PRESERVE_HULL_RATIO = 0.30
+# R7 接触半径（mc2_01_Pat1.abl setTargetPriority 半径区间 125-300 上限直源）：
+# 待机单位在该半径内见到敌人才激活转常规 AI；武器射程更远时取射程（火力自由）。
+CONTACT_RADIUS_PX = 300.0
 RETREAT_DISTANCE_PX = 240.0
 SECURE_REGION_CENTER_PX = (MAP_SIZE_PX / 2.0, MAP_SIZE_PX / 2.0)
 SECURE_REGION_RADIUS_PX = 96.0
@@ -63,7 +66,15 @@ def _default_fallback(mech: Unit, battle: BattleService) -> TacticalOrder:
 
 
 class AiCommander:
-    """阵营指挥官：goal 优先级评估 → 每单位分解为 TacticalOrder → 经 Dispatcher 执行。"""
+    """阵营指挥官：goal 优先级评估 → 每单位分解为 TacticalOrder → 经 Dispatcher 执行。
+
+    R7 防御待机（官方 mc2_01.abl 触发器语义实证——patrol1/2/3_triggered 等布尔
+    触发器 + Warriors/*.abl 每组 FSM setTargetPriority 接触半径 125-300px 直源）：
+    ``defensive=True`` 时单位默认待机（不下发追击/后撤/占区指令），玩家进入接触
+    半径（max(300px, 武器射程)——官方 CONTACT_CRITERIA 视觉/传感器区间上限）才
+    激活转常规 AI；射程+视线内自动交战（battle._auto_engage SELF 源）不受影响
+    ——贴官方「待机位火力自由、不主动追击」观感。玩家侧指挥官（Q 托管）不走此
+    语义（defensive=False 存量口径）。"""
 
     def __init__(
         self,
@@ -72,6 +83,7 @@ class AiCommander:
         decision_interval_ticks: int = DEFAULT_DECISION_INTERVAL_TICKS,
         preserve_hull_ratio: float = PRESERVE_HULL_RATIO,
         fallback: FallbackFactory | None = None,
+        defensive: bool = False,
     ) -> None:
         self.faction = faction
         self.decision_interval_ticks = decision_interval_ticks
@@ -79,6 +91,8 @@ class AiCommander:
         self._fallback = fallback if fallback is not None else _default_fallback
         self.tick_count = 0
         self.current_goal: Goal | None = None
+        self.defensive = defensive  # R7：防御待机（敌方指挥官注入 True）
+        self._activated: set[str] = set()  # 已接触激活单位（latch——激活后不回退）
 
     # ------------------------------------------------------------------ 决策循环
 
@@ -98,12 +112,29 @@ class AiCommander:
         for mech in battle.mechs.values():
             if mech.faction is not self.faction or not mech.alive:
                 continue
+            if not self._is_activated(mech, battle):
+                continue  # R7 防御待机：未接触不下发任何指令（射程内开火走自动交战）
             order = self._order_for_mech(mech, battle)
             if order is None:
                 order = self._fallback(mech, battle)
             if order is not None:
                 orders.append(order)
         return orders
+
+    def _is_activated(self, mech: Unit, battle: BattleService) -> bool:
+        """R7 接触激活（latch）：defensive 关闭恒 True；已激活恒 True；否则任一
+        敌方单位进入接触半径（max(300px, 武器射程)——mc2_01_Pat1.abl
+        setTargetPriority CONTACT_CRITERIA 半径区间上限 + 射程下限）→ 激活。"""
+        if not self.defensive or mech.id in self._activated:
+            return True
+        contact = CONTACT_RADIUS_PX
+        if mech.weapon is not None:
+            contact = max(contact, mech.weapon.range_px)
+        for enemy in self._alive_enemies(battle):
+            if math.hypot(enemy.x - mech.x, enemy.y - mech.y) <= contact:
+                self._activated.add(mech.id)
+                return True
+        return False
 
     # ------------------------------------------------------------------ goal 评估
 

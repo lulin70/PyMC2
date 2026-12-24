@@ -158,6 +158,41 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     （非数值错配）。平衡另立项考证官方触发器/波次（ABL 范围边缘，需裁决）。
   - R5+R6 收口（e3b05f4/CI 51538513245 success）：全量 1844 passed 2 skipped
     + ruff/mypy 绿。
+* 2026-12-24 波 R7（用户裁决：Q3 难度根因要修——「源代码是怎么管理的？」）：
+  - S1 直源考证：官方任务管理 = 主脚本 mc2_01.abl 触发器布尔分波激活
+    （patrol1/2/3_triggered、Starslayer_Trigger、infantry1_triggered）+
+    Data/Missions/Warriors/mc2_01_*.abl 每组 FSM——setTargetPriority 接触
+    半径 125-300px、CONTACT_CRITERIA_VISUAL_OR_SENSOR、巡逻路径、
+    poweredDown/poweredUp 关机待机、willRequestHelp。敌方并非开局全量冲锋。
+  - 实现（最小官方语义，不引入 ABL 解释器）：AiCommander 增 defensive
+    参数——True 时 _is_activated 接触激活 latch：玩家进入 max(300px
+    CONTACT_RADIUS_PX 直源 mc2_01_Pat1.abl 半径上限, 武器射程) 内才激活转
+    常规 AI；未激活 propose 跳过（不下发任何指令）；射程+视线内自动交战
+    （battle._auto_engage SELF 源）不受影响 = 官方「待机位火力自由、不主动
+    追击」观感。main.py 交互模式 + 任务会话两处敌方指挥官注入 defensive=True；
+    玩家侧指挥官（Q 托管）defensive=False 存量口径不变。
+  - 钉测：test_r7_defensive_ai 7 例（远距待机/接触激活 latch/射程扩展接触
+    半径/300px 兜底/玩家侧存量两例/main 接线源码 pin ×2）。
+  - 门禁：ruff/mypy 绿；全量回归见 CI。
+* 2026-12-24 波 R8（用户实测反馈：多选移动只走一机 + 再点「崩溃」+ 自动开火
+  疑问——无头全链考证 12 轮战斗连点压力复现）：
+  - R8-1 已证缺陷修复：true3d 点击视野越图边 → 世界坐标越界 → 玩家移动目标
+    走出地图（机甲走出边界永不返回；stress 复现 targets 负坐标实证）→
+    _issue_context_order 目标 tile 钳制地图内。
+  - 考证留痕（未修，观察项）：①「只有一机移动」候选根因 = 点击落点 32px 内
+    残骸 → RECOVER 单位指令劫持（仅首选中单位动）/ 2 单位 < 散开下限 3 同点
+    堆叠被让路协商阻塞（存量钉定契约）/ 过热停机拒绝移动（官方语义）；
+    ②「再点击崩溃」无头全链不复现异常——旧实例日志 exit 0 战败终局（名册
+    全灭 → 战役终局窗口关闭）高度吻合，如复现需终端报错文本定位。
+  - Q2 答复：自动开火 = M7 自动交战存量语义——FREE 姿态（缺省）机甲对射程 +
+    视线内最近敌机甲自动锁定开火（origin=SELF）；F 键切 HOLD 停火；显式指定
+    目标优先。
+  - 钉测：test_r8_input_polish 2 例（远角外点击钳制/负坐标点击钳制）。
+  - 存量测试前提修正（R7 语义波及）：test_p3_mission_pak_slice 简报会话端到端
+    原依赖「敌方 AI 主动接敌」收敛——R7 待机后敌方不接敌 → 改为玩家推进到
+    「敌接触半径外（载具 400px）、己方射程内（PPC 420px）」火力窗口（站位
+    416px，待机敌不还手）自动交战全歼；thor-02 原地打无武器炮塔。官方语义
+    「玩家主动接敌、待机位火力自由」正例钉测。
 
 
 

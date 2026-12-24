@@ -783,7 +783,12 @@ def _issue_context_order(game: Game, world: tuple[float, float]) -> None:
     unit_ids = tuple(game.service.selected_ids)
     if not unit_ids:
         return
-    tile = (int(world[0]) // TILE_SIZE_PX, int(world[1]) // TILE_SIZE_PX)
+    # R8：目标 tile 钳制地图内（true3d 点击视野越图边 → 世界坐标越界，机甲会走出
+    # 地图永不返回——复现脚本 stress targets 负坐标实证）。
+    tile = (
+        max(0, min(MAP_TILES - 1, int(world[0]) // TILE_SIZE_PX)),
+        max(0, min(MAP_TILES - 1, int(world[1]) // TILE_SIZE_PX)),
+    )
     # G1 无线电（radio.cpp 语义）：玩家移动指令 → 首选单位 acknowledge 语音
     # （经 systems.radio_events → tick 尾 combat_hook("radio") → AudioBus）。
     game.service.systems.call_radio("acknowledge", unit_ids[0])
@@ -1555,7 +1560,7 @@ def _run_mission_pak_session(
     if not enemies:
         print("[PyMC2] 战局无敌方单位：沙盒试玩（QUIT 退出）")
     player_ai = AiCommander(Faction.PLAYER) if args.demo else None
-    enemy_ai = AiCommander(Faction.ENEMY)
+    enemy_ai = AiCommander(Faction.ENEMY, defensive=True)  # R7 官方触发器待机语义
     mode_label = "AI Demo" if args.demo else "Interactive"
     pygame.display.set_caption(f"PyMC2 - Mission Pak ({args.mission_pak.stem}) [{mode_label}]")
     game = create_game(
@@ -2133,7 +2138,7 @@ def main(argv: Sequence[str] = ()) -> int:
         script = load_mission_script(_default_script_path())
         # 交互模式玩家侧不挂指挥官（指令仅来自真人输入 origin=PLAYER）；--demo 保留双侧 AI。
         player_ai = AiCommander(Faction.PLAYER) if args.demo else None
-        enemy_ai = AiCommander(Faction.ENEMY)
+        enemy_ai = AiCommander(Faction.ENEMY, defensive=True)  # R7 官方触发器待机语义
         retries = 0
         failed_mission_id: str | None = None
         while chain.has_next(state):
