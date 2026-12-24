@@ -10,6 +10,7 @@ import pygame
 import pytest
 
 import pymc2.main as main_module
+from pymc2.domain.entities.mech import MOVE_SPEED_PX_S
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX
 
 SCREEN_SIZE = (WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX)
@@ -72,8 +73,8 @@ class TestTimeScaleJourney:
         for _ in range(60):
             main_module.run_frame(game, FRAME_DT)
         moved = ((unit.x - origin[0]) ** 2 + (unit.y - origin[1]) ** 2) ** 0.5
-        # 2× × 60 帧 = 2 模拟秒 → 位移 ≥ 2× 标准步速域（96px/s 宽阈 240px 上限）
-        assert 120.0 < moved < 400.0, f"2× 变速位移异常（{moved:.1f}px）"
+        # 2× × 60 帧 = 2 模拟秒 → 位移 ≈ 2 模拟秒 × 49px/s = 98px（R10-③ 官方速度直源）
+        assert 2 * MOVE_SPEED_PX_S - 2.0 < moved < 400.0, f"2× 变速位移异常（{moved:.1f}px）"
         renderer_time_scale = getattr(game.renderer, "_time_scale", 1.0)
         assert renderer_time_scale == 2.0, "HUD 倍速未随 render 注入"
 

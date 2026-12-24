@@ -17,7 +17,7 @@ import pytest
 
 import pymc2.main as main_module
 from helpers.ase_fixture import STATIC_CARD_COLOR, write_arrow_ase, write_arrow_texture, write_static_card
-from pymc2.domain.entities.mech import heading_bucket
+from pymc2.domain.entities.mech import FireMode, heading_bucket
 from pymc2.infrastructure.mc2_assets import MC2AssetPack
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX
 from pymc2.services.battle_service import BattleService, create_m2_battle
@@ -88,6 +88,9 @@ def heading_game(tmp_path: Path) -> Iterator[main_module.Game]:
     pygame.init()
     screen = pygame.display.set_mode(SCREEN_SIZE)
     service: BattleService = create_m2_battle(rng=SequenceRng())
+    # px-02 火力纪律（R10-③ 行军放缓后 px+px-02 合火力会在南移途中击毁 ex-01，
+    # 锁清除 → 朝向重算无从验证；隔离 px-02 火力保敌存活至步骤 3）
+    assert service.set_fire_mode("px-02", FireMode.HOLD)
     yield main_module.create_game(screen, service=service, asset_pack=make_heading_pack(tmp_path))
     pygame.quit()
 
@@ -129,7 +132,7 @@ def test_heading_frames_in_battle(heading_game: main_module.Game) -> None:
     game.service.move_mech("px-01", float(PX01_CENTER[0]), 500.0)  # 正南 164px
     for _ in range(15):
         main_module.run_frame(game, 1 / 30)
-        assert px.move_target is not None  # 164px/81.6px/s ≈ 2.0s，前 0.5s 必在移动中
+        assert px.move_target is not None  # 正南 164px（R10-③ 速度基线），前 0.5s 必在移动中
         assert px.heading == 8  # 移动方向决定朝向：正南 → bucket 8（16 桶口径）
     assert arrow_pixels(game.screen, (PX01_CENTER[0], int(px.y))) > 0  # 移动中朝向帧生效
     saved.append(save_screenshot(game.screen, "02_moving_facing_south.png"))

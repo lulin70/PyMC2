@@ -228,7 +228,7 @@ def test_flat_terrain_regression() -> None:
         )
         for _ in range(10):
             main_module.run_frame(game, 0.05)
-        assert px.y == pytest.approx(336 - 10 * 96 * 0.05)  # 每帧恰 4.8px（存量公式）
+        assert px.y == pytest.approx(336 - 10 * 49 * 0.05)  # 每帧恰 2.45px（R10-③ 官方速度直源）
         # 关键像素：程序化道路色不变（tile (30,10) 非虚线区）
         assert screen.get_at((30 * TILE_SIZE_PX + 4, 10 * TILE_SIZE_PX + 16))[:3] == _ROAD_COLOR
         save_screenshot(screen, "04_flat_regression.png")

@@ -9,7 +9,8 @@ refit 修理/装备 → C-Bills 三处一致）+ 全流程快存快读。输入�
 C-Bills 断言读 HUD 实绘文本：面板槽位/结算遮罩/简报账本三处按生产绘制式逐字节
 重建比对（2.32 单点映射；私有色值照抄生产字面量，集成 I4 先例）。
 
-战术构型（timeline 按 480px/s 弹速 + 120px/s 道路步速推演，确定性）：
+战术构型（timeline 按 480px/s 弹速 + 61.25px/s 道路步速推演（R10-③ 49×1.25），
+确定性）：
 - m1：双方出生位互在射程（px-01 384≤420 / px-02 320≤380 / 敌 320≤360）→ 首轮
   齐射定胜负；敌弹先落（px-02 -15）→ 己方两弹连摧 CT（敌 hull 0.8s 归零），
   敌第二发永不离膛。
@@ -474,10 +475,10 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
 
     assert run_until(game3, _m3_clear)
     assert battle3.get("px-01").hull_ratio == pytest.approx(1.0)
-    # 击发记账（确定性）：m1 1 + m2 5 + m3 7 发；successes 11 = 13 - 2（m3 后段热量
-    # 精度惩罚把概率压到 ≤0，StaticRng 恒 0.0 亦判失——W1 热量精度语义消费）。
+    # 击发记账（确定性，R10-③ 49px/s 行军时间线重推演）：m1 1 + m2 5 + m3 5 = 11 发
+    # 全命中——行军放缓后接敌窗口收窄，旧 13 发口径中的热惩罚临界弹与浪费弹不再出现。
     px01_stats = battle3.get("px-01").pilot.skill_stats[PilotSkill.GUNNERY]
-    assert (px01_stats.uses, px01_stats.successes) == (13, 11)
+    assert (px01_stats.uses, px01_stats.successes) == (11, 11)
     px02_stats = battle3.get("px-02").pilot.skill_stats[PilotSkill.GUNNERY]
     assert (px02_stats.uses, px02_stats.successes) == (1, 1)  # HOLD 纪律：m1 后零击发
 

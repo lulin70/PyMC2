@@ -24,7 +24,10 @@ from pymc2.domain.systems.heat import HeatSystem
 TILE_SIZE_PX = 32
 MAP_TILES = 40
 MAP_SIZE_PX = MAP_TILES * TILE_SIZE_PX
-MOVE_SPEED_PX_S = 96.0
+# R10-③ 官方速度直源（用户反馈「速度偏快」）：单位表 MaxRunSpeed=23 m/s（mech_talon
+# /bushwacker/madcat.csv 同值）× MC2 tile=10m → 跑速 73.6 px/s；走/跑 = 2/3 比 →
+# 走 49 px/s × RUN_SPEED_FACTOR 1.5 ≈ 73.5。旧 96 px/s（30 m/s）超官方全部机甲上限。
+MOVE_SPEED_PX_S = 49.0
 
 # W9 2.21 朝向桶数（0=北/−y 顺时针每 22.5°；与 infrastructure/mesh_render.HEADING_STEPS
 # 同口径——16 桶朝向 ↔ 16 张预渲染帧，跨层引用经测试锁定而非 import）。

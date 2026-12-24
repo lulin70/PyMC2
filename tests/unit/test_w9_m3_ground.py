@@ -16,6 +16,7 @@ from pymc2.domain.entities.mech import (
     JUMP_COOLDOWN_S,
     JUMP_MAX_TILES,
     MAP_TILES,
+    MOVE_SPEED_PX_S,
     TILE_SIZE_PX,
     Faction,
     FireMode,
@@ -59,25 +60,25 @@ class _FixedRng:
 
 class TestRoadSpeed:
     def test_u7_road_multiplier_and_elevation_composition(self) -> None:
-        """U7：道路 tile 速度 ×1.25（96→120 基线 DOD）；高程加成乘法复合。"""
+        """U7：道路 tile 速度 ×1.25（R10-③ 官方直源 49→61.25 基线 DOD）；高程加成乘法复合。"""
         road_tiles = frozenset({(6, 10), (7, 10)})
-        # 基线（无道路集合）：flat 恒 96 px/s（存量公式）
+        # 基线（无道路集合）：flat 恒 MOVE_SPEED_PX_S px/s（存量公式）
         baseline = BattleService()
         baseline.add_mech(_mech("px-01", (6, 10)))
         assert baseline.move_mech("px-01", *_tile_center((8, 10)))
         baseline.tick(0.1)
         base_mech = baseline.get("px-01")
         assert base_mech is not None
-        assert base_mech.x == pytest.approx(208.0 + 96.0 * 0.1)
+        assert base_mech.x == pytest.approx(208.0 + MOVE_SPEED_PX_S * 0.1)
 
-        # 道路：所在 tile ∈ road_tiles → 120 px/s
+        # 道路：所在 tile ∈ road_tiles → ×1.25
         service = BattleService(road_tiles=road_tiles)
         service.add_mech(_mech("px-01", (6, 10)))
         assert service.move_mech("px-01", *_tile_center((8, 10)))
         service.tick(0.1)
         mech = service.get("px-01")
         assert mech is not None
-        assert mech.x == pytest.approx(208.0 + 96.0 * 1.25 * 0.1)  # 96→120 px/s（DOD）
+        assert mech.x == pytest.approx(208.0 + MOVE_SPEED_PX_S * 1.25 * 0.1)  # 49→61.25 px/s（DOD）
 
         # 复合：道路 ×1.25 与上坡 ×1/1.5 同时生效（本帧将进入 1 级高程 tile）
         rows = [[0] * MAP_TILES for _ in range(MAP_TILES)]
@@ -89,7 +90,7 @@ class TestRoadSpeed:
         hills_mech.x = 220.0  # 本帧推进将跨入 tile(7,10)（224px 边界）
         assert hills.move_mech("px-01", *_tile_center((8, 10)))
         hills.tick(0.1)
-        assert hills_mech.x == pytest.approx(220.0 + 96.0 * 1.25 / 1.5 * 0.1)
+        assert hills_mech.x == pytest.approx(220.0 + MOVE_SPEED_PX_S * 1.25 / 1.5 * 0.1)
 
 
 class TestRoadTileRule:

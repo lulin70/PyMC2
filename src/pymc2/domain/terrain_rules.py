@@ -21,7 +21,7 @@ from collections.abc import Sequence
 ROAD_ROW = 10
 ROAD_COL = 25
 
-# 2.23 DOD：道路 tile 移动速度 ×1.25（96 → 120 px/s 基线）。
+# 2.23 DOD：道路 tile 移动速度 ×1.25（R10-③ 官方速度直源后 49 → 61.25 px/s 基线）。
 ROAD_SPEED_MULTIPLIER = 1.25
 
 # pak terrainType 官方枚举（Vertex.h u32@24）：D4 dump 实证（docs/TECH_DEBT_TA_DUMP_20261206.md，

@@ -7,7 +7,8 @@ MC2 参照语义（docs/P2_DESIGN_20261121.md §2.2）：
   保留其余参数）——HeatSystem 恒 0，无精度惩罚、永不 shutdown；统一走存量 fire_at
   加热路径（add_heat(0) 幂等），服务层不设无热分支。
 - 可移动：沿用 move_target 直线推进（与 Mech 同式），轮式/悬浮机动快于机甲双腿
-  （VEHICLE_MOVE_SPEED_PX_S = 120 > 96），无部位损毁 → mobility_penalty 恒 0。
+  （VEHICLE_MOVE_SPEED_PX_S = 66 > 49，R10-③ 官方 MaxRunSpeed 直源），无部位损毁
+  → mobility_penalty 恒 0。
 
 实现 Unit 协议（domain/entities/unit.py，mypy structural 校验）。
 """
@@ -30,7 +31,9 @@ from pymc2.domain.entities.mech_chassis import MechLocation
 from pymc2.domain.entities.pilot import Pilot
 from pymc2.domain.systems.heat import HeatSystem
 
-VEHICLE_MOVE_SPEED_PX_S = 120.0
+# R10-③ 官方速度直源：侦察载具档 MaxRunSpeed=31 m/s（scoutcopter.csv）→ 跑 99 px/s
+# = 走 66 × 1.5。旧 120 px/s（37.5 m/s）超官方全部单位上限（Anubis 35 = 112 px/s）。
+VEHICLE_MOVE_SPEED_PX_S = 66.0
 VEHICLE_DEFAULT_HP = 80
 # 2.30 载具车体朝向桶数（8 向方位标识，45°/步）：独立于机甲 16 桶口径；
 # heading_bucket 16 桶值整除折算（//2）保持同源量化（零向量恒 0）。

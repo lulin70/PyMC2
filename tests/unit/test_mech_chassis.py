@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from pymc2.domain.entities.mech import Faction, Mech, Weapon
+from pymc2.domain.entities.mech import MOVE_SPEED_PX_S, Faction, Mech, Weapon
 from pymc2.domain.entities.mech_chassis import (
     HIT_WEIGHTS,
     SIDE_TORSO_MOBILITY_PENALTY,
@@ -241,14 +241,14 @@ class TestMobilityMovement:
         mech = make_mech(chassis=make_medium_chassis())
         mech.move_to(96.0, 0.0)
         mech.tick(1.0)
-        assert mech.x == pytest.approx(96.0)
+        assert mech.x == pytest.approx(MOVE_SPEED_PX_S)  # R10-③ 官方直源 49px/s
 
     def test_destroyed_leg_reduces_move_speed(self) -> None:
         mech = make_mech(chassis=make_medium_chassis())
-        mech.chassis.apply_damage(MechLocation.LL, 7.0)  # penalty 0.25 → 96 × 0.75
+        mech.chassis.apply_damage(MechLocation.LL, 7.0)  # penalty 0.25 → 49 × 0.75
         mech.move_to(96.0, 0.0)
         mech.tick(1.0)
-        assert mech.x == pytest.approx(72.0)
+        assert mech.x == pytest.approx(MOVE_SPEED_PX_S * 0.75)
 
 
 class TestLegacyTakeDamage:

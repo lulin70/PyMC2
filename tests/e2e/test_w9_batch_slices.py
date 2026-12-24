@@ -385,7 +385,7 @@ def test_e2_batch_a_visual_water_heat_marker_road(screen: pygame.Surface, tmp_pa
     assert game.renderer.water_frame_index() == 0  # 4 帧循环闭合
     assert save_screenshot(game.screen, "e2_1_water_frames.png").exists()
 
-    # --- 道路加速（FR-A3）：道路 tile 120 px/s 基线（96 ×1.25）；无道路对照 96 ---
+    # --- 道路加速（FR-A3）：道路 tile ×1.25 基线（R10-③ 官方直源 49→61.25）；无道路对照 49 ---
     select_x, select_y = game.renderer.world_to_screen(px01_setup.x, px01_setup.y, game.camera.x, game.camera.y)
     _click(game, select_x, select_y, 1)  # 单选 px-01（tile (22,10) 投影位）
     assert game.service.selected_ids == ["px-01"]
@@ -395,14 +395,14 @@ def test_e2_batch_a_visual_water_heat_marker_road(screen: pygame.Surface, tmp_pa
     _right_click(game, order_x, order_y)  # tile (17,10)：沿途恒在道路行，无阻挡
     x_after_order = px01.x  # 派发帧已含首段位移（事件处理后同帧 tick）
     main_module.run_frame(game, 0.1)
-    assert px01.x - x_after_order == pytest.approx(-12.0)  # 本帧 120 px/s 西行（DOD 96×1.25）
+    assert px01.x - x_after_order == pytest.approx(-6.125)  # 本帧 61.25 px/s 西行（DOD 49×1.25）
     baseline = BattleService()
     baseline.add_mech(Mech("px-01", Faction.PLAYER, 208.0, 336.0, weapon=Weapon("ppc", 25, 420.0, 2.0)))
     assert baseline.move_mech("px-01", 80.0, 336.0)
     baseline.tick(0.1)
     base_mech = baseline.get("px-01")
     assert base_mech is not None
-    assert base_mech.x == pytest.approx(208.0 - 96.0 * 0.1)  # 无道路对照 96 px/s
+    assert base_mech.x == pytest.approx(208.0 - 49.0 * 0.1)  # 无道路对照 49 px/s
     assert save_screenshot(game.screen, "e2_2_road_speed.png").exists()
 
     # --- 热量条（FR-A2）：显示值 lerp 200ms 线性收敛不超调 ---

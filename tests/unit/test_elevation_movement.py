@@ -11,7 +11,7 @@ from pymc2.services.battle_service import BattleService
 from pymc2.services.order_dispatcher import OrderDispatcher
 
 DT = 0.05
-BASE_STEP = MOVE_SPEED_PX_S * DT  # 4.8px/帧（无机动惩罚）
+BASE_STEP = MOVE_SPEED_PX_S * DT  # 2.45px/帧（无机动惩罚）
 
 
 def _grid(elev: dict[tuple[int, int], int]) -> ElevationGrid:
@@ -102,7 +102,7 @@ class TestMovementCost:
         target = _tile_center((7, 10))
         assert down.move_mech("px-01", *target)  # Δ-3 下坡放行
         assert flat.move_mech("px-01", *target)
-        for _ in range(10):
+        for _ in range(20):  # 32px / 2.45px/帧 ≈ 14 帧（R10-③ 速度减半后扩预算）
             down.tick(DT)
             flat.tick(DT)
         assert down_mech.x == flat_mech.x  # 下坡每帧与 flat 完全一致（×1.0）

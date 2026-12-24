@@ -212,6 +212,37 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   - 钉测：test_r9_settlement_battlelog 9 例（destroy/recover RP/重创阵亡/
     环形上限/V 开关/绘制 smoke/关闭态 no-op/源码 pin ×2）+ settlement 守卫
     新例；demo 25s 冒烟（菜单跳过 → 任务循环 → 无崩溃）。
+  - R9 收口（c9fef6a + E501 修复 d6f225a/CI 51604824849 success）：全量
+    1862 passed 2 skipped。教训：KEYBOARD_REF_LINES 改动需全仓 grep 钉测；
+    提交前 lint 覆盖全部改动文件（含 tests——g3_ui 注释 E501 漏检实证）。
+* 2026-12-24 波 R10（用户五问考证落地）：
+  - Q1 官方探索范围考证：mc2_01.abl L83-84 sensorTrigger1/2 传感器触发器布尔 +
+    Warrior FSM setTargetPriority CONTACT_CRITERIA_VISUAL_OR_SENSOR 半径
+    125-300px——官方 = 传感器/视觉探索范围 + 分组触发器，非一并激活。R7 逐单位
+    接触半径即该语义近似；分组整队激活（willRequestHelp/sensorTrigger 区域语义）
+    留 R11 候选。
+  - R10-① 战报分级配色（「不明显」反馈）：击毁橙/阵亡红（px- 前缀判己方）/
+    重创黄/回收绿/对象灰 + 底条加深 130→160。
+  - R10-② 3D HUD 补战术 minimap（「下方没有缩略图」——true3d 无底栏面板根因）：
+    程序化高程分档底图 + bake_minimap 水域/森林叠加链复用 + draw_minimap_overlay
+    （视野框/单位点/雷达三态/目标星标）；按 service 身份缓存；HUD 条上方左下。
+  - R10-③ 速度官方直源（「速度偏快」）：单位表 MaxRunSpeed 23 m/s（mech_talon/
+    bushwacker/madcat.csv）× tile 10m → 跑 73.6 px/s = 走 49 × 1.5；载具 66
+    （scoutcopter 31 m/s → 跑 99）。旧机甲 96/载具 120 px/s 超官方全部上限
+    （Anubis 35 = 112）。全局运动数学不变（单常量改）。
+  - R10-④ 出击部署缓冲（「点击出击就已开始战斗」——官方简报后 deploy 摆位阶段）：
+    简报确认 → 3s 冻结期（tick/特效/AI 挂起、倒计时 overlay、玩家可下令摆位
+    ——指令即刻受理开战生效）；归零自动开战；demo 无简报不受影响。
+  - 钉测：test_r10_feedback 8 例（战报双色/minimap 烘焙+smoke/速度常量+1s 位移
+    /部署期冻结→自动开战全链）+ R9 钉测元组化同步。
+  - S4 全量回归波及清零（速度减半 25 失败→修复 9 文件）：帧预算扩容（m1 60→150
+    帧/battle_service 20→30 tick/elevation 下坡 10→20 帧）；期望值常量化重推
+    （order_replay 272+7×49×DT、t65 变速下界 2×MOVE_SPEED_PX_S）；时序语义重钉
+    （p4 fixture px-02 HOLD——行军放缓后 px+px-02 合火力会在南移途中击毁 ex-01
+    致锁清除；p1b 高点开火改「弹丸在飞或已落地（hull 75）」二态——73.5px/s 下
+    tile 进入与到达间隔 ≈ 弹丸飞行时长；w9_phase4 击发记账 (13,11)→(11,11)
+    ——新时间线热惩罚临界弹/浪费弹不再出现）。yield/mech/chassis/vehicle/u7/
+    道路/高程 18 例按 2.45px/帧步长换算。ruff 全仓过、mypy src 过（CI 口径）。
 
 
 

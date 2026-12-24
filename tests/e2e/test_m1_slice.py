@@ -90,8 +90,8 @@ def test_m1_full_chain_selected_moved_auto_fired_damaged(game: main_module.Game)
     )
     saved.append(save_screenshot(game.screen, "02_move_order.png"))
 
-    # --- 步骤 3：tick 推进至到位（256px / 96px/s ≈ 2.67s；期间自动开火弹丸落地）---
-    for _ in range(60):
+    # --- 步骤 3：tick 推进至到位（256px / 49px/s ≈ 5.22s；期间自动开火弹丸落地）---
+    for _ in range(150):
         main_module.run_frame(game, 0.05)
         if player.move_target is None:
             break

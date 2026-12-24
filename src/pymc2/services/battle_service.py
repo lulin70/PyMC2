@@ -381,9 +381,9 @@ class BattleService:
     def _climb_multiplier(self, mech: Unit, target: tuple[float, float], dt: float) -> float:
         """本帧移动步长加成（2.23 同点接入道路系数 + P1-A 上坡耗时加成，乘法复合）。
 
-        - 道路（2.23）：所在 tile ∈ road_tiles → ×ROAD_SPEED_MULTIPLIER（96 → 120
-          px/s 基线；按当前 tile 判定——道路全程提速，非仅进格帧；road_tiles=None
-          恒不生效，存量零改动）；
+        - 道路（2.23）：所在 tile ∈ road_tiles → ×ROAD_SPEED_MULTIPLIER（49 → 61.25
+          px/s 基线，R10-③ 官方速度直源；按当前 tile 判定——道路全程提速，非仅进格
+          帧；road_tiles=None 恒不生效，存量零改动）；
         - 高程（P1-A）：本帧将进入 tile 高于当前 tile 时耗时 ×CLIMB_COST_PER_LEVEL^Δ
           （即步长速度取倒数 1/1.5^Δ，上坡变慢；下坡/平地 ×1.0 不加速）。
 

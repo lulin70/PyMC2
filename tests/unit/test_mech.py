@@ -6,7 +6,14 @@ import math
 
 import pytest
 
-from pymc2.domain.entities.mech import HEADING_STEPS, Faction, Mech, Weapon, heading_bucket
+from pymc2.domain.entities.mech import (
+    HEADING_STEPS,
+    MOVE_SPEED_PX_S,
+    Faction,
+    Mech,
+    Weapon,
+    heading_bucket,
+)
 from pymc2.infrastructure.mesh_render import HEADING_STEPS as RENDER_HEADING_STEPS
 
 
@@ -22,14 +29,16 @@ class TestMovement:
 
     def test_tick_moves_toward_target_at_fixed_speed(self) -> None:
         mech = make_mech()
-        mech.move_to(292.0, 100.0)  # 距离 192px，速度 96px/s
+        mech.move_to(292.0, 100.0)  # 距离 192px，速度 49px/s（R10-③ 官方直源）
         mech.tick(1.0)
-        assert mech.position == (196.0, 100.0)
+        assert mech.position == (100.0 + MOVE_SPEED_PX_S, 100.0)
         assert mech.move_target == (292.0, 100.0)
 
     def test_tick_arrives_snaps_and_clears_target(self) -> None:
         mech = make_mech()
-        mech.move_to(196.0, 100.0)  # 距离 96px，一步到位
+        mech.move_to(196.0, 100.0)  # 距离 96px，两 tick 到位（49×2 > 96）
+        mech.tick(1.0)
+        assert mech.position == (100.0 + MOVE_SPEED_PX_S, 100.0)
         mech.tick(1.0)
         assert mech.position == (196.0, 100.0)
         assert mech.move_target is None
@@ -38,8 +47,9 @@ class TestMovement:
         mech = make_mech()
         mech.move_to(196.0, 196.0)  # 对角线距离约 135.8px
         mech.tick(1.0)
-        assert mech.position[0] == pytest.approx(167.85, abs=0.5)
-        assert mech.position[1] == pytest.approx(167.85, abs=0.5)
+        diag = MOVE_SPEED_PX_S / math.sqrt(2.0)
+        assert mech.position[0] == pytest.approx(100.0 + diag, abs=0.5)
+        assert mech.position[1] == pytest.approx(100.0 + diag, abs=0.5)
 
     def test_dead_mech_does_not_move(self) -> None:
         mech = make_mech()
@@ -93,7 +103,8 @@ class TestHeading:
 
     def test_heading_kept_after_arrival(self) -> None:
         mech = make_mech()
-        mech.move_to(160.0, 100.0)  # 东移一步到位
+        mech.move_to(160.0, 100.0)  # 东移两 tick 到位（49×2 > 60）
+        mech.tick(1.0)
         mech.tick(1.0)
         assert mech.move_target is None
         assert mech.heading == 4  # 到达吸附帧保持最后移动方向

@@ -150,7 +150,10 @@ def test_los_blocked_then_high_ground_engagement(los_game: main_module.Game) -> 
     assert service.elevation.elevation_at(px.tile) == 2
     assert service.elevation.has_line_of_sight(px.tile, enemy.tile) is True
     assert px.attack_target_id == enemy.id  # 通视即锁定
-    assert len(_player_shots(game)) == 1  # 进入高点 tile 即开火（冷却零消耗前置就绪）
+    # 进入高点 tile 即开火（冷却零消耗前置就绪）。R10-③ 行军 73.5px/s：高点 tile 进入
+    # 与到达间隔 ≈0.35s ≈ 弹丸飞行时长 → 检查时弹丸在飞、或恰已落地命中（hull 75），
+    # 二态皆实证「通视即开火」。
+    assert len(_player_shots(game)) == 1 or enemy.hull == 75
     if service.projectiles:
         main_module.run_frame(game, 1 / 60)  # 弹丸飞行帧留影
     saved.append(save_screenshot(game.screen, "02_high_ground_projectile.png"))

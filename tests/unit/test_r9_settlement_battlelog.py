@@ -30,21 +30,24 @@ class TestBattleLog:
         game = game_true3d
         game.battle_log.clear()
         game.service.combat_hook("destroy", {"target_id": "ex-01", "x": 0.0, "y": 0.0})
-        assert list(game.battle_log) == ["击毁 ex-01"]
+        assert list(game.battle_log) == [("击毁 ex-01", main_module.BATTLE_LOG_COLOR_KILL)]
 
     def test_recover_event_logged_with_rp(self, game_true3d: main_module.Game) -> None:
         game = game_true3d
         game.battle_log.clear()
         game.requisition_points = 0
         game.service.combat_hook("object_recovered", {"hull_ratio": 0.5, "unit_id": "ex-01"})
-        assert list(game.battle_log) == ["回收残骸 +22 RP"]  # round(SALVAGE_BASE_RP × 0.5) 单一公式两处消费
+        assert list(game.battle_log) == [("回收残骸 +22 RP", main_module.BATTLE_LOG_COLOR_RECOVER)]
 
     def test_crippled_and_death_logged(self, game_true3d: main_module.Game) -> None:
         game = game_true3d
         game.battle_log.clear()
         game.service.combat_hook("radio", {"event": "mechcrippled", "unit_id": "px-02", "pilot": 2})
         game.service.combat_hook("radio", {"event": "deathscream", "unit_id": "px-02", "pilot": 2})
-        assert list(game.battle_log) == ["警告：px-02 完好率不足 40%", "px-02 阵亡"]
+        assert list(game.battle_log) == [
+            ("警告：px-02 完好率不足 40%", main_module.BATTLE_LOG_COLOR_CRIPPLED),
+            ("px-02 阵亡", main_module.BATTLE_LOG_COLOR_DEATH),
+        ]
 
     def test_ring_buffer_capped_at_six(self, game_true3d: main_module.Game) -> None:
         game = game_true3d

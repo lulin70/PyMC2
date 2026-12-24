@@ -212,6 +212,10 @@ SETTLEMENT_CONTINUE_KEYS = frozenset({pygame.K_RETURN, pygame.K_KP_ENTER, pygame
 # R9 结算屏防误触（R5 简报冷却同口径）：战斗连点余波会「即开即关」结算屏——
 # 打开首 24 帧（0.4s）确认零消费；QUIT 恒受理。
 SETTLEMENT_MISCONFIRM_GUARD_FRAMES = 24
+# R10-④ 出击部署缓冲（用户反馈「点击出击就已经开始战斗」——官方简报后有部署摆位
+# 阶段再开战）：确认进战斗后 3 秒冻结期，倒计时后开战；期间玩家可下令摆位（指令
+# 即刻受理、tick 冻结生效于开战）。
+DEPLOY_FREEZE_S = 3.0
 
 
 def _default_script_path() -> Path:
@@ -357,8 +361,9 @@ class Game:
     mechlopedia_list_rect: pygame.Rect | None = None  # C3：官方 Rect0 列表区（None=程序化列表区）
     show_keyboard_ref: bool = False  # G3 键位帮助浮层（H 键翻转；任意键关闭）
     # R9 战报追踪浮层（用户反馈：战败/战胜不清楚——战斗详情供 debug，将来可关）：
-    # combat_hook 事件文本环形队列（击毁/重创/阵亡/回收/摧毁对象），V 键开关。
-    battle_log: deque[str] = field(default_factory=lambda: deque(maxlen=6))
+    # combat_hook 事件环形队列（击毁/重创/阵亡/回收/摧毁对象），V 键开关。
+    # R10-① 用户反馈「不明显」：(文本, 颜色) 分级——击毁橙/阵亡红/重创黄/回收绿/对象灰。
+    battle_log: deque[tuple[str, tuple[int, int, int]]] = field(default_factory=lambda: deque(maxlen=6))
     battle_log_visible: bool = True
     # H2 攻击模式/瞄准/空袭状态（原版 mState_* 语义：按键选择状态 → 下一步点击执行）。
     attack_mode: str | None = None  # "short"/"medium"/"long"/"energy"/"default"（ALT+S/M/L/A/D）
@@ -370,6 +375,9 @@ class Game:
     # battle。briefing 态事件路由先于暂停路由（handle_event 分派顺序），空格确认与
     # 2.16 暂停互斥零串扰（批 A 结算 overlay 先例同款）。
     briefing: BriefingData | None = None
+    # R10-④ 出击部署缓冲：简报确认后 3 秒冻结期（倒计时 overlay + tick/AI 挂起，
+    # 玩家可下令摆位）；None = 无部署期（demo/读档口径）。
+    deploy_timer_s: float | None = None
     # W4 存档：战役状态引用（存档需 RP/名册/任务指针；读档后整体替换）。
     campaign: CampaignState | None = None
     # 2.16 暂停（M2）：空格切换；暂停期 run_frame 跳过 service.tick 但事件路由照常，
@@ -393,6 +401,14 @@ class Game:
     screen_transition: ScreenTransition | None = None
 
 
+# R10-① 战报颜色分级（用户反馈「不明显」——事件类型一色一位，扫一眼分清敌我态势）。
+BATTLE_LOG_COLOR_KILL = (255, 140, 60)  # 击毁（橙）
+BATTLE_LOG_COLOR_DEATH = (255, 80, 80)  # 阵亡（红）
+BATTLE_LOG_COLOR_CRIPPLED = (255, 210, 80)  # 重创警告（黄）
+BATTLE_LOG_COLOR_RECOVER = (120, 220, 120)  # 回收残骸（绿）
+BATTLE_LOG_COLOR_OBJECT = (170, 180, 190)  # 摧毁场景对象（灰）
+
+
 def _bind_combat_hook(game: Game) -> None:
     """W7 combat_hook 注册（D5）：fire/impact/destroy 同帧双分发——FXDirector 与
     AudioBus 各自消费（特效发射 + 音效触发对齐事件帧，FR-3.2）。读档重建 service
@@ -401,20 +417,24 @@ def _bind_combat_hook(game: Game) -> None:
     def _dispatch(kind: str, payload: dict) -> None:
         game.fx.on_event(kind, payload)
         game.audio.on_event(kind, payload)
-        # R9 战报追踪：战斗详情入环形队列（V 键浮层开关——debug 可关）。
+        # R9 战报追踪：战斗详情入环形队列（V 键浮层开关——debug 可关）；R10-① 分级配色。
         if kind == "destroy":
-            game.battle_log.append(f"击毁 {payload['target_id']}")
+            target_id = str(payload["target_id"])
+            color = BATTLE_LOG_COLOR_DEATH if target_id.startswith("px-") else BATTLE_LOG_COLOR_KILL
+            game.battle_log.append((f"击毁 {target_id}", color))
         elif kind == "object_recovered":
-            game.battle_log.append(f"回收残骸 +{round(float(payload['hull_ratio']) * SALVAGE_BASE_RP)} RP")
+            game.battle_log.append(
+                (f"回收残骸 +{round(float(payload['hull_ratio']) * SALVAGE_BASE_RP)} RP", BATTLE_LOG_COLOR_RECOVER)
+            )
         elif kind == "object_destroyed":
-            game.battle_log.append("摧毁场景对象")
+            game.battle_log.append(("摧毁场景对象", BATTLE_LOG_COLOR_OBJECT))
         elif kind == "radio":
             event = payload.get("event")
             unit = payload.get("unit_id", "?")
             if event == "mechcrippled":
-                game.battle_log.append(f"警告：{unit} 完好率不足 40%")
+                game.battle_log.append((f"警告：{unit} 完好率不足 40%", BATTLE_LOG_COLOR_CRIPPLED))
             elif event == "deathscream":
-                game.battle_log.append(f"{unit} 阵亡")
+                game.battle_log.append((f"{unit} 阵亡", BATTLE_LOG_COLOR_DEATH))
         # H4 战场打捞（TACTICAL_ORDER_RECOVER）：残骸按完好度折算 RP 即时入账
         # （折算口径与战后 SalvageService.salvage_value 同式——单一公式两处消费）。
         if kind == "object_recovered" and game.requisition_points is not None:
@@ -1039,14 +1059,16 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         if game.frames - game.briefing_open_frame < 24:
             return
         if event.type == pygame.KEYDOWN and is_confirm_key(event.key):
-            _request_screen(game, "battle")  # 确认进战斗（briefing 态收口）
+            # R10-④ 确认进战斗 → 部署缓冲 3s（官方 deploy 摆位阶段语义近似）
+            _request_screen(game, "battle", apply=lambda g: setattr(g, "deploy_timer_s", DEPLOY_FREEZE_S))
         elif (
             event.type == pygame.MOUSEBUTTONDOWN
             and event.button == 1
             and game.briefing_deploy_rect is not None
             and game.briefing_deploy_rect.collidepoint(event.pos)
         ):
-            _request_screen(game, "battle")  # V5b 官方 PLAY 几何接管（mcl_mn.fit Button5 直源）
+            # V5b 官方 PLAY 几何接管（mcl_mn.fit Button5 直源）+ R10-④ 部署缓冲
+            _request_screen(game, "battle", apply=lambda g: setattr(g, "deploy_timer_s", DEPLOY_FREEZE_S))
         return
     if event.type == pygame.MOUSEMOTION:
         # R4 Mac 人体工学：OPTION+左键拖拽 = 相机旋转/俯仰（Mac 触控板友好——
@@ -1427,6 +1449,29 @@ def run_frame(game: Game, dt: float) -> None:
         _draw_battle_overlays(game)  # G3：编队栏 + 键位帮助（暂停观察态同绘）
         _finish_frame(game)
         return
+    # R10-④ 出击部署缓冲：tick/特效/动画冻结（战斗时间未开始——官方 deploy 摆位
+    # 阶段语义近似），事件路由照常（玩家可下令摆位——指令即刻受理、开战生效），
+    # 相机照常；倒计时归零自动开战。
+    if game.deploy_timer_s is not None:
+        game.deploy_timer_s = game.deploy_timer_s - dt
+        if game.deploy_timer_s <= 0.0:
+            game.deploy_timer_s = None  # 开战
+        else:
+            update_camera(game, dt)
+            game.renderer.render(
+                game.service,
+                game.camera.x,
+                game.camera.y,
+                auto_command=game.player_commander is not None,
+                show_hints=not game.demo_mode,
+                mission_id=game.mission_id,
+                requisition_points=game.requisition_points,
+                time_scale=game.time_scale,
+                panel_tab=game.panel_tab,
+            )
+            _draw_battle_overlays(game)  # 含部署倒计时 overlay
+            _finish_frame(game)
+            return
     if game.command_buffer:
         # 2.16 恢复逐帧出队：每帧 1 条，保序（DOD ≥3 条缓冲恢复语义）。
         buffered = game.command_buffer.pop(0)
@@ -1508,6 +1553,12 @@ def _draw_battle_overlays(game: Game) -> None:
         draw_keyboard_ref(game.screen)
     _draw_mode_hint(game)
     _draw_battle_log(game)
+    if game.deploy_timer_s is not None:  # R10-④ 部署倒计时（出击后摆位窗口）
+        font = pygame.font.SysFont(_HUD_CJK_FONTS, 20, bold=True)
+        countdown = f"部署期 {max(game.deploy_timer_s, 0.0):.1f}s"
+        text = font.render(f"{countdown} —— 可下令摆位，倒计时后开战", True, _HINT_COLOR)
+        surface = game.screen
+        surface.blit(text, text.get_rect(midtop=(surface.get_width() // 2, 40)))
 
 
 def _draw_battle_log(game: Game) -> None:
@@ -1519,10 +1570,10 @@ def _draw_battle_log(game: Game) -> None:
     surface = game.screen
     lines = list(game.battle_log)
     panel = pygame.Surface((320, 10 + len(lines) * 22), pygame.SRCALPHA)
-    panel.fill((0, 0, 0, 130))
+    panel.fill((0, 0, 0, 160))  # R10-① 底条加深（对比度——用户反馈「不明显」）
     surface.blit(panel, (8, 8))
-    for index, text in enumerate(lines):
-        surface.blit(font.render(text, True, _HINT_COLOR), (16, 12 + index * 22))
+    for index, (text, color) in enumerate(lines):
+        surface.blit(font.render(text, True, color), (16, 12 + index * 22))
 
 
 _HUD_CJK_FONTS = "PingFang SC, Hiragino Sans GB, STHeiti, Microsoft YaHei, Noto Sans CJK SC, WenQuanYi Micro Hei"
@@ -1625,7 +1676,7 @@ def _run_mission_pak_session(
     if not args.demo:
         _open_briefing_state(game, args.mission_pak.stem.upper(), args.mission_pak.stem.upper(), None, 0)
     while game.running and not MissionChain.is_victory(battle) and not MissionChain.is_defeat(battle):
-        if game.screen_state == "battle":  # T-B D5：简报确认前战斗推进/AI 指令挂起（2.33 同款）
+        if game.screen_state == "battle" and game.deploy_timer_s is None:  # 2.33/R10-④ 挂起同款
             if player_ai is not None:
                 player_ai.update(battle, game.dispatcher)
             enemy_ai.update(battle, game.dispatcher)
@@ -2233,7 +2284,8 @@ def main(argv: Sequence[str] = ()) -> int:
                     and not chain.is_victory(battle)
                     and not chain.is_defeat(battle)
                 ):
-                    if game.screen_state == "battle":  # 2.33：简报确认前战斗推进/AI 指令挂起
+                    # R10-④：部署期 AI/自动交战挂起（2.33 简报挂起同口径）
+                    if game.screen_state == "battle" and game.deploy_timer_s is None:
                         if player_ai is not None:
                             player_ai.update(battle, game.dispatcher)
                         enemy_ai.update(battle, game.dispatcher)

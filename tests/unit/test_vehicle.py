@@ -71,9 +71,12 @@ class TestMobility:
         assert vehicle.mobile is True
         assert vehicle.move_speed_px_s == VEHICLE_MOVE_SPEED_PX_S
         vehicle.move_to(120.0, 0.0)
-        vehicle.tick(0.5)  # 120 px/s × 0.5s = 60px
-        assert vehicle.x == pytest.approx(60.0)
-        vehicle.tick(0.5)
+        vehicle.tick(0.5)  # 66 px/s × 0.5s = 33px（R10-③ 官方直源）
+        assert vehicle.x == pytest.approx(33.0)
+        for _ in range(8):
+            vehicle.tick(0.5)
+            if vehicle.move_target is None:
+                break
         assert (vehicle.x, vehicle.y) == (120.0, 0.0)
         assert vehicle.move_target is None
 

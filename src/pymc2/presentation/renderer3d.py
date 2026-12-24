@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import pygame
 
-from pymc2.domain.entities.mech import FALL_ROTATION_DEG, HIT_PULSE_S
+from pymc2.domain.entities.mech import FALL_ROTATION_DEG, HIT_PULSE_S, MAP_SIZE_PX, MAP_TILES, TILE_SIZE_PX
 from pymc2.domain.terrain_rules import water_tiles_from_grid
 from pymc2.infrastructure.mc2_assets import UNIT_SPRITE_NAMES
 from pymc2.infrastructure.mission_pak import load_object_types
@@ -35,6 +35,8 @@ from pymc2.presentation.camera3d import Camera3D
 from pymc2.presentation.camera_keys import CameraKeys
 from pymc2.presentation.mech3d import WALK_PHASE_COUNT, MechMesh3D
 from pymc2.presentation.scene3d import TERRAIN_TILE_PX, WU_TO_PX, GLScene, TerrainMesh, water_wave_z
+from pymc2.presentation.tactical_hud import MINIMAP_SIZE_PX, bake_minimap, draw_minimap_overlay
+from pymc2.services.sensor_service import detect
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -89,6 +91,28 @@ def _gesture_pose(knock_p: float | None, pulse: float, hit_dir: str) -> tuple[fl
     return pitch_deg, roll_deg
 
 
+# R10-② 3D minimap 底图高程分档配色（官方 terrace 高程观感同族：低→高渐亮绿）。
+_MINIMAP_ELEV_SHADES = ((74, 106, 60), (86, 122, 70), (100, 138, 82), (116, 154, 96))
+
+
+def _bake_minimap_from_elevation(service: BattleService) -> pygame.Surface:
+    """程序化高程底图 → bake_minimap（2D 地形面缺位——3D 网格无 2D 快照；逐 tile
+    分档填色复用 water/forest 叠加链，输出与 2D TACMAP 同尺度同观感）。"""
+    terrain = pygame.Surface((MAP_SIZE_PX, MAP_SIZE_PX))
+    for tile_y in range(MAP_TILES):
+        for tile_x in range(MAP_TILES):
+            level = min(int(service.elevation.elevation_at((tile_x, tile_y))), 3)
+            terrain.fill(
+                _MINIMAP_ELEV_SHADES[level],
+                pygame.Rect(tile_x * TILE_SIZE_PX, tile_y * TILE_SIZE_PX, TILE_SIZE_PX, TILE_SIZE_PX),
+            )
+    return bake_minimap(
+        terrain,
+        water_tiles=water_tiles_from_grid(service.elevation),
+        forest_tiles=service.forest_tiles,
+    )
+
+
 @dataclass
 class Renderer3D:
     """真 3D 渲染器（Renderer 同协议）：GL 世界 + NDC 2D 叠加合成。"""
@@ -106,6 +130,9 @@ class Renderer3D:
 
     size: tuple[int, int] = field(init=False)
     sensor_radius_tiles: int = 6  # 2.28 雷达三态（HUD 呈现口径；main 直赋）
+    # R10-② 3D minimap 底图缓存（按 service 身份——读档换战局重建）。
+    _minimap_base: pygame.Surface | None = field(default=None, init=False)
+    _minimap_service_key: int | None = field(default=None, init=False)
     fall_enabled: bool = False  # 2.20 Fall 倒地（v1 存储即接口——domain falling 态接线留痕）
     terrain_atlas_active: bool = False  # T5-1c-2：per-quad 真链图集是否接管地形纹理
     _time_scale: float = 1.0  # T6-3 变速 HUD 显示（render 注入，非 init 字段）
@@ -795,8 +822,41 @@ class Renderer3D:
                 pygame.Rect(min(sx0, sx1), min(sy0, sy1), abs(sx1 - sx0), abs(sy1 - sy0)),
                 2,
             )
+        self._draw_minimap(service, cam_x, cam_y, overlay)
         self._gl.upload_hud(overlay)
         self._gl.render_hud()
+
+    def _draw_minimap(self, service: BattleService, cam_x: float, cam_y: float, overlay: pygame.Surface) -> None:
+        """R10-② 用户反馈「下方没有缩略图」：3D HUD 补战术 minimap（2D TACMAP 同链
+        ——draw_minimap_overlay 复用：视野框/单位点/雷达三态/目标星标；底图程序化
+        高程烘焙按 service 身份缓存）。位置 = HUD 条上方左下（2D 程序化布局同款）。"""
+        if self._minimap_base is None or self._minimap_service_key != id(service):
+            self._minimap_base = _bake_minimap_from_elevation(service)
+            self._minimap_service_key = id(service)
+        width, height = self.size
+        corners = [
+            self.screen_to_world(float(sx), float(sy), cam_x, cam_y)
+            for sx, sy in ((0, 0), (width, 0), (width, height), (0, height))
+        ]
+        target = None
+        for uid in service.selected_ids:
+            mech = service.get(uid)
+            if mech is not None and mech.attack_target_id is not None:
+                candidate = service.get(mech.attack_target_id)
+                if candidate is not None and candidate.alive:
+                    target = candidate
+                    break
+        sensor_states = detect(service, self.sensor_radius_tiles) if self.sensor_radius_tiles is not None else None
+        draw_minimap_overlay(
+            overlay,
+            origin=(8, height - 56 - MINIMAP_SIZE_PX),
+            base=self._minimap_base,
+            viewport_corners_world=corners,
+            units=list(service.mechs.values()),
+            target=target,
+            sensor_states=sensor_states,
+            sensor_radius_tiles=self.sensor_radius_tiles,
+        )
 
     def draw_settlement_overlay(self, title: str, lines: Sequence[str]) -> None:
         """任务结算遮罩（Renderer.draw_settlement_overlay 同语义）：半透明黑底 +

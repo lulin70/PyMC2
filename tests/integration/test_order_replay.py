@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from pymc2.domain.entities.mech import Faction
+from pymc2.domain.entities.mech import MOVE_SPEED_PX_S, Faction
 from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType, TacticalOrder
 from pymc2.services.ai_commander import AiCommander
 from pymc2.services.battle_service import create_m2_battle
@@ -78,11 +78,11 @@ class TestReplayConsistency:
         # 位置语义校验：GUARD/STOP 在移动途中叫停，谁都没走到目标点
         positions = snap_a["positions"]
         assert positions["ex-01"] == (592.0, 336.0)  # 敌方未被移动
-        # px-01：先横移 4 步（x=227.2）被改派至 (464,400)，斜走 2 步后被 GUARD 叫停
-        assert 227.2 < positions["px-01"][0] < 400.0
+        # px-01：先横移 4 步（x=208+4×2.45=217.8）被改派至 (464,400)，斜走 2 步后被 GUARD 叫停
+        assert 208 + 4 * MOVE_SPEED_PX_S * FRAME_DT_S < positions["px-01"][0] < 400.0
         assert 336.0 < positions["px-01"][1] < 400.0
-        # px-02：纯横移 7 步后被 STOP 叫停（272 + 7 × 4.8px）
-        assert positions["px-02"][0] == pytest.approx(272 + 7 * 4.8, abs=0.01)
+        # px-02：纯横移 7 步后被 STOP 叫停（272 + 7 × 2.45px）
+        assert positions["px-02"][0] == pytest.approx(272 + 7 * MOVE_SPEED_PX_S * FRAME_DT_S, abs=0.01)
         assert positions["px-02"][1] == pytest.approx(336.0, abs=0.01)
         log = snap_a["log"]
         assert len(log) == 8

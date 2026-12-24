@@ -1,8 +1,8 @@
 """让路协商单元测试（MC2-05 直线插值版）：占位快照、静态阻挡、互换对冲、超时阀、
 穿越语义、计数清零生命周期与渲染 y 排序 tie-break。
 
-几何约定：dt=0.05 → 步长 96×0.05=4.8px；row 10 tile 中心 y=336.0；
-tile 边界为 32 的整数倍（tile(5,10) 中心 x=176.0）。
+几何约定：dt=0.05 → 步长 49×0.05=2.45px（R10-③ 官方速度直源）；
+row 10 tile 中心 y=336.0；tile 边界为 32 的整数倍（tile(5,10) 中心 x=176.0）。
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pymc2.domain.entities.mech import Faction, Mech
 from pymc2.presentation.renderer import Renderer
 from pymc2.services.battle_service import YIELD_TIMEOUT_TICKS, BattleService
 
-DT = 0.05  # 每帧步长 4.8px
+DT = 0.05  # 每帧步长 2.45px
 
 
 def _mech(mech_id: str, faction: Faction, x: float, y: float, *, alive: bool = True) -> Mech:
@@ -26,7 +26,7 @@ def _mech(mech_id: str, faction: Faction, x: float, y: float, *, alive: bool = T
 
 def _blocked_pair(service: BattleService, *, yield_ticks: int = 0) -> tuple[Mech, Mech]:
     """构造「移动者即将进入 tile(6,10)、静态占据者站 tile(6,10) 中心」的最小对局。"""
-    mover = _mech("m", Faction.PLAYER, 188.0, 336.0)  # tile(5,10)，下帧进入 tile(6,10)
+    mover = _mech("m", Faction.PLAYER, 190.0, 336.0)  # tile(5,10)，下帧 192.45 进入 tile(6,10)
     static = _mech("s", Faction.ENEMY, 208.0, 336.0)  # tile(6,10) 中心
     service.add_mech(mover)
     service.add_mech(static)
@@ -43,7 +43,7 @@ class TestOccupancySnapshot:
         service = BattleService()
         service.add_mech(_mech("s", Faction.PLAYER, 336.0, 336.0))  # tile(10,10)
         service.add_mech(_mech("d", Faction.ENEMY, 368.0, 336.0, alive=False))  # tile(11,10)
-        mover = _mech("m", Faction.PLAYER, 188.0, 336.0)
+        mover = _mech("m", Faction.PLAYER, 190.0, 336.0)
         service.add_mech(mover)
         mover.move_to(208.0, 336.0)
 
@@ -52,7 +52,7 @@ class TestOccupancySnapshot:
         assert snapshot.static_tiles == {(10, 10): "s"}  # 阵亡不入表
         frame = snapshot.movers["m"]
         assert frame.current_tile == (5, 10)
-        assert frame.next_tile == (6, 10)  # 188+4.8=192.8 → tile 6
+        assert frame.next_tile == (6, 10)  # 190+2.45=192.45 → tile 6
         assert frame.target_tile == (6, 10)
 
     def test_near_arrival_mover_predicts_target_tile(self) -> None:
@@ -76,14 +76,14 @@ class TestStaticBlockYield:
 
         service.tick(DT)
 
-        assert mover.position == (188.0, 336.0)  # 冻结在 tile(5,10) 边界内
+        assert mover.position == (190.0, 336.0)  # 冻结在 tile(5,10) 边界内
         assert mover.move_target == (208.0, 336.0)  # 指令保持（朝向语义：不丢目标）
         assert static.position == (208.0, 336.0)
         assert service._yield_ticks["m"] == 1
 
         service.tick(DT)
 
-        assert mover.position == (188.0, 336.0)
+        assert mover.position == (190.0, 336.0)
         assert service._yield_ticks["m"] == 2
 
     def test_yield_keeps_weapon_and_heat_ticking(self) -> None:
@@ -102,7 +102,7 @@ class TestStaticBlockYield:
     def test_block_only_when_entering_new_tile(self) -> None:
         """tile 内移动不阻挡：自由推进至边界，进入被占 tile 的首帧才冻结。"""
         service = BattleService()
-        mover = _mech("m", Faction.PLAYER, 176.0, 336.0)
+        mover = _mech("m", Faction.PLAYER, 184.6, 336.0)
         service.add_mech(mover)
         service.add_mech(_mech("s", Faction.ENEMY, 208.0, 336.0))
         mover.move_to(208.0, 336.0)
@@ -111,12 +111,12 @@ class TestStaticBlockYield:
         service.tick(DT)
         service.tick(DT)
 
-        assert mover.position == pytest.approx((190.4, 336.0))  # 三帧均自由（tile 5 内）
+        assert mover.position == pytest.approx((191.95, 336.0))  # 三帧均自由（tile 5 内）
         assert "m" not in service._yield_ticks
 
         service.tick(DT)  # 第 4 帧将进入 tile(6,10) → 冻结
 
-        assert mover.position == pytest.approx((190.4, 336.0))
+        assert mover.position == pytest.approx((191.95, 336.0))
         assert service._yield_ticks["m"] == 1
 
 
@@ -150,8 +150,8 @@ class TestHeadOnSwap:
 
         service.tick(DT)
 
-        assert a.position == pytest.approx((180.8, 336.0))
-        assert b.position == pytest.approx((212.8, 336.0))
+        assert a.position == pytest.approx((178.45, 336.0))
+        assert b.position == pytest.approx((210.45, 336.0))
         assert service._yield_ticks == {}
 
 
@@ -184,7 +184,7 @@ class TestTimeoutValve:
 
         service.tick(DT)
 
-        assert mover.position == (188.0, 336.0)  # 计数恰为 90 → 仍让路
+        assert mover.position == (190.0, 336.0)  # 计数恰为 90 → 仍让路
         assert service._yield_ticks["m"] == YIELD_TIMEOUT_TICKS + 1
 
     def test_above_timeout_forces_passage_and_enters_tile(self) -> None:
@@ -193,7 +193,7 @@ class TestTimeoutValve:
 
         service.tick(DT)
 
-        assert mover.position == pytest.approx((192.8, 336.0))  # 强制通行
+        assert mover.position == pytest.approx((192.45, 336.0))  # 强制通行
         assert mover.tile == (6, 10)  # 进入新 tile → 计数清零
         assert "m" not in service._yield_ticks
 
@@ -224,7 +224,7 @@ class TestYieldCounterLifecycle:
         static.move_to(400.0, 336.0)  # 占据者转为移动 → 不再是静态阻挡源
         service.tick(DT)
 
-        assert mover.position == pytest.approx((192.8, 336.0))  # 恢复推进并进入 tile 6
+        assert mover.position == pytest.approx((192.45, 336.0))  # 恢复推进并进入 tile 6
         assert "m" not in service._yield_ticks  # 进入新 tile → 清零
 
     def test_counter_clears_on_stop_order(self) -> None:

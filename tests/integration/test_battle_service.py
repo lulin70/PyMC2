@@ -48,7 +48,7 @@ class TestMovement:
         player = service.get("px-01")
         assert player is not None
         assert service.move_mech("px-01", 464.0, 336.0) is True
-        for _ in range(20):
+        for _ in range(30):  # 256px / 49px/s ≈ 5.22s > 20×0.25s
             service.tick(0.25)
             if player.move_target is None:
                 break
