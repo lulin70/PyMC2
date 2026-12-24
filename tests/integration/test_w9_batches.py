@@ -104,8 +104,11 @@ class TestSpaceArbitration:
         """I1：结算态空格=继续（独立循环先消费）；战局态空格=暂停切换；互斥零串扰。"""
         game = _quiet_game(screen)
         # 结算 overlay：空格 → _show_settlement 立即返回（继续），paused 不受扰
+        # （R9 防误触守卫测试用 0 帧口径——生产缺省 24 帧冷却见 test_settlement_flow）
         _post_key(pygame.K_SPACE)
-        main_module._show_settlement(game, "MISSION FAILED", ("PRESS SPACE",), pygame.time.Clock(), timeout_s=5.0)
+        main_module._show_settlement(
+            game, "MISSION FAILED", ("PRESS SPACE",), pygame.time.Clock(), timeout_s=5.0, misconfirm_guard_frames=0
+        )
         assert game.running is True
         assert game.paused is False
         # 战局态：空格切换暂停，再切恢复

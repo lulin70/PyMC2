@@ -195,6 +195,23 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     「玩家主动接敌、待机位火力自由」正例钉测。
   - R7+R8 收口（42feebf/CI 51570494495 success）：全量 1853 passed 2 skipped
     + ruff/mypy 绿。
+* 2026-12-24 波 R9（用户反馈：①战败/战胜不清楚——战斗详情供 debug 将来可关；
+  ②战斗结束应进结算再看下一关，APP 突然结束 = BUG）：
+  - R9-① 战报追踪浮层：combat_hook 事件环形队列（maxlen 6）——击毁/重创警告/
+    阵亡/回收残骸 RP/摧毁对象；左上角半透明底条 CJK 渲染；V 键开关（缺省开，
+    键位冲突核对 V 空闲）；键位表 R/P/M/V 行改写（22 行不变——g3_ui 钉维持）。
+    H4 键位钉测同口径（c23f979 教训：KEYBOARD_REF_LINES 改动需全仓 grep 钉）。
+  - R9-② 结算屏防误触（APP 突然结束根因实锤）：_show_settlement 对任意
+    MOUSEBUTTONDOWN/确认键立即返回——战斗连点余波「即开即关」。修复：打开首
+    SETTLEMENT_MISCONFIRM_GUARD_FRAMES=24 帧（0.4s）确认零消费（R5 简报冷却
+    同口径）；QUIT 恒受理；misconfirm_guard_frames 注入口保留存量测试即时确认
+    语义（0 帧）+ 守卫钉测（余波点击被丢弃超时继续）。
+  - R9-③ 终局回主菜单：战役循环抽 _campaign_session（True=终局回菜单，
+    False=QUIT）；外层 while True——名册全灭/同关 3 败/战役完成 → 主菜单可
+    重开战役；--demo 单轮语义不变（终局即退）；QUIT 全路径收口不变。
+  - 钉测：test_r9_settlement_battlelog 9 例（destroy/recover RP/重创阵亡/
+    环形上限/V 开关/绘制 smoke/关闭态 no-op/源码 pin ×2）+ settlement 守卫
+    新例；demo 25s 冒烟（菜单跳过 → 任务循环 → 无崩溃）。
 
 
 

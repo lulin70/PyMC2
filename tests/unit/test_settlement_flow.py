@@ -101,8 +101,25 @@ def test_show_settlement_returns_on_confirm_key(screen: pygame.Surface) -> None:
     )
     clock = pygame.time.Clock()
     pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
-    main_module._show_settlement(game, "MISSION FAILED", ("PRESS ENTER",), clock, timeout_s=5.0)
-    assert game.running  # 正常继续路径：不退出
+    main_module._show_settlement(
+        game, "MISSION FAILED", ("PRESS ENTER",), clock, timeout_s=5.0, misconfirm_guard_frames=0
+    )
+    assert game.running  # 正常继续路径：不退出（守卫关闭口径——生产缺省见下例）
+
+
+def test_show_settlement_misconfirm_guard_drops_stale_confirm(screen: pygame.Surface) -> None:
+    """R9 防误触（用户实证：战斗连点余波「即开即关」结算屏 → APP 突然结束观感）：
+    打开首 24 帧鼠标/确认键零消费 → 战斗余波点击不关屏，超时/后续确认才继续。"""
+    game = main_module.Game(
+        screen=screen,
+        service=main_module.create_m2_battle(),
+        renderer=main_module.Renderer(screen),
+    )
+    clock = pygame.time.Clock()
+    pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(100, 100), button=1))
+    pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))
+    main_module._show_settlement(game, "MISSION FAILED", ("PRESS ENTER",), clock, timeout_s=0.15)
+    assert game.running  # 守卫期点击/按键被丢弃 → 超时自动继续（不退出）
 
 
 def test_show_settlement_quits_on_quit_event(screen: pygame.Surface) -> None:

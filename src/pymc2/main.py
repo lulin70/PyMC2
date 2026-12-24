@@ -32,6 +32,7 @@ import os
 import random
 import sys
 import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -125,6 +126,7 @@ LOAD_KEY = pygame.K_i  # W4 快读
 ROSTER_KEY = pygame.K_r  # W8 驾驶员面板（D6；键位冲突核对：WASD/方向键/F/Q/L/O/I/M 已占，R 空闲）
 MECHLOPEDIA_KEY = pygame.K_p  # G3 机体百科（键位冲突核对：P 空闲；ESC 退）
 KEYBOARD_REF_KEY = pygame.K_h  # G3 键位帮助浮层（键位冲突核对：H 空闲；任意键关）
+BATTLE_LOG_KEY = pygame.K_v  # R9 战报追踪浮层开关（键位冲突核对：V 空闲）
 _SAVE_SERVICE = SaveService()
 
 # F-B 相机视图预设（官方 F2-F5 召回 / CTRL+F2-F5 赋槽——missiongui.cpp:2413-2434
@@ -207,6 +209,9 @@ CLICK_MAX_DRAG_PX = 4.0  # 拖拽位移低于该阈值视为单击（保留 M1 �
 MAX_RETRIES_PER_MISSION = 3  # demo 同任务连续战败上限（防自动演示死循环）
 SETTLEMENT_CONFIRM_TIMEOUT_S = 6.0  # 结算画面停留上限（按键/点击可提前继续）
 SETTLEMENT_CONTINUE_KEYS = frozenset({pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE})
+# R9 结算屏防误触（R5 简报冷却同口径）：战斗连点余波会「即开即关」结算屏——
+# 打开首 24 帧（0.4s）确认零消费；QUIT 恒受理。
+SETTLEMENT_MISCONFIRM_GUARD_FRAMES = 24
 
 
 def _default_script_path() -> Path:
@@ -351,6 +356,10 @@ class Game:
     mechlopedia_layout: ButtonLayout | None = None  # C3：官方 mcl_en.fit 布局（None=程序化回退）
     mechlopedia_list_rect: pygame.Rect | None = None  # C3：官方 Rect0 列表区（None=程序化列表区）
     show_keyboard_ref: bool = False  # G3 键位帮助浮层（H 键翻转；任意键关闭）
+    # R9 战报追踪浮层（用户反馈：战败/战胜不清楚——战斗详情供 debug，将来可关）：
+    # combat_hook 事件文本环形队列（击毁/重创/阵亡/回收/摧毁对象），V 键开关。
+    battle_log: deque[str] = field(default_factory=lambda: deque(maxlen=6))
+    battle_log_visible: bool = True
     # H2 攻击模式/瞄准/空袭状态（原版 mState_* 语义：按键选择状态 → 下一步点击执行）。
     attack_mode: str | None = None  # "short"/"medium"/"long"/"energy"/"default"（ALT+S/M/L/A/D）
     aim_mode: MechLocation | None = None  # 部位瞄准（ALT+2/5/8；下次攻击生效一次）
@@ -392,6 +401,20 @@ def _bind_combat_hook(game: Game) -> None:
     def _dispatch(kind: str, payload: dict) -> None:
         game.fx.on_event(kind, payload)
         game.audio.on_event(kind, payload)
+        # R9 战报追踪：战斗详情入环形队列（V 键浮层开关——debug 可关）。
+        if kind == "destroy":
+            game.battle_log.append(f"击毁 {payload['target_id']}")
+        elif kind == "object_recovered":
+            game.battle_log.append(f"回收残骸 +{round(float(payload['hull_ratio']) * SALVAGE_BASE_RP)} RP")
+        elif kind == "object_destroyed":
+            game.battle_log.append("摧毁场景对象")
+        elif kind == "radio":
+            event = payload.get("event")
+            unit = payload.get("unit_id", "?")
+            if event == "mechcrippled":
+                game.battle_log.append(f"警告：{unit} 完好率不足 40%")
+            elif event == "deathscream":
+                game.battle_log.append(f"{unit} 阵亡")
         # H4 战场打捞（TACTICAL_ORDER_RECOVER）：残骸按完好度折算 RP 即时入账
         # （折算口径与战后 SalvageService.salvage_value 同式——单一公式两处消费）。
         if kind == "object_recovered" and game.requisition_points is not None:
@@ -1152,6 +1175,8 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             _toggle_mechlopedia(game)  # G3 机体百科（P 键；roster 同款拦截路由）
         elif event.key == KEYBOARD_REF_KEY:
             game.show_keyboard_ref = True  # G3 键位帮助（H 键开；任意键关——见路由首分支）
+        elif event.key == BATTLE_LOG_KEY:
+            game.battle_log_visible = not game.battle_log_visible  # R9 战报浮层开关
         elif event.key == SAVE_KEY and not game.demo_mode:
             _quicksave(game)  # W4 存档（FR-4.1）
         elif event.key == LOAD_KEY and not game.demo_mode:
@@ -1475,12 +1500,29 @@ def _finish_frame(game: Game) -> None:
 
 
 def _draw_battle_overlays(game: Game) -> None:
-    """G3 战场叠加层（渲染尾、flip 前）：编队栏（有编队即绘）+ 键位帮助（H 开启）+ H2 模式提示。"""
+    """G3 战场叠加层（渲染尾、flip 前）：编队栏（有编队即绘）+ 键位帮助（H 开启）+ H2 模式提示
+    + R9 战报追踪浮层（V 开关）。"""
     if game.formations:
         draw_force_group_bar(game.screen, game.formations, game.service)
     if game.show_keyboard_ref:
         draw_keyboard_ref(game.screen)
     _draw_mode_hint(game)
+    _draw_battle_log(game)
+
+
+def _draw_battle_log(game: Game) -> None:
+    """R9 战报追踪浮层（左上角最近 6 条事件，半透明底条——战败/战胜态势一目了然；
+    用户裁决：debug 用，将来可关——V 键开关，缺省开）。"""
+    if not game.battle_log_visible or not game.battle_log:
+        return
+    font = pygame.font.SysFont(_HUD_CJK_FONTS, 16)
+    surface = game.screen
+    lines = list(game.battle_log)
+    panel = pygame.Surface((320, 10 + len(lines) * 22), pygame.SRCALPHA)
+    panel.fill((0, 0, 0, 130))
+    surface.blit(panel, (8, 8))
+    for index, text in enumerate(lines):
+        surface.blit(font.render(text, True, _HINT_COLOR), (16, 12 + index * 22))
 
 
 _HUD_CJK_FONTS = "PingFang SC, Hiragino Sans GB, STHeiti, Microsoft YaHei, Noto Sans CJK SC, WenQuanYi Micro Hei"
@@ -1780,25 +1822,31 @@ def _show_settlement(
     clock: pygame.time.Clock,
     *,
     timeout_s: float = SETTLEMENT_CONFIRM_TIMEOUT_S,
+    misconfirm_guard_frames: int = SETTLEMENT_MISCONFIRM_GUARD_FRAMES,
 ) -> None:
     """窗口内结算呈现：重绘战场帧 + 遮罩摘要，回车/空格/点击继续，超时自动继续。
 
-    QUIT 事件置 game.running=False 交由调用方收口（与战斗循环同一退出语义）。
+    R9 防误触（用户实证：战斗连点余波「即开即关」结算屏 → APP 突然结束观感）：
+    打开首 SETTLEMENT_MISCONFIRM_GUARD_FRAMES 帧确认零消费（R5 简报冷却同口径）；
+    QUIT 事件恒受理置 game.running=False 交由调用方收口。
     """
     deadline = time.monotonic() + timeout_s
+    frames_open = 0
     while game.running and time.monotonic() < deadline:
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 game.running = False
                 return
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                return
-            if event.type == pygame.KEYDOWN and event.key in SETTLEMENT_CONTINUE_KEYS:
-                return
+            if frames_open >= misconfirm_guard_frames:
+                if event.type == pygame.MOUSEBUTTONDOWN:
+                    return
+                if event.type == pygame.KEYDOWN and event.key in SETTLEMENT_CONTINUE_KEYS:
+                    return
         update_camera(game)
         game.renderer.render(game.service, game.camera.x, game.camera.y)
         game.renderer.draw_settlement_overlay(title, lines)
         pygame.display.flip()
+        frames_open += 1
         clock.tick(60)
 
 
@@ -2101,32 +2149,10 @@ def main(argv: Sequence[str] = ()) -> int:
         chain = MissionChain(tree=tree, titles=tree_titles, assets=asset_pack)  # 波5：官方任务 .fit 直读注入
         # B2：Operation 选择屏底图（官方合成口径 = CM 战役地图 + 组覆盖层）。
         op_base_layout = asset_pack.mission_select_layout if asset_pack is not None else None
-        # F-A 战役菜单（交互模式；--demo 双侧 AI 无人交互直进跳过）：主菜单 →
-        # 新战役（任务选择）/ 读档 / 退出——返回继续战役用的 CampaignState。
-        if not args.demo:
-            menu_audio = AudioBus()
-            menu_audio.set_asset_pack(asset_pack)  # G2：开场叙事 Cinema1.wav 官方直源
-            # V5b：官方 mcl_mm.fit 布局注入（None → 程序化面板逐字节不变）。
-            menu_layout = asset_pack.main_menu_layout if asset_pack is not None else None
-            # V5c：官方任务选择 MCL_CM_Layout.fit 注入（None → 程序化列表逐字节不变）。
-            mission_layout = asset_pack.mission_select_layout if asset_pack is not None else None
-            # C2：官方选项 mcl_options.fit 注入（None → 程序化选项屏逐字节不变）。
-            options_layout = asset_pack.options_layout if asset_pack is not None else None
-            # C4：官方 SplashIntro logo 注入（None → 程序化标题卡逐字节不变）。
-            splash_logo = asset_pack.splash_logo if asset_pack is not None else None
-            menu_state = _run_main_menu(
-                screen,
-                clock,
-                chain,
-                audio=menu_audio,
-                layout=menu_layout,
-                mission_layout=mission_layout,
-                options_layout=options_layout,
-                splash_logo=splash_logo,
-            )
-            if menu_state is None:
-                return 0
-            state = menu_state
+        script = load_mission_script(_default_script_path())
+        # 交互模式玩家侧不挂指挥官（指令仅来自真人输入 origin=PLAYER）；--demo 保留双侧 AI。
+        player_ai = AiCommander(Faction.PLAYER) if args.demo else None
+        enemy_ai = AiCommander(Faction.ENEMY, defensive=True)  # R7 官方触发器待机语义
         refit = RefitService()
         # V5c：官方整备壳三布局（机库/购买/驾驶员；lazy 解析缓存；缺任一 → print 流程回退）。
         refit_bay = asset_pack.mech_bay_layout if asset_pack is not None else None
@@ -2135,148 +2161,179 @@ def main(argv: Sequence[str] = ()) -> int:
         # B6：购买屏机甲立绘（hire 产出 px-NN 的模板 kind = "px" → madcat 候选链；
         # 资产缺 → None 回退）。
         refit_artwork = asset_pack.mech_artwork(ROSTER_UNIT_PREFIX.rstrip("-")) if asset_pack is not None else None
-        script = load_mission_script(_default_script_path())
-        # 交互模式玩家侧不挂指挥官（指令仅来自真人输入 origin=PLAYER）；--demo 保留双侧 AI。
-        player_ai = AiCommander(Faction.PLAYER) if args.demo else None
-        enemy_ai = AiCommander(Faction.ENEMY, defensive=True)  # R7 官方触发器待机语义
-        retries = 0
-        failed_mission_id: str | None = None
-        while chain.has_next(state):
-            # B2 Operation 选择屏：树模式先解析当前组可选任务（单可选直选——官方
-            # nextAvailableMission 语义）；组内多线且非 demo 非重试 → 玩家选作战线
-            # 起跑（MissionSelectionScreen.cpp:236-310 语义）。
-            if chain.tree is not None:
-                active_tree = chain.tree  # 局部收窄（树模式守卫——mypy union 消解）
-                available = chain.available(state)
-                if available:
-                    state.mission_index = available[0][0]
-                if not args.demo and failed_mission_id is None and asset_pack is not None and len(available) > 1:
-                    picked = _run_operation_select(
-                        screen,
-                        clock,
-                        [m.title for _idx, m in available],
-                        asset_pack.operation_layout(active_tree.groups[state.group_index].operation_file),
-                        op_base_layout,
-                    )
-                    if picked is None:
-                        return 0
-                    state.mission_index = available[picked][0]
-            mission = chain.current_def(state)
-            if mission.mission_id != failed_mission_id:
-                retries = 0  # 换关重置重试计数
-            roster_ids = " ".join(m.id for m in state.roster) or "无"
-            print(f"== 任务开始 {mission.mission_id}: {mission.title}（名册 {roster_ids}）==")
-            if not args.demo and not _run_load_screen(  # G2 载入屏：任务确认 → 战场载入前（官方 LoadScreen 语义）
-                screen,
-                clock,
-                f"{mission.mission_id} {mission.title}",
-                layout=asset_pack.loading_screen_layout if asset_pack is not None else None,  # C1 位图化（缺 → 回退）
-                bar=asset_pack.loading_bar if asset_pack is not None else None,
-                official_font=asset_pack.official_font(17) if asset_pack is not None else None,  # C5 官方字形
-            ):
-                return 0
-            battle = chain.start_mission(state)
-            # 2.23 道路加速：默认地图道路十字（row10/col25）由组合根注入（判定规则
-            # 统一 terrain_rules.is_road_tile；直构战局/测试缺省 None 零改动）。
-            battle.road_tiles = default_road_tiles()
-            _apply_terrain(battle, args.terrain, script.elevation)  # P1-A：地形高程（CLI + 脚本覆盖）
-            context = ScriptContext(battle=battle, campaign=state)
-            engine = ScriptEngine(script, context)
-            if state.mission_index == 0:
-                engine.attach(battle)  # 示例脚本叙事对应首关（增援/RP 奖励/胜负）
-            game = create_game(
-                screen, service=battle, asset_pack=asset_pack, demo_mode=args.demo, projection=args.projection
-            )
-            game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 2.28 雷达三态（HUD 呈现）
-            game.renderer.fall_enabled = True  # 2.20 Fall 倒地动画（注入式激活，回归钉默认关口径）
-            game.campaign = state  # W4 存档引用（RP/名册/任务指针）
-            game.mission_id = mission.mission_id  # V3 面板任务名槽位
-            # F-C：任务 BGM（官方任务曲 mc2_XX 命名按任务序映射；缺曲静音）+
-            # Betty 目标简报语音（--demo 无人值守跳过防叠音）。
-            game.audio.start_bgm(f"mc2_{state.mission_index + 1:02d}")
-            if not args.demo:
-                game.audio.play_voice("mission_start")
-            if not args.demo:  # 2.33 开局简报（交互模式；--demo 无人确认，跳过防阻塞）
-                _open_briefing(game, mission, script.objectives, state.requisition_points)
-            while (
-                game.running
-                and context.outcome is None
-                and not chain.is_victory(battle)
-                and not chain.is_defeat(battle)
-            ):
-                if game.screen_state == "battle":  # 2.33：简报确认前战斗推进/AI 指令挂起
-                    if player_ai is not None:
-                        player_ai.update(battle, game.dispatcher)
-                    enemy_ai.update(battle, game.dispatcher)
-                game.requisition_points = state.requisition_points  # V3 面板 RP 槽位（每帧回写）
-                dt = min(clock.tick(60) / 1000.0, MAX_FRAME_DT_S)
-                run_frame(game, dt)
-            if not game.running:
-                return 0  # QUIT：直接退出，不做结算
-            for message in context.messages:
-                print(f"   [战报] {message}")
-            # B3 打捞屏（回收选择权）：胜利 + 资产在场 + 非重试 → 勾选打捞（官方
-            # skipSalvageScreen 门控直源——树模式任务 PlaySalvage=False 跳过）；
-            # demo/无资产/战败 → None=自动全收（逐字节回退红线）。
-            salvage_selection: set[str] | None = None
-            if not args.demo and asset_pack is not None and chain.is_victory(battle):
-                play_salvage = True
+
+        def _campaign_session(state: CampaignState) -> bool:
+            """单轮战役任务循环（F-A 主菜单后调用；R9 终局回主菜单重开）。
+
+            返回 True = 战役终局（名册全灭/重试耗尽）或完成 → 回主菜单；
+            False = QUIT → 退出进程。--demo 由调用方单轮收口（终局即退，语义不变）。
+            """
+            retries = 0
+            failed_mission_id: str | None = None
+            while chain.has_next(state):
+                # B2 Operation 选择屏：树模式先解析当前组可选任务（单可选直选——官方
+                # nextAvailableMission 语义）；组内多线且非 demo 非重试 → 玩家选作战线
+                # 起跑（MissionSelectionScreen.cpp:236-310 语义）。
                 if chain.tree is not None:
-                    salvage_group = chain.tree.groups[state.group_index]
-                    salvage_mi = min(max(state.mission_index, 0), len(salvage_group.missions) - 1)
-                    play_salvage = salvage_group.missions[salvage_mi].play_salvage
-                if play_salvage:
-                    salvage_selection = _run_salvage_phase(
-                        screen,
-                        clock,
-                        state,
-                        battle,
-                        asset_pack.salvage_layout,
-                        asset_pack.salvage_list_rect,
-                    )
-                    if salvage_selection is None:
-                        return 0
-                    if salvage_selection:
-                        print(f"   打捞收口：{'、'.join(sorted(salvage_selection))}（未勾选残骸遗弃）")
-                    else:
-                        print("   打捞收口：放弃全部残骸")
-            result = chain.complete_mission(
-                state, battle, rng=battle._rng, salvage_selected=salvage_selection
-            )  # 2.19+D7：战利品入结算单一入口；B3 勾选透传
-            # F-C：任务结束停 BGM + Betty 结果语音（胜/负官方 cmp_res_win/lose）。
-            game.audio.stop_bgm()
-            game.audio.play_voice("victory" if result.victory else "defeat")
-            if result.loot:
-                print(f"   战利品入库：{'、'.join(result.loot)}")
-                game.audio.play_voice("loot")  # F-C：战利品入账语音
-            _print_settlement(state, result)
-            _show_settlement(game, *_settlement_overlay(state, result), clock)
-            if not game.running:
-                return 0
-            if result.victory:
-                failed_mission_id = None  # B2：胜后重进 Operation 选择屏（组内多线时）
-                refit_shell = (
-                    (screen, clock, (refit_bay, refit_purchase, refit_pilot)) if asset_pack is not None else None
+                    active_tree = chain.tree  # 局部收窄（树模式守卫——mypy union 消解）
+                    available = chain.available(state)
+                    if available:
+                        state.mission_index = available[0][0]
+                    if not args.demo and failed_mission_id is None and asset_pack is not None and len(available) > 1:
+                        picked = _run_operation_select(
+                            screen,
+                            clock,
+                            [m.title for _idx, m in available],
+                            asset_pack.operation_layout(active_tree.groups[state.group_index].operation_file),
+                            op_base_layout,
+                        )
+                        if picked is None:
+                            return False
+                        state.mission_index = available[picked][0]
+                mission = chain.current_def(state)
+                if mission.mission_id != failed_mission_id:
+                    retries = 0  # 换关重置重试计数
+                roster_ids = " ".join(m.id for m in state.roster) or "无"
+                print(f"== 任务开始 {mission.mission_id}: {mission.title}（名册 {roster_ids}）==")
+                if not args.demo and not _run_load_screen(  # G2 载入屏：任务确认 → 战场载入前（官方 LoadScreen 语义）
+                    screen,
+                    clock,
+                    f"{mission.mission_id} {mission.title}",
+                    layout=(asset_pack.loading_screen_layout if asset_pack is not None else None),  # C1 位图化
+                    bar=asset_pack.loading_bar if asset_pack is not None else None,
+                    official_font=(asset_pack.official_font(17) if asset_pack is not None else None),  # C5 官方字形
+                ):
+                    return False
+                battle = chain.start_mission(state)
+                # 2.23 道路加速：默认地图道路十字（row10/col25）由组合根注入（判定规则
+                # 统一 terrain_rules.is_road_tile；直构战局/测试缺省 None 零改动）。
+                battle.road_tiles = default_road_tiles()
+                _apply_terrain(battle, args.terrain, script.elevation)  # P1-A：地形高程（CLI + 脚本覆盖）
+                context = ScriptContext(battle=battle, campaign=state)
+                engine = ScriptEngine(script, context)
+                if state.mission_index == 0:
+                    engine.attach(battle)  # 示例脚本叙事对应首关（增援/RP 奖励/胜负）
+                game = create_game(
+                    screen, service=battle, asset_pack=asset_pack, demo_mode=args.demo, projection=args.projection
                 )
-                if not _run_refit_phase(state, refit, refit_shell, refit_artwork):
-                    return 0  # 整备壳 QUIT → 战役收口退出
-            elif _defeat_is_terminal(state, result):
-                print("== 战役失败：名册全灭，战役终局 ==")
-                return 0
-            else:
-                retries += 1
-                failed_mission_id = result.mission_id
-                if retries >= MAX_RETRIES_PER_MISSION:
-                    print("== 战役失败：同任务连续战败 3 次，演示结束 ==")
+                game.renderer.sensor_radius_tiles = DEFAULT_SENSOR_RADIUS_TILES  # 2.28 雷达三态（HUD 呈现）
+                game.renderer.fall_enabled = True  # 2.20 Fall 倒地动画（注入式激活，回归钉默认关口径）
+                game.campaign = state  # W4 存档引用（RP/名册/任务指针）
+                game.mission_id = mission.mission_id  # V3 面板任务名槽位
+                # F-C：任务 BGM（官方任务曲 mc2_XX 命名按任务序映射；缺曲静音）+
+                # Betty 目标简报语音（--demo 无人值守跳过防叠音）。
+                game.audio.start_bgm(f"mc2_{state.mission_index + 1:02d}")
+                if not args.demo:
+                    game.audio.play_voice("mission_start")
+                if not args.demo:  # 2.33 开局简报（交互模式；--demo 无人确认，跳过防阻塞）
+                    _open_briefing(game, mission, script.objectives, state.requisition_points)
+                while (
+                    game.running
+                    and context.outcome is None
+                    and not chain.is_victory(battle)
+                    and not chain.is_defeat(battle)
+                ):
+                    if game.screen_state == "battle":  # 2.33：简报确认前战斗推进/AI 指令挂起
+                        if player_ai is not None:
+                            player_ai.update(battle, game.dispatcher)
+                        enemy_ai.update(battle, game.dispatcher)
+                    game.requisition_points = state.requisition_points  # V3 面板 RP 槽位（每帧回写）
+                    dt = min(clock.tick(60) / 1000.0, MAX_FRAME_DT_S)
+                    run_frame(game, dt)
+                if not game.running:
+                    return False  # QUIT：直接退出，不做结算
+                for message in context.messages:
+                    print(f"   [战报] {message}")
+                # B3 打捞屏（回收选择权）：胜利 + 资产在场 + 非重试 → 勾选打捞（官方
+                # skipSalvageScreen 门控直源——树模式任务 PlaySalvage=False 跳过）；
+                # demo/无资产/战败 → None=自动全收（逐字节回退红线）。
+                salvage_selection: set[str] | None = None
+                if not args.demo and asset_pack is not None and chain.is_victory(battle):
+                    play_salvage = True
+                    if chain.tree is not None:
+                        salvage_group = chain.tree.groups[state.group_index]
+                        salvage_mi = min(max(state.mission_index, 0), len(salvage_group.missions) - 1)
+                        play_salvage = salvage_group.missions[salvage_mi].play_salvage
+                    if play_salvage:
+                        salvage_selection = _run_salvage_phase(
+                            screen,
+                            clock,
+                            state,
+                            battle,
+                            asset_pack.salvage_layout,
+                            asset_pack.salvage_list_rect,
+                        )
+                        if salvage_selection is None:
+                            return False
+                        if salvage_selection:
+                            print(f"   打捞收口：{'、'.join(sorted(salvage_selection))}（未勾选残骸遗弃）")
+                        else:
+                            print("   打捞收口：放弃全部残骸")
+                result = chain.complete_mission(
+                    state, battle, rng=battle._rng, salvage_selected=salvage_selection
+                )  # 2.19+D7：战利品入结算单一入口；B3 勾选透传
+                # F-C：任务结束停 BGM + Betty 结果语音（胜/负官方 cmp_res_win/lose）。
+                game.audio.stop_bgm()
+                game.audio.play_voice("victory" if result.victory else "defeat")
+                if result.loot:
+                    print(f"   战利品入库：{'、'.join(result.loot)}")
+                    game.audio.play_voice("loot")  # F-C：战利品入账语音
+                _print_settlement(state, result)
+                _show_settlement(game, *_settlement_overlay(state, result), clock)
+                if not game.running:
+                    return False
+                if result.victory:
+                    failed_mission_id = None  # B2：胜后重进 Operation 选择屏（组内多线时）
+                    refit_shell = (
+                        (screen, clock, (refit_bay, refit_purchase, refit_pilot)) if asset_pack is not None else None
+                    )
+                    if not _run_refit_phase(state, refit, refit_shell, refit_artwork):
+                        return False  # 整备壳 QUIT → 战役收口退出
+                elif _defeat_is_terminal(state, result):
+                    print("== 战役失败：名册全灭，战役终局 ==")
+                    return True  # R9：回主菜单可重开战役
+                else:
+                    retries += 1
+                    failed_mission_id = result.mission_id
+                    if retries >= MAX_RETRIES_PER_MISSION:
+                        print("== 战役失败：同任务连续战败 3 次，演示结束 ==")
+                        return True  # R9：回主菜单可重开战役
+            print(f"== 战役 {state.campaign_id} 完成：全 {len(chain.missions)} 任务结算 ==")
+            _show_settlement(
+                game,
+                "CAMPAIGN COMPLETE",
+                (f"ALL {len(chain.missions)} MISSIONS SETTLED", "PRESS ENTER / SPACE / CLICK TO EXIT"),
+                clock,
+            )
+            return game.running  # R9：完成结算后回主菜单（QUIT → False 收口）
+
+        while True:  # R9：终局（名册全灭/重试耗尽/战役完成）回主菜单可重开战役
+            if not args.demo:
+                menu_audio = AudioBus()
+                menu_audio.set_asset_pack(asset_pack)  # G2：开场叙事 Cinema1.wav 官方直源
+                # V5b：官方 mcl_mm.fit 布局注入（None → 程序化面板逐字节不变）。
+                menu_layout = asset_pack.main_menu_layout if asset_pack is not None else None
+                # V5c：官方任务选择 MCL_CM_Layout.fit 注入（None → 程序化列表逐字节不变）。
+                mission_layout = asset_pack.mission_select_layout if asset_pack is not None else None
+                # C2：官方选项 mcl_options.fit 注入（None → 程序化选项屏逐字节不变）。
+                options_layout = asset_pack.options_layout if asset_pack is not None else None
+                # C4：官方 SplashIntro logo 注入（None → 程序化标题卡逐字节不变）。
+                splash_logo = asset_pack.splash_logo if asset_pack is not None else None
+                menu_state = _run_main_menu(
+                    screen,
+                    clock,
+                    chain,
+                    audio=menu_audio,
+                    layout=menu_layout,
+                    mission_layout=mission_layout,
+                    options_layout=options_layout,
+                    splash_logo=splash_logo,
+                )
+                if menu_state is None:
                     return 0
-        print(f"== 战役 {state.campaign_id} 完成：全 {len(chain.missions)} 任务结算 ==")
-        _show_settlement(
-            game,
-            "CAMPAIGN COMPLETE",
-            (f"ALL {len(chain.missions)} MISSIONS SETTLED", "PRESS ENTER / SPACE / CLICK TO EXIT"),
-            clock,
-        )
-        return 0
+                state = menu_state
+            if not _campaign_session(state) or args.demo:
+                return 0  # QUIT 收口；--demo 单轮语义不变（终局即退）
     finally:
         pygame.quit()
 
