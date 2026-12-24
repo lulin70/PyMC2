@@ -193,6 +193,8 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     「敌接触半径外（载具 400px）、己方射程内（PPC 420px）」火力窗口（站位
     416px，待机敌不还手）自动交战全歼；thor-02 原地打无武器炮塔。官方语义
     「玩家主动接敌、待机位火力自由」正例钉测。
+  - R7+R8 收口（42feebf/CI 51570494495 success）：全量 1853 passed 2 skipped
+    + ruff/mypy 绿。
 
 
 
