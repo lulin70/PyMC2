@@ -19,6 +19,7 @@ _TEXT_COLOR = (210, 214, 222)
 # commands 表 missiongui.cpp:197-290 语义 + Mac 键盘 Option 前缀重排，裁决 2026-12-18）。
 KEYBOARD_REF_LINES: tuple[tuple[str, str], ...] = (
     ("左键拖拽 / 右键", "框选 / 上下文指令（touchpad 双指点按=右键）"),
+    ("左键点地面", "移动指令（选中时——Mac 单指全流程）"),
     ("OPTION+拖拽 / 右键拖拽", "相机旋转俯仰（true3d——Mac 触控板友好）"),
     ("双指滚动 / +/-", "相机缩放（true3d；top·iso 三档）"),
     ("方向键 / WASD", "编队移动（长按连续）"),

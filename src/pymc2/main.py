@@ -316,6 +316,13 @@ class Game:
     audio: AudioBus = field(default_factory=AudioBus)
     drag_start: tuple[float, float] | None = None
     drag_current: tuple[float, float] | None = None
+    # R5 选择框修复：拖拽起止屏幕坐标（true3d 世界≠屏幕——框选判定/点击阈值
+    # 必须走屏幕空间「所见即所选」MC2 语义；top 模式两坐标恒等存量不变）。
+    drag_start_screen: tuple[int, int] | None = None
+    drag_current_screen: tuple[int, int] | None = None
+    # 2.33 简报防误触（R5 用户实机反馈）：打开帧号——首 24 帧内确认键零消费
+    # （载入屏任意键跳过连按易误触直接开战）。
+    briefing_open_frame: int = 0
     # R4 Mac 人体工学：相机拖拽态（OPTION+左键 / 右键拖拽——true3d 旋转俯仰）。
     # 右键语义 = 拖拽旋转、抬起未拖才派上下文指令（missiongui cameraClicked 同构）。
     camera_drag_mode: str | None = None  # "option" | None
@@ -535,16 +542,59 @@ def update_camera(game: Game, dt: float = 0.0, mouse_pos: tuple[int, int] | None
     game.camera_ctl.update(game, pos, dt)
 
 
+def _left_click_action(game: Game, world: tuple[float, float]) -> None:
+    """R6 Mac 单指全流程（用户实机反馈「移动很麻烦」——触控板双指点按=右键太别扭）：
+    左键单击 = 模式确认（空袭/攻击/瞄准——与右键执行同语义）> 点己方单位 = 选择 >
+    选中时点地面/对象 = 上下文指令（移动/占领/打捞/维修——_handle_right_click 同路
+    由）> 无选中点空地 = 清选（存量 select_at 空点口径）。拖拽仍走框选（R5 屏幕空间）。"""
+    if game.airstrike_mode or game.attack_mode is not None or game.aim_mode is not None:
+        _handle_right_click(game, world)
+        return
+    if game.service.unit_at(world[0], world[1], faction=Faction.PLAYER) is not None:
+        game.service.select_at(world[0], world[1])
+        return
+    if game.service.selected_ids:
+        _handle_right_click(game, world)
+        return
+    game.service.select_at(world[0], world[1])
+
+
 def _finish_selection_drag(game: Game, end_pos: tuple[float, float]) -> None:
-    """结束左键操作：位移极小视为单击（单选），否则按矩形框选（多选）。"""
+    """结束左键操作：位移极小视为单击（单选），否则按矩形框选（多选）。
+
+    R5 选择框修复：true3d 走屏幕空间（拖距阈值/框选判定均按屏幕投影——所见即
+    所选 MC2 语义；此前世界 AABB 与屏幕框在旋转/缩放相机下错位+世界拖距阈值
+    随缩放失真）；top/isometric 保持世界坐标存量口径（渲染逐字节回归红线）。"""
     start = game.drag_start
+    start_screen = game.drag_start_screen
+    end_screen = game.drag_current_screen
     game.drag_start = None
     game.drag_current = None
+    game.drag_start_screen = None
+    game.drag_current_screen = None
     if start is None:
+        return
+    renderer = game.renderer
+    if isinstance(renderer, Renderer3D) and start_screen is not None and end_screen is not None:
+        sx0, sy0 = start_screen
+        sx1, sy1 = end_screen
+        if math.hypot(sx1 - sx0, sy1 - sy0) <= CLICK_MAX_DRAG_PX:
+            _left_click_action(game, end_pos)  # R6：单击 = 单指全流程（选择/移动/模式确认）
+            return
+        left, right = sorted((sx0, sx1))
+        top, bottom = sorted((sy0, sy1))
+        picked: list[str] = []
+        for mech in game.service.mechs.values():
+            if mech.faction is not Faction.PLAYER or not mech.alive:
+                continue
+            ux, uy = renderer.world_to_screen(mech.x, mech.y, game.camera.x, game.camera.y)
+            if left <= ux <= right and top <= uy <= bottom:
+                picked.append(mech.id)
+        game.service.selected_ids = picked
         return
     drag_px = math.hypot(end_pos[0] - start[0], end_pos[1] - start[1])
     if drag_px <= CLICK_MAX_DRAG_PX:
-        game.service.select_at(end_pos[0], end_pos[1])
+        _left_click_action(game, end_pos)  # R6：top/iso 同口径
     else:
         game.service.select_in_rect(start[0], start[1], end_pos[0], end_pos[1])
 
@@ -956,6 +1006,10 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
     # 路由先于暂停/战斗输入，空格确认与暂停互斥（结算 overlay 先例同款；
     # QUIT 已在最前统一处理）。
     if game.screen_state == "briefing":
+        # R5 防误触：打开首 24 帧（0.4s）确认零消费——载入屏任意键跳过连按
+        # 易误触简报确认直接开战（用户实机反馈「没按出击就开战」根因之一）。
+        if game.frames - game.briefing_open_frame < 24:
+            return
         if event.type == pygame.KEYDOWN and is_confirm_key(event.key):
             _request_screen(game, "battle")  # 确认进战斗（briefing 态收口）
         elif (
@@ -992,6 +1046,7 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             return
         if game.drag_start is not None:
             game.drag_current = _world_pos(game, event.pos)
+            game.drag_current_screen = event.pos  # R5：屏幕坐标同步
         return
     # R4 Mac 人体工学：触控板双指滚动 = 缩放（macOS 不合成 button 4/5——
     # pygame-ce 只发 MOUSEWHEEL；true3d 相机档距 / top·iso 三档缩放两路分流）。
@@ -1017,6 +1072,8 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
                 return
             game.drag_start = _world_pos(game, event.pos)
             game.drag_current = game.drag_start
+            game.drag_start_screen = event.pos  # R5：屏幕坐标（true3d 屏幕空间框选）
+            game.drag_current_screen = event.pos
         elif event.button == 3:
             # R4：右键按下仅记锚（拖拽=旋转、抬起未拖才派指令——修 T3-5 起
             # handle_camera_drag 从未接线的缺陷留痕）。
@@ -1586,6 +1643,7 @@ def _open_briefing_state(game: Game, mission_id: str, title: str, objectives: ob
     minimap = game.renderer.minimap_base if isinstance(game.renderer, Renderer) else None
     thumb = None if minimap is None else bake_minimap(minimap)
     game.briefing = build_briefing_data(mission_id, title, thumb, enemies, objectives, c_bills)
+    game.briefing_open_frame = game.frames  # R5 防误触锚点
     # V5b 官方简报布局：官方画布居中偏移 + PLAY 按钮屏幕矩形（None 布局 → 键盘-only）。
     game.briefing_offset = (0, 0)
     game.briefing_deploy_rect = None

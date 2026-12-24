@@ -429,9 +429,10 @@ class TestBriefingFlow:
         assert screen.get_at((268, 140))[:3] == _BRIEFING_BORDER  # 缩略区块边框
         intel_pixels = [screen.get_at((x, y))[:3] for x in range(520, 760, 3) for y in range(150, 178, 2)]
         assert any(pixel[0] > 200 and pixel[1] < 160 for pixel in intel_pixels)  # 情报行文字（敌方红系）
-        # 简报期战斗冻结（tick/AI 挂起）：位置/弹丸快照不变
+        # 简报期战斗冻结（tick/AI 挂起）：位置/弹丸快照不变（30 帧 > R5 防误触
+        # 冷却 24 帧——真实用户确认前总有停顿，测试同口径）
         frozen = {uid: (mech.x, mech.y) for uid, mech in game.service.mechs.items()}
-        for _ in range(5):
+        for _ in range(30):
             main_module.run_frame(game, 1 / 60)
         assert {uid: (mech.x, mech.y) for uid, mech in game.service.mechs.items()} == frozen
         # 空格 = 确认（先于暂停路由）：进 battle 且不触暂停；随后空格才走暂停路由

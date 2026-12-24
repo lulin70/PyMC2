@@ -259,6 +259,8 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     assert screen.get_at((268, 140))[:3] == _BRIEFING_BORDER  # 缩略区块边框
     _assert_briefing_ledger(screen, state.requisition_points)  # 简报 C-Bills 实绘文本
     save_screenshot(game1.screen, "phase4_1_briefing.png")
+    for _ in range(30):  # R5 防误触冷却（24 帧）——真实用户确认前停顿同口径
+        main_module.run_frame(game1, FRAME_DT)
     _post_key(pygame.K_SPACE)  # 确认进战斗（briefing 路由先于暂停，互斥零串扰）
     main_module.run_frame(game1, FRAME_DT)
     assert game1.screen_state == "battle" and game1.paused is False
@@ -358,6 +360,8 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     assert game2.briefing is not None and game2.briefing.c_bills == state.requisition_points
     _assert_briefing_ledger(screen, state.requisition_points)  # 账本携带（含修理消费后余量）
     save_screenshot(game2.screen, "phase4_4_m2_briefing.png")
+    for _ in range(30):  # R5 防误触冷却（24 帧）
+        main_module.run_frame(game2, FRAME_DT)
     _post_key(pygame.K_SPACE)
     main_module.run_frame(game2, FRAME_DT)
     assert game2.screen_state == "battle"
@@ -445,7 +449,8 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     assert len(battle3.get("px-02").weapons) == 2  # D8：m2 加装副武器跨任务延续（名册快照 slots 参战）
     assert state.inventory == ["mlaser", "mlaser"]  # 库存跨任务携带
     main_module._open_briefing(game3, chain.current_def(state), None, state.requisition_points)
-    main_module.run_frame(game3, FRAME_DT)
+    for _ in range(30):  # R5 防误触冷却（24 帧）
+        main_module.run_frame(game3, FRAME_DT)
     _post_key(pygame.K_SPACE)
     main_module.run_frame(game3, FRAME_DT)
     assert game3.screen_state == "battle"

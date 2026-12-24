@@ -783,9 +783,17 @@ class Renderer3D:
                 )
                 pygame.draw.circle(overlay, (120, 220, 120, 255), (sx, sy), 26, 2)
         if drag_rect is not None:
+            # R5 选择框修复：入参 = 世界坐标（main 传 drag_start/current）——
+            # true3d 世界≠屏幕，须投影后按屏幕矩形绘制（顶视存量=恒等不受影响）；
+            # 框选判定同步走屏幕空间（main._finish_selection_drag R5 留痕）。
             x0, y0, x1, y1 = drag_rect
+            sx0, sy0 = self.world_to_screen(x0, y0, cam_x, cam_y)
+            sx1, sy1 = self.world_to_screen(x1, y1, cam_x, cam_y)
             pygame.draw.rect(
-                overlay, (120, 220, 120, 200), pygame.Rect(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)), 2
+                overlay,
+                (120, 220, 120, 200),
+                pygame.Rect(min(sx0, sx1), min(sy0, sy1), abs(sx1 - sx0), abs(sy1 - sy0)),
+                2,
             )
         self._gl.upload_hud(overlay)
         self._gl.render_hud()

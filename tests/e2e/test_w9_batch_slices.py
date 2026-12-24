@@ -739,7 +739,7 @@ def test_e4_briefing_blocks_confirm_into_battle(screen: pygame.Surface, tmp_path
     assert save_screenshot(game.screen, "e4_5_briefing.png").exists()
     # 简报期战斗冻结（tick 挂起）：位置快照不变
     frozen = {uid: (mech.x, mech.y) for uid, mech in battle.mechs.items()}
-    for _ in range(5):
+    for _ in range(30):  # R5 防误触冷却（24 帧）+ 冻结断言同段覆盖
         main_module.run_frame(game, FRAME_DT)
     assert {uid: (mech.x, mech.y) for uid, mech in battle.mechs.items()} == frozen
     # 空格 = 确认（先于暂停路由）：进 battle 且不触暂停；确认后指令照常下发

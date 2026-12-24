@@ -269,6 +269,7 @@ def _run_pak_session_briefing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     )
     args = argparse.Namespace(mission_pak=missions / "tut03.pak", mc2_assets=None, demo=False, projection="top")
     briefing_captured: list[tuple[pygame.Surface, object]] = []
+    captured_at = [0]
     settle_posted = [False]
     frame_count = [0]
     session_game: list[main_module.Game] = []
@@ -283,6 +284,9 @@ def _run_pak_session_briefing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
             return
         if game.screen_state == "briefing" and not briefing_captured:
             briefing_captured.append((game.screen.copy(), game.briefing))
+            captured_at[0] = frame_count[0]
+        if game.screen_state == "briefing" and briefing_captured and frame_count[0] - captured_at[0] >= 30:
+            # R5 防误触冷却（24 帧）后确认——真实用户停顿同口径
             pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))  # 确认进战斗
             return
         enemies = [u for u in game.service.mechs.values() if u.faction is Faction.ENEMY]
