@@ -1,0 +1,2986 @@
+{
+ "asset_root_env": "PYMC2_MC2_ASSETS",
+ "px_per_m": 3.2,
+ "source": "Data/Objects/*.csv",
+ "unit_count": 34,
+ "units": {
+  "anubis": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 13,
+    "Head": 9,
+    "LeftArm": 10,
+    "LeftLeg": 11,
+    "LeftTorso": 11,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 10,
+    "RightLeg": 11,
+    "RightTorso": 11
+   },
+   "chassis_br": "65",
+   "chassis_c_bills": "25000",
+   "heat_index": "26",
+   "max_run_speed_mps": "35",
+   "mech_name": "anubis",
+   "structure": {
+    "CenterTorso": 10,
+    "Head": 3,
+    "LeftArm": 5,
+    "LeftLeg": 7,
+    "LeftTorso": 7,
+    "RightArm": 5,
+    "RightLeg": 7,
+    "RightTorso": 7
+   },
+   "tonnage": "30",
+   "total_armor": "96",
+   "weapons": [
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    }
+   ]
+  },
+  "atlas": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 11,
+    "Head": 9,
+    "LeftArm": 8,
+    "LeftLeg": 9,
+    "LeftTorso": 9,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 2,
+    "RearRightTorso": 2,
+    "RightArm": 8,
+    "RightLeg": 9,
+    "RightTorso": 9
+   },
+   "chassis_br": "115",
+   "chassis_c_bills": "49000",
+   "heat_index": "43",
+   "max_run_speed_mps": "15",
+   "mech_name": "atlas",
+   "structure": {
+    "CenterTorso": 31,
+    "Head": 3,
+    "LeftArm": 17,
+    "LeftLeg": 21,
+    "LeftTorso": 21,
+    "RightArm": 17,
+    "RightLeg": 21,
+    "RightTorso": 21
+   },
+   "tonnage": "100",
+   "total_armor": "80",
+   "weapons": [
+    {
+     "damage": "2.50",
+     "heat": "5.00",
+     "name": "ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.50",
+     "heat": "5.00",
+     "name": "ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.50",
+     "heat": "5.00",
+     "name": "ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.50",
+     "heat": "5.00",
+     "name": "ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "12.00",
+     "heat": "7.00",
+     "name": "Heavy Autocannon (AC20)",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "10.00",
+     "name": "Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.00",
+     "heat": "10.00",
+     "name": "Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "12.00",
+     "heat": "7.00",
+     "name": "Heavy Autocannon (AC20)",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "7.00",
+     "heat": "15.00",
+     "name": "Clan ER PPC",
+     "range": "long"
+    },
+    {
+     "damage": "7.00",
+     "heat": "15.00",
+     "name": "Clan ER PPC",
+     "range": "long"
+    },
+    {
+     "damage": "12.00",
+     "heat": "8.00",
+     "name": "Clan Heavy Ultra Autocannon (AC20)",
+     "range": "short"
+    },
+    {
+     "damage": "10.00",
+     "heat": "1.00",
+     "name": "Clan Gauss Rifle",
+     "range": "long"
+    }
+   ]
+  },
+  "bloodasp": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 36,
+    "Head": 9,
+    "LeftArm": 26,
+    "LeftLeg": 30,
+    "LeftTorso": 27,
+    "RearCenterTorso": 11,
+    "RearLeftTorso": 9,
+    "RearRightTorso": 9,
+    "RightArm": 26,
+    "RightLeg": 30,
+    "RightTorso": 27
+   },
+   "chassis_br": "109",
+   "chassis_c_bills": "49250",
+   "heat_index": "64",
+   "max_run_speed_mps": "19",
+   "mech_name": "bloodasp",
+   "structure": {
+    "CenterTorso": 29,
+    "Head": 3,
+    "LeftArm": 15,
+    "LeftLeg": 19,
+    "LeftTorso": 19,
+    "RightArm": 15,
+    "RightLeg": 19,
+    "RightTorso": 19
+   },
+   "tonnage": "90",
+   "total_armor": "240",
+   "weapons": [
+    {
+     "damage": "5.00",
+     "heat": "7.00",
+     "name": "Clan Heavy Laser",
+     "range": "short"
+    },
+    {
+     "damage": "9.00",
+     "heat": "18.00",
+     "name": "Clan Heavy Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "5.00",
+     "heat": "7.00",
+     "name": "Clan Heavy Laser",
+     "range": "short"
+    },
+    {
+     "damage": "9.00",
+     "heat": "18.00",
+     "name": "Clan Heavy Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "10.00",
+     "heat": "1.00",
+     "name": "Clan Gauss Rifle",
+     "range": "long"
+    },
+    {
+     "damage": "10.00",
+     "heat": "1.00",
+     "name": "Clan Gauss Rifle",
+     "range": "long"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    }
+   ]
+  },
+  "bushwacker": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 16,
+    "Head": 9,
+    "LeftArm": 11,
+    "LeftLeg": 13,
+    "LeftTorso": 14,
+    "RearCenterTorso": 5,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 11,
+    "RightLeg": 13,
+    "RightTorso": 14
+   },
+   "chassis_br": "78",
+   "chassis_c_bills": "34750",
+   "heat_index": "27",
+   "max_run_speed_mps": "23",
+   "mech_name": "bushwacker",
+   "structure": {
+    "CenterTorso": 18,
+    "Head": 3,
+    "LeftArm": 9,
+    "LeftLeg": 13,
+    "LeftTorso": 13,
+    "RightArm": 9,
+    "RightLeg": 13,
+    "RightTorso": 13
+   },
+   "tonnage": "55",
+   "total_armor": "112",
+   "weapons": [
+    {
+     "damage": "6.00",
+     "heat": "2.00",
+     "name": "Autocannon (AC10)",
+     "range": "medium"
+    },
+    {
+     "damage": "7.00",
+     "heat": "10.00",
+     "name": "PPC",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    }
+   ]
+  },
+  "catapult": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 11,
+    "Head": 9,
+    "LeftArm": 8,
+    "LeftLeg": 9,
+    "LeftTorso": 9,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 2,
+    "RearRightTorso": 2,
+    "RightArm": 8,
+    "RightLeg": 9,
+    "RightTorso": 9
+   },
+   "chassis_br": "84",
+   "chassis_c_bills": "34250",
+   "heat_index": "40",
+   "max_run_speed_mps": "19",
+   "mech_name": "catapult",
+   "structure": {
+    "CenterTorso": 21,
+    "Head": 3,
+    "LeftArm": 10,
+    "LeftLeg": 15,
+    "LeftTorso": 15,
+    "RightArm": 10,
+    "RightLeg": 15,
+    "RightTorso": 15
+   },
+   "tonnage": "65",
+   "total_armor": "80",
+   "weapons": [
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Swarm LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Swarm LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Swarm LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Swarm LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Swarm LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Swarm LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Swarm LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Swarm LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Swarm LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Swarm LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    }
+   ]
+  },
+  "cougar": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 13,
+    "Head": 9,
+    "LeftArm": 10,
+    "LeftLeg": 11,
+    "LeftTorso": 11,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 10,
+    "RightLeg": 11,
+    "RightTorso": 11
+   },
+   "chassis_br": "58",
+   "chassis_c_bills": "26000",
+   "heat_index": "36",
+   "max_run_speed_mps": "23",
+   "mech_name": "cougar",
+   "structure": {
+    "CenterTorso": 11,
+    "Head": 3,
+    "LeftArm": 6,
+    "LeftLeg": 8,
+    "LeftTorso": 8,
+    "RightArm": 6,
+    "RightLeg": 8,
+    "RightTorso": 8
+   },
+   "tonnage": "35",
+   "total_armor": "96",
+   "weapons": [
+    {
+     "damage": "1.00",
+     "heat": "10.00",
+     "name": "Clan Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "1.00",
+     "heat": "10.00",
+     "name": "Clan Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    }
+   ]
+  },
+  "cyclops": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 20,
+    "Head": 9,
+    "LeftArm": 15,
+    "LeftLeg": 19,
+    "LeftTorso": 17,
+    "RearCenterTorso": 5,
+    "RearLeftTorso": 4,
+    "RearRightTorso": 4,
+    "RightArm": 15,
+    "RightLeg": 19,
+    "RightTorso": 17
+   },
+   "chassis_br": "109",
+   "chassis_c_bills": "36000",
+   "heat_index": "29",
+   "max_run_speed_mps": "19",
+   "mech_name": "cyclops",
+   "structure": {
+    "CenterTorso": 29,
+    "Head": 3,
+    "LeftArm": 15,
+    "LeftLeg": 19,
+    "LeftTorso": 19,
+    "RightArm": 15,
+    "RightLeg": 19,
+    "RightTorso": 19
+   },
+   "tonnage": "90",
+   "total_armor": "144",
+   "weapons": [
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "10.00",
+     "heat": "1.00",
+     "name": "Gauss Rifle",
+     "range": "long"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "7.00",
+     "heat": "15.00",
+     "name": "ER PPC",
+     "range": "long"
+    },
+    {
+     "damage": "7.00",
+     "heat": "15.00",
+     "name": "ER PPC",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Autocannon (AC10)",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    }
+   ]
+  },
+  "enfield": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 16,
+    "Head": 9,
+    "LeftArm": 11,
+    "LeftLeg": 13,
+    "LeftTorso": 14,
+    "RearCenterTorso": 5,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 11,
+    "RightLeg": 13,
+    "RightTorso": 14
+   },
+   "chassis_br": "73",
+   "chassis_c_bills": "28000",
+   "heat_index": "30",
+   "max_run_speed_mps": "23",
+   "mech_name": "enfield",
+   "structure": {
+    "CenterTorso": 16,
+    "Head": 3,
+    "LeftArm": 8,
+    "LeftLeg": 12,
+    "LeftTorso": 12,
+    "RightArm": 8,
+    "RightLeg": 12,
+    "RightTorso": 12
+   },
+   "tonnage": "50",
+   "total_armor": "112",
+   "weapons": [
+    {
+     "damage": "2.00",
+     "heat": "10.00",
+     "name": "Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Ultra Autocannon (AC10)",
+     "range": "medium"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    }
+   ]
+  },
+  "flea": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 11,
+    "Head": 9,
+    "LeftArm": 8,
+    "LeftLeg": 9,
+    "LeftTorso": 9,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 2,
+    "RearRightTorso": 2,
+    "RightArm": 8,
+    "RightLeg": 9,
+    "RightTorso": 9
+   },
+   "chassis_br": "57",
+   "chassis_c_bills": "16500",
+   "heat_index": "22",
+   "max_run_speed_mps": "27",
+   "mech_name": "flea",
+   "structure": {
+    "CenterTorso": 10,
+    "Head": 3,
+    "LeftArm": 5,
+    "LeftLeg": 7,
+    "LeftTorso": 7,
+    "RightArm": 5,
+    "RightLeg": 7,
+    "RightTorso": 7
+   },
+   "tonnage": "30",
+   "total_armor": "80",
+   "weapons": [
+    {
+     "damage": "3.00",
+     "heat": "6.00",
+     "name": "Flamer Array",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "6.00",
+     "name": "Flamer Array",
+     "range": "short"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "6.00",
+     "name": "Flamer Array",
+     "range": "short"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    }
+   ]
+  },
+  "heavycopter": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 13,
+    "Head": 9,
+    "LeftArm": 13,
+    "LeftLeg": 13,
+    "LeftTorso": 13,
+    "RearCenterTorso": 9,
+    "RearLeftTorso": 9,
+    "RearRightTorso": 9,
+    "RightArm": 13,
+    "RightLeg": 13,
+    "RightTorso": 13
+   },
+   "chassis_br": "69",
+   "chassis_c_bills": "7500",
+   "heat_index": "35",
+   "max_run_speed_mps": "19",
+   "mech_name": "heavycopter",
+   "structure": {
+    "CenterTorso": 1,
+    "Head": 1,
+    "LeftArm": 1,
+    "LeftLeg": 1,
+    "LeftTorso": 1,
+    "RightArm": 1,
+    "RightLeg": 1,
+    "RightTorso": 1
+   },
+   "tonnage": "50",
+   "total_armor": "135",
+   "weapons": [
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Pulse Laser",
+     "range": "short"
+    }
+   ]
+  },
+  "highlander": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 22,
+    "Head": 9,
+    "LeftArm": 15,
+    "LeftLeg": 18,
+    "LeftTorso": 18,
+    "RearCenterTorso": 7,
+    "RearLeftTorso": 4,
+    "RearRightTorso": 4,
+    "RightArm": 15,
+    "RightLeg": 18,
+    "RightTorso": 18
+   },
+   "chassis_br": "105",
+   "chassis_c_bills": "46250",
+   "heat_index": "37",
+   "max_run_speed_mps": "15",
+   "mech_name": "highlander",
+   "structure": {
+    "CenterTorso": 29,
+    "Head": 3,
+    "LeftArm": 15,
+    "LeftLeg": 19,
+    "LeftTorso": 19,
+    "RightArm": 15,
+    "RightLeg": 19,
+    "RightTorso": 19
+   },
+   "tonnage": "90",
+   "total_armor": "148",
+   "weapons": [
+    {
+     "damage": "10.00",
+     "heat": "1.00",
+     "name": "Gauss Rifle",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "13.00",
+     "heat": "8.00",
+     "name": "Thunderbolt Missile",
+     "range": "medium"
+    },
+    {
+     "damage": "6.00",
+     "heat": "3.00",
+     "name": "Clan Ultra Autocannon (AC10)",
+     "range": "medium"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    }
+   ]
+  },
+  "hollander": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 13,
+    "Head": 9,
+    "LeftArm": 10,
+    "LeftLeg": 11,
+    "LeftTorso": 11,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 10,
+    "RightLeg": 11,
+    "RightTorso": 11
+   },
+   "chassis_br": "58",
+   "chassis_c_bills": "21000",
+   "heat_index": "22",
+   "max_run_speed_mps": "23",
+   "mech_name": "hollander",
+   "structure": {
+    "CenterTorso": 11,
+    "Head": 3,
+    "LeftArm": 7,
+    "LeftLeg": 8,
+    "LeftTorso": 8,
+    "RightArm": 7,
+    "RightLeg": 8,
+    "RightTorso": 8
+   },
+   "tonnage": "35",
+   "total_armor": "96",
+   "weapons": [
+    {
+     "damage": "10.00",
+     "heat": "1.00",
+     "name": "Gauss Rifle",
+     "range": "long"
+    }
+   ]
+  },
+  "hunchback": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 11,
+    "Head": 9,
+    "LeftArm": 8,
+    "LeftLeg": 9,
+    "LeftTorso": 9,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 2,
+    "RearRightTorso": 2,
+    "RightArm": 8,
+    "RightLeg": 9,
+    "RightTorso": 9
+   },
+   "chassis_br": "69",
+   "chassis_c_bills": "24250",
+   "heat_index": "24",
+   "max_run_speed_mps": "19",
+   "mech_name": "hunchback",
+   "structure": {
+    "CenterTorso": 16,
+    "Head": 3,
+    "LeftArm": 8,
+    "LeftLeg": 12,
+    "LeftTorso": 12,
+    "RightArm": 8,
+    "RightLeg": 12,
+    "RightTorso": 12
+   },
+   "tonnage": "50",
+   "total_armor": "80",
+   "weapons": [
+    {
+     "damage": "2.00",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "12.00",
+     "heat": "7.00",
+     "name": "Heavy Autocannon (AC20)",
+     "range": "short"
+    }
+   ]
+  },
+  "jaegermech": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 19,
+    "Head": 9,
+    "LeftArm": 13,
+    "LeftLeg": 15,
+    "LeftTorso": 16,
+    "RearCenterTorso": 6,
+    "RearLeftTorso": 4,
+    "RearRightTorso": 4,
+    "RightArm": 13,
+    "RightLeg": 15,
+    "RightTorso": 16
+   },
+   "chassis_br": "84",
+   "chassis_c_bills": "33000",
+   "heat_index": "27",
+   "max_run_speed_mps": "19",
+   "mech_name": "jaegermech",
+   "structure": {
+    "CenterTorso": 21,
+    "Head": 3,
+    "LeftArm": 10,
+    "LeftLeg": 15,
+    "LeftTorso": 15,
+    "RightArm": 10,
+    "RightLeg": 15,
+    "RightTorso": 15
+   },
+   "tonnage": "65",
+   "total_armor": "130",
+   "weapons": [
+    {
+     "damage": "1.00",
+     "heat": "1.00",
+     "name": "Light Ultra Autocannon (AC5)",
+     "range": "long"
+    },
+    {
+     "damage": "1.00",
+     "heat": "1.00",
+     "name": "Light Ultra Autocannon (AC5)",
+     "range": "long"
+    },
+    {
+     "damage": "1.00",
+     "heat": "1.00",
+     "name": "Light Ultra Autocannon (AC5)",
+     "range": "long"
+    },
+    {
+     "damage": "1.00",
+     "heat": "1.00",
+     "name": "Light Ultra Autocannon (AC5)",
+     "range": "long"
+    }
+   ]
+  },
+  "laohu": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 19,
+    "Head": 9,
+    "LeftArm": 13,
+    "LeftLeg": 15,
+    "LeftTorso": 16,
+    "RearCenterTorso": 6,
+    "RearLeftTorso": 4,
+    "RearRightTorso": 4,
+    "RightArm": 13,
+    "RightLeg": 15,
+    "RightTorso": 16
+   },
+   "chassis_br": "98",
+   "chassis_c_bills": "46500",
+   "heat_index": "60",
+   "max_run_speed_mps": "23",
+   "mech_name": "laohu",
+   "structure": {
+    "CenterTorso": 23,
+    "Head": 3,
+    "LeftArm": 12,
+    "LeftLeg": 16,
+    "LeftTorso": 16,
+    "RightArm": 12,
+    "RightLeg": 16,
+    "RightTorso": 16
+   },
+   "tonnage": "75",
+   "total_armor": "130",
+   "weapons": [
+    {
+     "damage": "12.00",
+     "heat": "8.00",
+     "name": "Heavy Ultra Autocannon (AC20)",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "10.00",
+     "name": "Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.00",
+     "heat": "10.00",
+     "name": "Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "7.00",
+     "heat": "15.00",
+     "name": "ER PPC",
+     "range": "long"
+    },
+    {
+     "damage": "7.00",
+     "heat": "15.00",
+     "name": "ER PPC",
+     "range": "long"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    }
+   ]
+  },
+  "lightcopter": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 3,
+    "Head": 3,
+    "LeftArm": 3,
+    "LeftLeg": 3,
+    "LeftTorso": 3,
+    "RearCenterTorso": 3,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 3,
+    "RightLeg": 3,
+    "RightTorso": 3
+   },
+   "chassis_br": "42",
+   "chassis_c_bills": "7500",
+   "heat_index": "10.5",
+   "max_run_speed_mps": "27",
+   "mech_name": "lightcopter",
+   "structure": {
+    "CenterTorso": 1,
+    "Head": 1,
+    "LeftArm": 1,
+    "LeftLeg": 1,
+    "LeftTorso": 1,
+    "RightArm": 1,
+    "RightLeg": 1,
+    "RightTorso": 1
+   },
+   "tonnage": "15",
+   "total_armor": "41",
+   "weapons": [
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    }
+   ]
+  },
+  "madcat": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 19,
+    "Head": 9,
+    "LeftArm": 13,
+    "LeftLeg": 15,
+    "LeftTorso": 16,
+    "RearCenterTorso": 6,
+    "RearLeftTorso": 4,
+    "RearRightTorso": 4,
+    "RightArm": 13,
+    "RightLeg": 15,
+    "RightTorso": 16
+   },
+   "chassis_br": "98",
+   "chassis_c_bills": "47750",
+   "heat_index": "61",
+   "max_run_speed_mps": "23",
+   "mech_name": "madcat",
+   "structure": {
+    "CenterTorso": 23,
+    "Head": 3,
+    "LeftArm": 12,
+    "LeftLeg": 16,
+    "LeftTorso": 16,
+    "RightArm": 12,
+    "RightLeg": 16,
+    "RightTorso": 16
+   },
+   "tonnage": "75",
+   "total_armor": "130",
+   "weapons": [
+    {
+     "damage": "7.00",
+     "heat": "15.00",
+     "name": "Clan ER PPC",
+     "range": "long"
+    },
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "7.00",
+     "heat": "15.00",
+     "name": "Clan ER PPC",
+     "range": "long"
+    },
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    }
+   ]
+  },
+  "mech_talon": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 46,
+    "Head": 6,
+    "LeftArm": 24,
+    "LeftLeg": 32,
+    "LeftTorso": 32,
+    "RearCenterTorso": 23,
+    "RearLeftTorso": 16,
+    "RearRightTorso": 16,
+    "RightArm": 24,
+    "RightLeg": 32,
+    "RightTorso": 32
+   },
+   "chassis_br": "98",
+   "chassis_c_bills": "7500",
+   "heat_index": "75",
+   "max_run_speed_mps": "23",
+   "mech_name": "mech_talon",
+   "structure": {
+    "CenterTorso": 23,
+    "Head": 3,
+    "LeftArm": 12,
+    "LeftLeg": 16,
+    "LeftTorso": 16,
+    "RightArm": 12,
+    "RightLeg": 16,
+    "RightTorso": 16
+   },
+   "tonnage": "75",
+   "total_armor": "397",
+   "weapons": [
+    {
+     "damage": "6",
+     "heat": "10",
+     "name": "Clan ER Large Laser",
+     "range": "long"
+    },
+    {
+     "damage": "2.1",
+     "heat": "5",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "6",
+     "heat": "10",
+     "name": "Clan ER Large Laser",
+     "range": "long"
+    },
+    {
+     "damage": "2.1",
+     "heat": "5",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "0.7",
+     "heat": "5",
+     "name": "Clan Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "6",
+     "heat": "10",
+     "name": "Clan ER Large Laser",
+     "range": "long"
+    },
+    {
+     "damage": "2.1",
+     "heat": "5",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "6",
+     "heat": "10",
+     "name": "Clan ER Large Laser",
+     "range": "long"
+    },
+    {
+     "damage": "2.1",
+     "heat": "5",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6",
+     "heat": "4",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "0.7",
+     "heat": "5",
+     "name": "Clan Pulse Laser",
+     "range": "short"
+    }
+   ]
+  },
+  "mediumcopter": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 7,
+    "Head": 5,
+    "LeftArm": 7,
+    "LeftLeg": 7,
+    "LeftTorso": 7,
+    "RearCenterTorso": 5,
+    "RearLeftTorso": 5,
+    "RearRightTorso": 5,
+    "RightArm": 7,
+    "RightLeg": 7,
+    "RightTorso": 7
+   },
+   "chassis_br": "58",
+   "chassis_c_bills": "7500",
+   "heat_index": "24.5",
+   "max_run_speed_mps": "23",
+   "mech_name": "mediumcopter",
+   "structure": {
+    "CenterTorso": 1,
+    "Head": 1,
+    "LeftArm": 1,
+    "LeftLeg": 1,
+    "LeftTorso": 1,
+    "RightArm": 1,
+    "RightLeg": 1,
+    "RightTorso": 1
+   },
+   "tonnage": "35",
+   "total_armor": "77",
+   "weapons": [
+    {
+     "damage": "6.00",
+     "heat": "2.00",
+     "name": "Autocannon (AC10)",
+     "range": "medium"
+    }
+   ]
+  },
+  "menshen": {
+   "advanced_sensor": "Yes",
+   "armor": {
+    "CenterTorso": 11,
+    "Head": 9,
+    "LeftArm": 8,
+    "LeftLeg": 9,
+    "LeftTorso": 9,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 2,
+    "RearRightTorso": 2,
+    "RightArm": 8,
+    "RightLeg": 9,
+    "RightTorso": 9
+   },
+   "chassis_br": "82",
+   "chassis_c_bills": "32000",
+   "heat_index": "29",
+   "max_run_speed_mps": "27",
+   "mech_name": "menshen",
+   "structure": {
+    "CenterTorso": 18,
+    "Head": 3,
+    "LeftArm": 9,
+    "LeftLeg": 13,
+    "LeftTorso": 13,
+    "RightArm": 9,
+    "RightLeg": 13,
+    "RightTorso": 13
+   },
+   "tonnage": "55",
+   "total_armor": "80",
+   "weapons": [
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    }
+   ]
+  },
+  "raven": {
+   "advanced_sensor": "Yes",
+   "armor": {
+    "CenterTorso": 13,
+    "Head": 9,
+    "LeftArm": 10,
+    "LeftLeg": 11,
+    "LeftTorso": 11,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 10,
+    "RightLeg": 11,
+    "RightTorso": 11
+   },
+   "chassis_br": "62",
+   "chassis_c_bills": "22500",
+   "heat_index": "24",
+   "max_run_speed_mps": "27",
+   "mech_name": "raven",
+   "structure": {
+    "CenterTorso": 11,
+    "Head": 3,
+    "LeftArm": 7,
+    "LeftLeg": 8,
+    "LeftTorso": 8,
+    "RightArm": 7,
+    "RightLeg": 8,
+    "RightTorso": 8
+   },
+   "tonnage": "35",
+   "total_armor": "96",
+   "weapons": [
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    }
+   ]
+  },
+  "ryoken": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 16,
+    "Head": 9,
+    "LeftArm": 11,
+    "LeftLeg": 13,
+    "LeftTorso": 14,
+    "RearCenterTorso": 5,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 11,
+    "RightLeg": 13,
+    "RightTorso": 14
+   },
+   "chassis_br": "82",
+   "chassis_c_bills": "37000",
+   "heat_index": "38",
+   "max_run_speed_mps": "27",
+   "mech_name": "ryoken",
+   "structure": {
+    "CenterTorso": 18,
+    "Head": 3,
+    "LeftArm": 9,
+    "LeftLeg": 13,
+    "LeftTorso": 13,
+    "RightArm": 9,
+    "RightLeg": 13,
+    "RightTorso": 13
+   },
+   "tonnage": "55",
+   "total_armor": "112",
+   "weapons": [
+    {
+     "damage": "2.00",
+     "heat": "10.00",
+     "name": "Clan Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.50",
+     "heat": "5.00",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.00",
+     "heat": "10.00",
+     "name": "Clan Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.50",
+     "heat": "5.00",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    }
+   ]
+  },
+  "scoutcopter": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 3,
+    "Head": 2,
+    "LeftArm": 3,
+    "LeftLeg": 3,
+    "LeftTorso": 3,
+    "RearCenterTorso": 3,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 3,
+    "RightLeg": 3,
+    "RightTorso": 3
+   },
+   "chassis_br": "36",
+   "chassis_c_bills": "7500",
+   "heat_index": "3.5",
+   "max_run_speed_mps": "31",
+   "mech_name": "scoutcopter",
+   "structure": {
+    "CenterTorso": 1,
+    "Head": 1,
+    "LeftArm": 1,
+    "LeftLeg": 1,
+    "LeftTorso": 1,
+    "RightArm": 1,
+    "RightLeg": 1,
+    "RightTorso": 1
+   },
+   "tonnage": "5",
+   "total_armor": "40",
+   "weapons": [
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    }
+   ]
+  },
+  "shadowcat": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 16,
+    "Head": 9,
+    "LeftArm": 11,
+    "LeftLeg": 13,
+    "LeftTorso": 14,
+    "RearCenterTorso": 5,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 11,
+    "RightLeg": 13,
+    "RightTorso": 14
+   },
+   "chassis_br": "72",
+   "chassis_c_bills": "29500",
+   "heat_index": "24",
+   "max_run_speed_mps": "27",
+   "mech_name": "shadowcat",
+   "structure": {
+    "CenterTorso": 14,
+    "Head": 3,
+    "LeftArm": 7,
+    "LeftLeg": 11,
+    "LeftTorso": 11,
+    "RightArm": 7,
+    "RightLeg": 11,
+    "RightTorso": 11
+   },
+   "tonnage": "45",
+   "total_armor": "112",
+   "weapons": [
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "10.00",
+     "heat": "1.00",
+     "name": "Clan Gauss Rifle",
+     "range": "long"
+    }
+   ]
+  },
+  "shayu": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 16,
+    "Head": 9,
+    "LeftArm": 11,
+    "LeftLeg": 13,
+    "LeftTorso": 14,
+    "RearCenterTorso": 5,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 11,
+    "RightLeg": 13,
+    "RightTorso": 14
+   },
+   "chassis_br": "71",
+   "chassis_c_bills": "29750",
+   "heat_index": "28",
+   "max_run_speed_mps": "31",
+   "mech_name": "shayu",
+   "structure": {
+    "CenterTorso": 12,
+    "Head": 3,
+    "LeftArm": 6,
+    "LeftLeg": 10,
+    "LeftTorso": 10,
+    "RightArm": 6,
+    "RightLeg": 10,
+    "RightTorso": 10
+   },
+   "tonnage": "40",
+   "total_armor": "112",
+   "weapons": [
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Autocannon (AC10)",
+     "range": "medium"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Pulse Laser",
+     "range": "short"
+    }
+   ]
+  },
+  "shootist": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 19,
+    "Head": 9,
+    "LeftArm": 13,
+    "LeftLeg": 15,
+    "LeftTorso": 16,
+    "RearCenterTorso": 6,
+    "RearLeftTorso": 4,
+    "RearRightTorso": 4,
+    "RightArm": 13,
+    "RightLeg": 15,
+    "RightTorso": 16
+   },
+   "chassis_br": "89",
+   "chassis_c_bills": "36750",
+   "heat_index": "30",
+   "max_run_speed_mps": "19",
+   "mech_name": "shootist",
+   "structure": {
+    "CenterTorso": 21,
+    "Head": 3,
+    "LeftArm": 11,
+    "LeftLeg": 15,
+    "LeftTorso": 15,
+    "RightArm": 11,
+    "RightLeg": 15,
+    "RightTorso": 15
+   },
+   "tonnage": "70",
+   "total_armor": "130",
+   "weapons": [
+    {
+     "damage": "12.00",
+     "heat": "7.00",
+     "name": "Heavy Autocannon (AC20)",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "12.00",
+     "heat": "8.00",
+     "name": "Clan Heavy Ultra Autocannon (AC20)",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "4.00",
+     "name": "Clan Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "4.00",
+     "name": "Clan Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "4.00",
+     "name": "Clan Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    }
+   ]
+  },
+  "starslayer": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 16,
+    "Head": 9,
+    "LeftArm": 11,
+    "LeftLeg": 13,
+    "LeftTorso": 14,
+    "RearCenterTorso": 5,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 11,
+    "RightLeg": 13,
+    "RightTorso": 14
+   },
+   "chassis_br": "73",
+   "chassis_c_bills": "33750",
+   "heat_index": "42",
+   "max_run_speed_mps": "23",
+   "mech_name": "starslayer",
+   "structure": {
+    "CenterTorso": 16,
+    "Head": 3,
+    "LeftArm": 8,
+    "LeftLeg": 12,
+    "LeftTorso": 12,
+    "RightArm": 8,
+    "RightLeg": 12,
+    "RightTorso": 12
+   },
+   "tonnage": "50",
+   "total_armor": "112",
+   "weapons": [
+    {
+     "damage": "2.00",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    }
+   ]
+  },
+  "thor": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 19,
+    "Head": 9,
+    "LeftArm": 13,
+    "LeftLeg": 15,
+    "LeftTorso": 16,
+    "RearCenterTorso": 6,
+    "RearLeftTorso": 4,
+    "RearRightTorso": 4,
+    "RightArm": 13,
+    "RightLeg": 15,
+    "RightTorso": 16
+   },
+   "chassis_br": "93",
+   "chassis_c_bills": "44000",
+   "heat_index": "46",
+   "max_run_speed_mps": "23",
+   "mech_name": "thor",
+   "structure": {
+    "CenterTorso": 22,
+    "Head": 3,
+    "LeftArm": 11,
+    "LeftLeg": 15,
+    "LeftTorso": 15,
+    "RightArm": 11,
+    "RightLeg": 15,
+    "RightTorso": 15
+   },
+   "tonnage": "70",
+   "total_armor": "130",
+   "weapons": [
+    {
+     "damage": "12.00",
+     "heat": "8.00",
+     "name": "Clan Heavy Ultra Autocannon (AC20)",
+     "range": "short"
+    },
+    {
+     "damage": "7.00",
+     "heat": "15.00",
+     "name": "Clan ER PPC",
+     "range": "long"
+    },
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.00",
+     "heat": "5.00",
+     "name": "Clan ER Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    }
+   ]
+  },
+  "uller": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 13,
+    "Head": 9,
+    "LeftArm": 10,
+    "LeftLeg": 11,
+    "LeftTorso": 11,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 3,
+    "RearRightTorso": 3,
+    "RightArm": 10,
+    "RightLeg": 11,
+    "RightTorso": 11
+   },
+   "chassis_br": "57",
+   "chassis_c_bills": "21500",
+   "heat_index": "22",
+   "max_run_speed_mps": "27",
+   "mech_name": "uller",
+   "structure": {
+    "CenterTorso": 10,
+    "Head": 3,
+    "LeftArm": 5,
+    "LeftLeg": 7,
+    "LeftTorso": 7,
+    "RightArm": 5,
+    "RightLeg": 7,
+    "RightTorso": 7
+   },
+   "tonnage": "30",
+   "total_armor": "96",
+   "weapons": [
+    {
+     "damage": "1.00",
+     "heat": "1.00",
+     "name": "Clan Light Ultra Autocannon (AC5)",
+     "range": "long"
+    },
+    {
+     "damage": "4.00",
+     "heat": "12.00",
+     "name": "Clan ER Large Laser",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Clan Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "2.00",
+     "name": "Clan Streak SRM2 Pack",
+     "range": "short"
+    }
+   ]
+  },
+  "urbanmech": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 11,
+    "Head": 9,
+    "LeftArm": 8,
+    "LeftLeg": 9,
+    "LeftTorso": 9,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 2,
+    "RearRightTorso": 2,
+    "RightArm": 8,
+    "RightLeg": 9,
+    "RightTorso": 9
+   },
+   "chassis_br": "45",
+   "chassis_c_bills": "19000",
+   "heat_index": "22",
+   "max_run_speed_mps": "15",
+   "mech_name": "urbanmech",
+   "structure": {
+    "CenterTorso": 10,
+    "Head": 3,
+    "LeftArm": 5,
+    "LeftLeg": 7,
+    "LeftTorso": 7,
+    "RightArm": 5,
+    "RightLeg": 7,
+    "RightTorso": 7
+   },
+   "tonnage": "30",
+   "total_armor": "80",
+   "weapons": [
+    {
+     "damage": "2.00",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.00",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "Autocannon (AC10)",
+     "range": "medium"
+    }
+   ]
+  },
+  "vulture": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 19,
+    "Head": 9,
+    "LeftArm": 13,
+    "LeftLeg": 15,
+    "LeftTorso": 16,
+    "RearCenterTorso": 6,
+    "RearLeftTorso": 4,
+    "RearRightTorso": 4,
+    "RightArm": 13,
+    "RightLeg": 15,
+    "RightTorso": 16
+   },
+   "chassis_br": "83",
+   "chassis_c_bills": "39750",
+   "heat_index": "52",
+   "max_run_speed_mps": "23",
+   "mech_name": "vulture",
+   "structure": {
+    "CenterTorso": 20,
+    "Head": 3,
+    "LeftArm": 10,
+    "LeftLeg": 14,
+    "LeftTorso": 14,
+    "RightArm": 10,
+    "RightLeg": 14,
+    "RightTorso": 14
+   },
+   "tonnage": "60",
+   "total_armor": "130",
+   "weapons": [
+    {
+     "damage": "1.00",
+     "heat": "10.00",
+     "name": "Clan Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Clan Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "10.00",
+     "name": "Clan Large Pulse Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Clan Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "6.00",
+     "heat": "4.00",
+     "name": "Clan LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    }
+   ]
+  },
+  "werewolf": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 11,
+    "Head": 9,
+    "LeftArm": 8,
+    "LeftLeg": 9,
+    "LeftTorso": 9,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 2,
+    "RearRightTorso": 2,
+    "RightArm": 8,
+    "RightLeg": 9,
+    "RightTorso": 9
+   },
+   "chassis_br": "57",
+   "chassis_c_bills": "22250",
+   "heat_index": "22",
+   "max_run_speed_mps": "27",
+   "mech_name": "werewolf",
+   "structure": {
+    "CenterTorso": 10,
+    "Head": 3,
+    "LeftArm": 5,
+    "LeftLeg": 7,
+    "LeftTorso": 7,
+    "RightArm": 5,
+    "RightLeg": 7,
+    "RightTorso": 7
+   },
+   "tonnage": "30",
+   "total_armor": "80",
+   "weapons": [
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "2.00",
+     "name": "Streak SRM2 Pack",
+     "range": "short"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "0.50",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    }
+   ]
+  },
+  "wolfhound": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 11,
+    "Head": 9,
+    "LeftArm": 8,
+    "LeftLeg": 9,
+    "LeftTorso": 9,
+    "RearCenterTorso": 4,
+    "RearLeftTorso": 2,
+    "RearRightTorso": 2,
+    "RightArm": 8,
+    "RightLeg": 9,
+    "RightTorso": 9
+   },
+   "chassis_br": "62",
+   "chassis_c_bills": "24750",
+   "heat_index": "28",
+   "max_run_speed_mps": "27",
+   "mech_name": "wolfhound",
+   "structure": {
+    "CenterTorso": 11,
+    "Head": 3,
+    "LeftArm": 7,
+    "LeftLeg": 8,
+    "LeftTorso": 8,
+    "RightArm": 7,
+    "RightLeg": 8,
+    "RightTorso": 8
+   },
+   "tonnage": "35",
+   "total_armor": "80",
+   "weapons": [
+    {
+     "damage": "4.00",
+     "heat": "12.00",
+     "name": "ER Large Laser",
+     "range": "long"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "2.50",
+     "heat": "3.00",
+     "name": "Laser",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    },
+    {
+     "damage": "1.00",
+     "heat": "0.00",
+     "name": "MG Array",
+     "range": "short"
+    }
+   ]
+  },
+  "zeus": {
+   "advanced_sensor": "No",
+   "armor": {
+    "CenterTorso": 19,
+    "Head": 9,
+    "LeftArm": 13,
+    "LeftLeg": 15,
+    "LeftTorso": 16,
+    "RearCenterTorso": 6,
+    "RearLeftTorso": 4,
+    "RearRightTorso": 4,
+    "RightArm": 13,
+    "RightLeg": 15,
+    "RightTorso": 16
+   },
+   "chassis_br": "99",
+   "chassis_c_bills": "48000",
+   "heat_index": "72",
+   "max_run_speed_mps": "19",
+   "mech_name": "zeus",
+   "structure": {
+    "CenterTorso": 25,
+    "Head": 3,
+    "LeftArm": 13,
+    "LeftLeg": 17,
+    "LeftTorso": 17,
+    "RightArm": 13,
+    "RightLeg": 17,
+    "RightTorso": 17
+   },
+   "tonnage": "80",
+   "total_armor": "130",
+   "weapons": [
+    {
+     "damage": "7.00",
+     "heat": "10.00",
+     "name": "PPC",
+     "range": "medium"
+    },
+    {
+     "damage": "7.00",
+     "heat": "10.00",
+     "name": "PPC",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "4.00",
+     "heat": "8.00",
+     "name": "Large Laser",
+     "range": "medium"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "2.00",
+     "name": "LRM5 Rack",
+     "range": "long"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Pulse Laser",
+     "range": "short"
+    },
+    {
+     "damage": "3.00",
+     "heat": "4.00",
+     "name": "Pulse Laser",
+     "range": "short"
+    }
+   ]
+  }
+ }
+}

@@ -1,0 +1,910 @@
+{
+ "body_state_heat": [
+  0.0,
+  0.0,
+  0.15,
+  0.3,
+  0.15,
+  0.1,
+  0.75,
+  0.0,
+  0.0
+ ],
+ "heat_check_frequency": 10.0,
+ "heat_shutdown": 30.0,
+ "heat_sink_efficiency": 1.0,
+ "heat_table": [
+  [
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  [
+   1.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  [
+   2.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  [
+   3.0,
+   0.0,
+   0.0,
+   3.0,
+   0.0,
+   0.0
+  ],
+  [
+   4.0,
+   0.0,
+   0.0,
+   9.0,
+   0.0,
+   0.0
+  ],
+  [
+   5.0,
+   0.0,
+   0.0,
+   30.0,
+   0.0,
+   0.0
+  ],
+  [
+   6.0,
+   0.0,
+   0.0,
+   36.0,
+   1.0,
+   0.0
+  ],
+  [
+   7.0,
+   0.0,
+   0.0,
+   42.0,
+   5.0,
+   0.0
+  ],
+  [
+   8.0,
+   0.0,
+   0.0,
+   48.0,
+   17.0,
+   0.0
+  ],
+  [
+   9.0,
+   0.0,
+   0.0,
+   54.0,
+   20.0,
+   0.0
+  ],
+  [
+   10.0,
+   0.0,
+   0.0,
+   60.0,
+   23.0,
+   0.0
+  ],
+  [
+   11.0,
+   0.0,
+   0.0,
+   66.0,
+   26.0,
+   0.0
+  ],
+  [
+   12.0,
+   0.0,
+   0.0,
+   72.0,
+   30.0,
+   0.0
+  ],
+  [
+   13.0,
+   0.0,
+   0.0,
+   78.0,
+   33.0,
+   0.0
+  ],
+  [
+   14.0,
+   0.8,
+   0.0,
+   84.0,
+   37.0,
+   0.0
+  ],
+  [
+   15.0,
+   0.8,
+   0.0,
+   90.0,
+   41.0,
+   1.0
+  ],
+  [
+   16.0,
+   0.8,
+   0.0,
+   96.0,
+   45.0,
+   1.0
+  ],
+  [
+   17.0,
+   0.8,
+   0.0,
+   102.0,
+   50.0,
+   1.0
+  ],
+  [
+   18.0,
+   2.8,
+   0.0,
+   108.0,
+   53.0,
+   1.0
+  ],
+  [
+   19.0,
+   2.8,
+   0.8,
+   114.0,
+   55.0,
+   1.0
+  ],
+  [
+   20.0,
+   2.8,
+   0.8,
+   120.0,
+   57.0,
+   1.0
+  ],
+  [
+   21.0,
+   2.8,
+   0.8,
+   126.0,
+   60.0,
+   1.0
+  ],
+  [
+   22.0,
+   5.8,
+   0.8,
+   132.0,
+   62.0,
+   1.0
+  ],
+  [
+   23.0,
+   5.8,
+   2.8,
+   138.0,
+   64.0,
+   1.0
+  ],
+  [
+   24.0,
+   5.8,
+   2.8,
+   144.0,
+   67.0,
+   1.0
+  ],
+  [
+   25.0,
+   5.8,
+   2.8,
+   150.0,
+   69.0,
+   1.0
+  ],
+  [
+   26.0,
+   8.3,
+   2.8,
+   156.0,
+   71.0,
+   2.0
+  ],
+  [
+   27.0,
+   8.3,
+   2.8,
+   162.0,
+   74.0,
+   2.0
+  ],
+  [
+   28.0,
+   9.3,
+   5.8,
+   168.0,
+   76.0,
+   2.0
+  ],
+  [
+   29.0,
+   9.3,
+   5.8,
+   174.0,
+   78.0,
+   2.0
+  ],
+  [
+   30.0,
+   100.0,
+   5.8,
+   180.0,
+   81.0,
+   2.0
+  ]
+ ],
+ "hit_location_table": [
+  {
+   "arc": "Top Front",
+   "values": [
+    30,
+    20,
+    25,
+    25,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "arc": "Top Rear",
+   "values": [
+    30,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    20,
+    25,
+    25
+   ]
+  },
+  {
+   "arc": "Top Left",
+   "values": [
+    20,
+    15,
+    25,
+    0,
+    0,
+    0,
+    0,
+    0,
+    15,
+    25,
+    0
+   ]
+  },
+  {
+   "arc": "Top Right",
+   "values": [
+    20,
+    15,
+    0,
+    25,
+    0,
+    0,
+    0,
+    0,
+    15,
+    0,
+    25
+   ]
+  },
+  {
+   "arc": "Middle Front",
+   "values": [
+    0,
+    20,
+    20,
+    20,
+    20,
+    20,
+    0,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "arc": "Middle Rear",
+   "values": [
+    0,
+    0,
+    0,
+    0,
+    20,
+    20,
+    0,
+    0,
+    20,
+    20,
+    20
+   ]
+  },
+  {
+   "arc": "Middle Left",
+   "values": [
+    0,
+    0,
+    25,
+    0,
+    50,
+    0,
+    0,
+    0,
+    0,
+    25,
+    0
+   ]
+  },
+  {
+   "arc": "Middle Right",
+   "values": [
+    0,
+    0,
+    0,
+    25,
+    0,
+    50,
+    0,
+    0,
+    0,
+    0,
+    25
+   ]
+  },
+  {
+   "arc": "Bottom Front",
+   "values": [
+    0,
+    10,
+    0,
+    0,
+    0,
+    0,
+    45,
+    45,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "arc": "Bottom Rear",
+   "values": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    45,
+    45,
+    10,
+    0,
+    0
+   ]
+  },
+  {
+   "arc": "Bottom Left",
+   "values": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    100,
+    0,
+    0,
+    0,
+    0
+   ]
+  },
+  {
+   "arc": "Bottom Right",
+   "values": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    100,
+    0,
+    0,
+    0
+   ]
+  }
+ ],
+ "source_compbas_csv": "Data/Objects/compbas.csv",
+ "source_heat_csv": "Data/Objects/heat.csv",
+ "source_mech_cpp": "Code/mech.cpp:386-463",
+ "stand_up_heat": 15.0,
+ "weapons": {
+  "100": {
+   "br": "266.32",
+   "crit_hits": "4",
+   "damage": "2.00",
+   "heat": "1.00",
+   "name": "Light Autocannon (AC5)",
+   "range": "long",
+   "recycle": "3.00",
+   "rp": "3500",
+   "type": "BallisticWeapon",
+   "weight": "8.00"
+  },
+  "101": {
+   "br": "419.13",
+   "crit_hits": "8",
+   "damage": "6.00",
+   "heat": "2.00",
+   "name": "Autocannon (AC10)",
+   "range": "medium",
+   "recycle": "5.70",
+   "rp": "5300",
+   "type": "BallisticWeapon",
+   "weight": "12.00"
+  },
+  "102": {
+   "br": "545.11",
+   "crit_hits": "12",
+   "damage": "12.00",
+   "heat": "7.00",
+   "name": "Heavy Autocannon (AC20)",
+   "range": "short",
+   "recycle": "5.88",
+   "rp": "7100",
+   "type": "BallisticWeapon",
+   "weight": "16.00"
+  },
+  "103": {
+   "br": "363.16",
+   "crit_hits": "6",
+   "damage": "2.00",
+   "heat": "1.00",
+   "name": "Light Ultra Autocannon (AC5)",
+   "range": "long",
+   "recycle": "2.20",
+   "rp": "5500",
+   "type": "BallisticWeapon",
+   "weight": "8.00"
+  },
+  "104": {
+   "br": "982.72",
+   "crit_hits": "7",
+   "damage": "10.00",
+   "heat": "1.00",
+   "name": "Gauss Rifle",
+   "range": "long",
+   "recycle": "7.14",
+   "rp": "15300",
+   "type": "BallisticWeapon",
+   "weight": "16.00"
+  },
+  "108": {
+   "br": "597.27",
+   "crit_hits": "8",
+   "damage": "6.00",
+   "heat": "4.00",
+   "name": "Ultra Autocannon (AC10)",
+   "range": "medium",
+   "recycle": "4.00",
+   "rp": "8000",
+   "type": "BallisticWeapon",
+   "weight": "12.00"
+  },
+  "109": {
+   "br": "866.29",
+   "crit_hits": "12",
+   "damage": "12.00",
+   "heat": "8.00",
+   "name": "Clan Heavy Ultra Autocannon (AC20)",
+   "range": "short",
+   "recycle": "3.70",
+   "rp": "14200",
+   "type": "BallisticWeapon",
+   "weight": "16.00"
+  },
+  "110": {
+   "br": "443.86",
+   "crit_hits": "4",
+   "damage": "2.00",
+   "heat": "1.00",
+   "name": "Clan Light Ultra Autocannon (AC5)",
+   "range": "long",
+   "recycle": "1.80",
+   "rp": "7500",
+   "type": "BallisticWeapon",
+   "weight": "8.00"
+  },
+  "111": {
+   "br": "678.71",
+   "crit_hits": "6",
+   "damage": "6.00",
+   "heat": "3.00",
+   "name": "Clan Ultra Autocannon (AC10)",
+   "range": "medium",
+   "recycle": "3.52",
+   "rp": "10200",
+   "type": "BallisticWeapon",
+   "weight": "12.00"
+  },
+  "112": {
+   "br": "768.65",
+   "crit_hits": "12",
+   "damage": "12.00",
+   "heat": "8.00",
+   "name": "Heavy Ultra Autocannon (AC20)",
+   "range": "short",
+   "recycle": "4.17",
+   "rp": "11800",
+   "type": "BallisticWeapon",
+   "weight": "16.00"
+  },
+  "113": {
+   "br": "1122.66",
+   "crit_hits": "6",
+   "damage": "10.00",
+   "heat": "1.00",
+   "name": "Clan Gauss Rifle",
+   "range": "long",
+   "recycle": "6.25",
+   "rp": "18500",
+   "type": "BallisticWeapon",
+   "weight": "16.00"
+  },
+  "114": {
+   "br": "44.77",
+   "crit_hits": "1",
+   "damage": "1.00",
+   "heat": "0.00",
+   "name": "MG Array",
+   "range": "short",
+   "recycle": "2.50",
+   "rp": "900",
+   "type": "BallisticWeapon",
+   "weight": "2.00"
+  },
+  "120": {
+   "br": "174.46",
+   "crit_hits": "2",
+   "damage": "3.00",
+   "heat": "2.00",
+   "name": "LRM5 Rack",
+   "range": "long",
+   "recycle": "9.50",
+   "rp": "1700",
+   "type": "MissileWeapon",
+   "weight": "4.00"
+  },
+  "123": {
+   "br": "261.69",
+   "crit_hits": "2",
+   "damage": "3.00",
+   "heat": "2.00",
+   "name": "Swarm LRM5 Rack",
+   "range": "long",
+   "recycle": "9.50",
+   "rp": "2600",
+   "type": "MissileWeapon",
+   "weight": "4.00"
+  },
+  "124": {
+   "br": "37.63",
+   "crit_hits": "1",
+   "damage": "1.00",
+   "heat": "2.00",
+   "name": "SRM2 Pack",
+   "range": "short",
+   "recycle": "3.57",
+   "rp": "500",
+   "type": "MissileWeapon",
+   "weight": "2.00"
+  },
+  "125": {
+   "br": "103.76",
+   "crit_hits": "1",
+   "damage": "2.00",
+   "heat": "2.00",
+   "name": "Streak SRM2 Pack",
+   "range": "short",
+   "recycle": "3.30",
+   "rp": "2000",
+   "type": "MissileWeapon",
+   "weight": "2.00"
+  },
+  "130": {
+   "br": "348.92",
+   "crit_hits": "2",
+   "damage": "3.00",
+   "heat": "4.00",
+   "name": "Clan LRM5 Rack",
+   "range": "long",
+   "recycle": "4.75",
+   "rp": "4500",
+   "type": "MissileWeapon",
+   "weight": "4.00"
+  },
+  "135": {
+   "br": "110.45",
+   "crit_hits": "1",
+   "damage": "2.00",
+   "heat": "2.00",
+   "name": "Clan Streak SRM2 Pack",
+   "range": "short",
+   "recycle": "3.10",
+   "rp": "2200",
+   "type": "MissileWeapon",
+   "weight": "2.00"
+  },
+  "139": {
+   "br": "196.61",
+   "crit_hits": "1",
+   "damage": "5.00",
+   "heat": "7.00",
+   "name": "Clan Heavy Laser",
+   "range": "short",
+   "recycle": "5.00",
+   "rp": "4700",
+   "type": "EnergyWeapon",
+   "weight": "2.00"
+  },
+  "140": {
+   "br": "276.40",
+   "crit_hits": "2",
+   "damage": "4.00",
+   "heat": "8.00",
+   "name": "Large Laser",
+   "range": "medium",
+   "recycle": "5.00",
+   "rp": "3800",
+   "type": "EnergyWeapon",
+   "weight": "4.00"
+  },
+  "141": {
+   "br": "407.32",
+   "crit_hits": "2",
+   "damage": "4.00",
+   "heat": "12.00",
+   "name": "ER Large Laser",
+   "range": "long",
+   "recycle": "5.00",
+   "rp": "5300",
+   "type": "EnergyWeapon",
+   "weight": "4.00"
+  },
+  "142": {
+   "br": "301.19",
+   "crit_hits": "2",
+   "damage": "2.00",
+   "heat": "10.00",
+   "name": "Large Pulse Laser",
+   "range": "medium",
+   "recycle": "1.80",
+   "rp": "5000",
+   "type": "EnergyWeapon",
+   "weight": "4.00"
+  },
+  "143": {
+   "br": "174.46",
+   "crit_hits": "1",
+   "damage": "2.50",
+   "heat": "5.00",
+   "name": "ER Laser",
+   "range": "medium",
+   "recycle": "4.20",
+   "rp": "3000",
+   "type": "EnergyWeapon",
+   "weight": "2.00"
+  },
+  "144": {
+   "br": "100.12",
+   "crit_hits": "1",
+   "damage": "2.00",
+   "heat": "4.00",
+   "name": "Pulse Laser",
+   "range": "short",
+   "recycle": "2.85",
+   "rp": "2000",
+   "type": "EnergyWeapon",
+   "weight": "2.00"
+  },
+  "145": {
+   "br": "441.04",
+   "crit_hits": "3",
+   "damage": "7.00",
+   "heat": "10.00",
+   "name": "PPC",
+   "range": "medium",
+   "recycle": "6.67",
+   "rp": "5700",
+   "type": "EnergyWeapon",
+   "weight": "6.00"
+  },
+  "146": {
+   "br": "649.96",
+   "crit_hits": "3",
+   "damage": "7.00",
+   "heat": "15.00",
+   "name": "ER PPC",
+   "range": "long",
+   "recycle": "6.67",
+   "rp": "8000",
+   "type": "EnergyWeapon",
+   "weight": "6.00"
+  },
+  "147": {
+   "br": "742.81",
+   "crit_hits": "2",
+   "damage": "9.00",
+   "heat": "18.00",
+   "name": "Clan Heavy Large Laser",
+   "range": "medium",
+   "recycle": "5.56",
+   "rp": "15000",
+   "type": "EnergyWeapon",
+   "weight": "4.00"
+  },
+  "150": {
+   "br": "509.15",
+   "crit_hits": "2",
+   "damage": "4.00",
+   "heat": "12.00",
+   "name": "Clan ER Large Laser",
+   "range": "long",
+   "recycle": "4.00",
+   "rp": "7700",
+   "type": "EnergyWeapon",
+   "weight": "4.00"
+  },
+  "151": {
+   "br": "338.84",
+   "crit_hits": "2",
+   "damage": "2.00",
+   "heat": "10.00",
+   "name": "Clan Large Pulse Laser",
+   "range": "medium",
+   "recycle": "1.60",
+   "rp": "6000",
+   "type": "EnergyWeapon",
+   "weight": "4.00"
+  },
+  "152": {
+   "br": "222.04",
+   "crit_hits": "1",
+   "damage": "2.50",
+   "heat": "5.00",
+   "name": "Clan ER Laser",
+   "range": "medium",
+   "recycle": "3.30",
+   "rp": "4500",
+   "type": "EnergyWeapon",
+   "weight": "2.00"
+  },
+  "153": {
+   "br": "114.14",
+   "crit_hits": "1",
+   "damage": "2.00",
+   "heat": "4.00",
+   "name": "Clan Pulse Laser",
+   "range": "short",
+   "recycle": "2.50",
+   "rp": "2400",
+   "type": "EnergyWeapon",
+   "weight": "2.00"
+  },
+  "154": {
+   "br": "952.79",
+   "crit_hits": "3",
+   "damage": "7.00",
+   "heat": "15.00",
+   "name": "Clan ER PPC",
+   "range": "long",
+   "recycle": "4.55",
+   "rp": "14900",
+   "type": "EnergyWeapon",
+   "weight": "6.00"
+  },
+  "155": {
+   "br": "104.72",
+   "crit_hits": "1",
+   "damage": "3.50",
+   "heat": "7.00",
+   "name": "Flamer Array",
+   "range": "short",
+   "recycle": "5.80",
+   "rp": "1800",
+   "type": "EnergyWeapon",
+   "weight": "2.00"
+  },
+  "156": {
+   "br": "91.82",
+   "crit_hits": "1",
+   "damage": "2.50",
+   "heat": "3.00",
+   "name": "Laser",
+   "range": "short",
+   "recycle": "4.20",
+   "rp": "1700",
+   "type": "EnergyWeapon",
+   "weight": "2.00"
+  },
+  "160": {
+   "br": "3057.92",
+   "crit_hits": "12",
+   "damage": "15.00",
+   "heat": "20.00",
+   "name": "Long Tom Cannon",
+   "range": "long",
+   "recycle": "7.14",
+   "rp": "29300",
+   "type": "BallisticWeapon",
+   "weight": "24.00"
+  },
+  "161": {
+   "br": "1356.99",
+   "crit_hits": "10",
+   "damage": "13.00",
+   "heat": "8.00",
+   "name": "Thunderbolt Missile",
+   "range": "medium",
+   "recycle": "6.00",
+   "rp": "16400",
+   "type": "MissileWeapon",
+   "weight": "20.00"
+  },
+  "99": {
+   "br": "527.84",
+   "crit_hits": "4",
+   "damage": "6.00",
+   "heat": "1.00",
+   "name": "Light Gauss Rifle",
+   "range": "long",
+   "recycle": "6.67",
+   "rp": "7200",
+   "type": "BallisticWeapon",
+   "weight": "12.00"
+  }
+ }
+}

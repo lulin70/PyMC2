@@ -1,0 +1,61 @@
+{
+ "source": "P0-W2 公式差分（scripts/extract_oracle_tables.py + REPLICATION_METHODOLOGY_COMPARISON_20261225）",
+ "entries": [
+  {
+   "id": "heat-scale",
+   "official": "热阈值量纲 0-30：heatShutdown=30（Code/mech.cpp:463）+ heat.csv heat30 → %Shutdown 100",
+   "ours": "HeatSystem MAX_HEAT=100 钳制、触顶 100 才 shutdown 2s（domain/systems/heat.py）",
+   "status": "open",
+   "target_wave": "R12"
+  },
+  {
+   "id": "heat-move-mod",
+   "official": "heat.csv 第 4 列 Move Mod：heat3 起 3%→180% 渐进机动惩罚",
+   "ours": "未实现（mobility_penalty 仅部位损伤派生，mech_chassis.py）",
+   "status": "open",
+   "target_wave": "R12"
+  },
+  {
+   "id": "heat-fire-mod",
+   "official": "heat.csv 第 5 列 Fire Weapon Mod：heat6 起 1%→81% 渐进开火抑制",
+   "ours": "accuracy_multiplier 恒阈值：heat ≥ 80 → ×0.7（heat.py:13-14/42-46）",
+   "status": "open",
+   "target_wave": "R12"
+  },
+  {
+   "id": "heat-ammo-explosion",
+   "official": "heat.csv 第 3 列 %AmmoExplosion：heat19 起 0.8%→5.8% 弹药殉爆",
+   "ours": "未实现",
+   "status": "open",
+   "target_wave": "R12"
+  },
+  {
+   "id": "heat-injuries",
+   "official": "heat.csv 第 6 列 Injuries：heat15 起 1→2 驾驶员热伤",
+   "ours": "未实现（驾驶员伤害模型缺）",
+   "status": "open",
+   "target_wave": "R12"
+  },
+  {
+   "id": "hit-location-weights",
+   "official": "MechHitLocationTable（Code/mech.cpp:401-414）：12 弹着弧 × 11 部位命中分布（含后甲三列），弧向相关",
+   "ours": "HIT_WEIGHTS 固定 8 部位权重（CT .25/LT .15/RT .15/LA .10/RA .10/LL .09/RL .09/HEAD .07），无弧向、无后甲（mech_chassis.py:67-76 同构近似）",
+   "status": "open",
+   "target_wave": "R12"
+  },
+  {
+   "id": "body-state-heat",
+   "official": "BodyStateHeat（Code/mech.cpp:388-398）：walk 0.15/run 0.3/jump 0.75 状态产热 × HeatCheckFrequency 10s + StandUpHeat 15",
+   "ours": "仅武器产热，移动/跳跃零产热（heat.py add_heat 唯一入口）",
+   "status": "open",
+   "target_wave": "R12"
+  },
+  {
+   "id": "weapon-dual-layer",
+   "official": "官方武器数值双层：单位 CSV 载装层（Clan ER Large Laser heat 10/伤 6）vs compbas.csv 主表层（heat 12/伤 4）",
+   "ours": "域模型武器为手工标定（battle_service.py:1058/1068 ppc/mlaser 常量），未接任一层",
+   "status": "open",
+   "target_wave": "R12"
+  }
+ ]
+}

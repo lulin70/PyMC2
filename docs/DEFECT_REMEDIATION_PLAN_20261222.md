@@ -243,6 +243,19 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     tile 进入与到达间隔 ≈ 弹丸飞行时长；w9_phase4 击发记账 (13,11)→(11,11)
     ——新时间线热惩罚临界弹/浪费弹不再出现）。yield/mech/chassis/vehicle/u7/
     道路/高程 18 例按 2.45px/帧步长换算。ruff 全仓过、mypy src 过（CI 口径）。
+* 2026-12-26 波 P0（方法论门禁，方案 .trae/documents/pymc2_mac_replication_roadmap_
+  20261226.md 用户裁决首批）：
+  - W1 原版数值快照门禁：extract_units_baseline.py 直读 Data/Objects/*.csv 34 单位
+    → tests/data/units_baseline.json 入库 + test_units_baseline 8 例（速度换算链
+    49×1.5≈23×3.2=73.6 绑定、谱系钉测、篡改拦截实证 96→红）。
+  - W2 公式差分 harness：extract_oracle_tables.py 三源（heat.csv 31 行全表 +
+    compbas 武器主表 37 行 + Code/mech.cpp 部位命中表 12×11/BodyStateHeat/
+    heatShutdown=30）→ oracle_tables.json + test_formula_oracle 20 例 + 数据自洽
+    （单位武器名 ⊆ 主表名全遍历）。
+  - 新发现与 8 条偏差清单（tests/data/replication_deviation_manifest.json 钉住，
+    R12 收口）：热量纲 0-30/Move Mod/Fire Mod 渐进/弹药殉爆/热伤/部位命中弧向表/
+    状态产热/武器双层口径——详见 docs/P0_ORACLE_FINDINGS_20261226.md。
+    教训：脚本/测试改动同样过 ruff（SIM102/E501/I001 三类即时修）。
 
 
 
