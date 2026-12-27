@@ -576,6 +576,22 @@ class Renderer:
         except Exception:  # noqa: BLE001 - 无字体环境下降级为无标签
             self._font = None
             self._font_bold = None
+        # W8 全 UI 换装：官方 .d3f 字形优先（agency fb——官方观感；中文串整条回退
+        # 系统字体 = gos_DBCS 运行时语义）。资产缺档/解析失败 → 系统字体恒等
+        # （存量零改动）。
+        if self._assets is not None:
+            for slot, size in ((self._font, 16), (self._font_bold, 20)):
+                official = self._assets.official_font(size)
+                if official is not None and slot is not None:
+                    from pymc2.infrastructure.d3f_font import OfficialFontAdapter
+
+                    adapter = OfficialFontAdapter(official, size)  # type: ignore[arg-type]
+                    if slot.get_bold():  # bold 状态随基类构造重置——换装后恢复
+                        adapter.set_bold(True)
+                    if slot is self._font:
+                        self._font = adapter
+                    else:
+                        self._font_bold = adapter
         # Wave V3 UI 面板：布局/部件在 __init__ 一次性预合成（布局坐标随资产固定，
         # 不随帧变化）；panel_offset 随窗口尺寸计算（1280×720 → (128, −48)）。
         self._layout = self._assets.button_layout if self._assets is not None else None

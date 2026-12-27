@@ -343,6 +343,36 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   - uat：scripts/test_w6_daycycle_screenshots.py → docs/assets/uat_w6/ 3 帧
     （正午恒等/日落向掠射/午夜近黑目检——ambient 0.4 硬断言）。
   - 门禁：ruff format/check 过、mypy 89 文件 0 error、全量回归（见 CI）。
+* 2026-12-27 波 P1-W7（官方屏幕位图化——跳过裁决，零代码改动）：
+  - S1 盘点：roadmap W7 计划项 = 载入屏/选项屏/百科屏/splash/结算屏位图化。
+    对照缺陷治理总表：C1-C4/B3 波（2026-12-22）已收口 G12-G16 全部——载入屏
+    官方位图 + 进度条、选项/百科/splash/结算屏位图化与布局直源均在册。
+  - S2 裁决：W7 内容已提前完成，无剩余缺口 → 如实跳过（roadmap 现状分析
+    过时留痕：成文时点早于 C1-C4/B3 收口）。波推进直接进入 W8。
+* 2026-12-27 波 P1-W8（全 UI 官方字体换装——d3f 适配器 + renderer 换装）：
+  - S1 考证：d3f_font.py 双格式解析（D3F4/D3DF sig，Font3D.hpp 直源）波1
+    已落地、load_screen 单点消费；剩余缺口 = 战斗 UI（HUD/面板）全量走系统
+    字体，官方 agency fb 观感未覆盖。官方语义：CHAR_RANGE=(33,256) 单字节
+    域（Font3D.hpp:71）；gos_DBCS（Font3D_DBCS_Storage.hpp m_msg 8192 缓冲）
+    = 中文全消息运行时系统字体渲染（无逐字符混排）。
+  - S2 裁决：OfficialFontAdapter（继承 pygame.font.Font——fallback=基类
+    系统字体自身）泛化 load_screen 口径：ASCII 串走官方字形、中文串整条
+    回退（gos_DBCS 语义钉死，不做混排）；档位映射 pack.official_font
+    （size≤15→agencyfb14、16-18→17、≥19→20）。
+  - W8 实现：①d3f_font.OfficialFontAdapter——render() 覆写（render_text
+    成功走官方面、None → super().render 回退；rgb=color[:3] 着色）②
+    renderer.__init__ 换装块——pack 可用时 _font(16)/_font_bold(20) 双槽
+    替换为适配器（bold 状态经基类构造重置 → slot.get_bold() 检查恢复）；
+    无资产包路径渲染输出零改动。
+  - 钉测：TestOfficialFontAdapter 3 例（ASCII 官方宽度/CJK 整串回退/bold
+    保持）——test_c5 合计 18 passed。
+  - 探针/uat：真资产实证（isinstance 换装、"REQUISITION 12" 官方字形
+    118px、中文回退 15px）；scripts/test_w8_font_screenshot.py →
+    docs/assets/uat_w8/w8_font_swap.png 1 帧（HUD agency fb 细窄大写字形
+    目检）。
+  - 教训留痕：官方 d3f 无空格字形（CHAR_RANGE 33 起、code 32 空槽不入表）
+    ——宽度直算须 `if c in official.glyphs` 防 KeyError。
+  - 门禁：ruff format/check 过、mypy 89 文件 0 error、全量回归（见 CI）。
 
 
 

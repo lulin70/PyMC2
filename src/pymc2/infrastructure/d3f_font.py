@@ -192,3 +192,28 @@ def render_text(font: D3FFont, text: str, color: tuple[int, int, int] = _DEFAULT
         tinted.fill((*color, 255), special_flags=pygame.BLEND_RGBA_MULT)
         return tinted
     return surface
+
+
+class OfficialFontAdapter(pygame.font.Font):
+    """W8 全 UI 换装适配器（C5 load_screen 口径泛化）：pygame Font 接口实现——
+    ASCII 串走官方 d3f 字形（agency fb 官方观感），中文串整条回退系统字体
+    （gos_DBCS 运行时渲染语义——render_text 波 2 钉死口径）。继承 pygame.font.Font
+    （fallback = 系统默认字体自身）：set_bold/size 等接口直接走基类，类型注解
+    兼容 renderer._font 存量标注。"""
+
+    def __init__(self, official: D3FFont, size: int) -> None:
+        super().__init__(None, size)
+        self._official = official
+
+    def render(  # type: ignore[override]  # pygame Font.render 签名兼容（含 bgcolor 缺省）
+        self,
+        text: str,
+        antialias: bool = True,
+        color: tuple[int, int, int] | tuple[int, int, int, int] = (255, 255, 255),
+        bgcolor: tuple[int, int, int] | tuple[int, int, int, int] | None = None,
+    ) -> pygame.Surface:
+        rgb = color[:3] if isinstance(color, tuple) else _DEFAULT_COLOR
+        surface = render_text(self._official, text, rgb)
+        if surface is not None:
+            return surface
+        return super().render(text, antialias, color, bgcolor)

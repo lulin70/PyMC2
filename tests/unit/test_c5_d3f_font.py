@@ -16,7 +16,7 @@ from pathlib import Path
 import pygame
 import pytest
 
-from pymc2.infrastructure.d3f_font import CHAR_RANGE, D3FFont, parse_d3f, render_text
+from pymc2.infrastructure.d3f_font import CHAR_RANGE, D3FFont, OfficialFontAdapter, parse_d3f, render_text
 from pymc2.infrastructure.mc2_assets import MC2AssetPack
 
 _EDGE = 128  # 缺省合成纹理边长（Arial Narrow 18009 实证口径）
@@ -294,5 +294,62 @@ class TestOfficialFont:
             pack = _pack_with_font(tmp_path)
             font = pack.official_font(17)
             assert isinstance(font, D3FFont)
+        finally:
+            pygame.quit()
+
+
+class TestOfficialFontAdapter:
+    """W8 全 UI 换装适配器：ASCII 走官方字形 / CJK 整条回退系统字体
+    （gos_DBCS 运行时语义）+ bold 状态保持。"""
+
+    def test_ascii_uses_official_glyphs(self, tmp_path: object) -> None:
+        pygame.init()
+        pygame.display.set_mode((800, 600))
+        try:
+            pack = _pack_with_font(tmp_path)
+            official = pack.official_font(17)
+            assert isinstance(official, D3FFont)
+            adapter = OfficialFontAdapter(official, 17)
+            surface = adapter.render("ABC", True, (255, 210, 90))
+            expected = sum(official.glyphs[c].a + official.glyphs[c].w + official.glyphs[c].c for c in map(ord, "ABC"))
+            assert surface.get_width() == expected  # 官方字形组装宽度（非系统字体）
+        finally:
+            pygame.quit()
+
+    def test_cjk_falls_back_to_system_font(self, tmp_path: object) -> None:
+        pygame.init()
+        pygame.display.set_mode((800, 600))
+        try:
+            pack = _pack_with_font(tmp_path)
+            official = pack.official_font(17)
+            assert isinstance(official, D3FFont)
+            adapter = OfficialFontAdapter(official, 17)
+            official_surface = adapter.render("ABC", True, (255, 255, 255))
+            cjk_surface = adapter.render("机甲", True, (255, 255, 255))
+            assert render_text(official, "机甲") is None  # 官方字形不可用
+            assert cjk_surface.get_height() > 0
+            assert (
+                cjk_surface.get_width() != official_surface.get_width()
+                or cjk_surface.get_size() != official_surface.get_size()
+            )
+            # 回退面由系统字体渲染（基类 render 路径——高度=基类字号域）
+            assert isinstance(cjk_surface, pygame.Surface)
+        finally:
+            pygame.quit()
+
+    def test_bold_state_restored_after_swap(self, tmp_path: object) -> None:
+        pygame.init()
+        pygame.display.set_mode((800, 600))
+        try:
+            pack = _pack_with_font(tmp_path)
+            official = pack.official_font(17)
+            assert isinstance(official, D3FFont)
+            adapter = OfficialFontAdapter(official, 17)
+            adapter.set_bold(True)
+            bold_surface = adapter.render("LOADING", True, (255, 255, 255))
+            normal = OfficialFontAdapter(official, 17).render("LOADING", True, (255, 255, 255))
+            # bold 走基类 fallback（官方 d3f 无 bold 语义）——官方路径同宽（set_bold 不影响 d3f 渲染）
+            assert bold_surface.get_width() == normal.get_width()
+            assert adapter.get_bold() is True  # 基类状态保持
         finally:
             pygame.quit()
