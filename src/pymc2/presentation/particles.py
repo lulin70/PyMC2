@@ -62,6 +62,15 @@ FX_SIZE_SCALE_PX = 0.6
 FX_SIZE_DEFAULT_PX = 16.0
 FX_SIZE_MIN_PX = 4.0
 FX_SIZE_MAX_PX = 40.0
+# W3 官方拖尾直源（mc2.fx 实证：ENERGY→PPC_Trail(Core/FX_PPC)、BALLISTIC→
+# AC_10_Trail(core/FX00)、MISSILE→LRM_Trail(Flame/Smoke)——Tube/CardCloud 类
+# 弹道拖尾子特效，替代程序化分色粒；贴图 + 尺寸/寿命子特效直源）。
+TRAIL_EFFECT_BY_WTYPE: dict[str, str] = {
+    "ENERGY": "PPC_Trail",
+    "BALLISTIC": "AC_10_Trail",
+    "MISSILE": "LRM_Trail",
+}
+FX_TRAIL_LIFE_CAP_S = 0.5  # 拖尾粒寿命上限（官方 Tube pLifeSpan 钳）
 # A2 弹道飞行体拖尾/枪口焰分色（Effects.csv trail/flare 列语义——官方 RGB 在
 # bolt .obj 内未解析，程序化色系口径留痕；wtype 值 → 颜色）。
 TRAIL_COLOR_BY_WTYPE: dict[str, tuple[int, int, int]] = {
@@ -183,6 +192,23 @@ class ParticlePool:
         self.count = last
 
 
+def _uv_rect(child: object) -> tuple[float, float, float, float] | None:
+    """W3 UV 子窗口合法性（Card.cpp:388-416 直源）：uv_size ∈ (0,1] 且窗口完整
+    落在 0-1 纹理域 → 返回 (u, v, u2, v2)；Tube 沿程滚动语义（uv_size>1 或越界，
+    实证 PPC Core offset (0,1)/Rings size (2,1)）不适用静态窗口 → None（整幅）。"""
+    offset = getattr(child, "uv_offset", None)
+    size = getattr(child, "uv_size", None)
+    if offset is None or size is None:
+        return None
+    u, v = offset
+    su, sv = size
+    if not (0.0 < su <= 1.0 and 0.0 < sv <= 1.0):
+        return None
+    if u < 0.0 or v < 0.0 or u + su > 1.0 or v + sv > 1.0:
+        return None
+    return (u, v, u + su, v + sv)
+
+
 class FXDirector:
     """特效导演（D6）：combat_hook 事件消费 + 渲染侧自持发射器（烟雾/火焰/拖尾）。"""
 
@@ -194,6 +220,11 @@ class FXDirector:
         self._surface_cache: dict[tuple[str, int, int], tuple[pygame.Surface, int]] = {}
         self._fx_library: FxLibrary | None = None  # V4 直源库（None=程序化回退）
         self._texture_source: Callable[[str], pygame.Surface | None] | None = None  # A1 纹理查表
+        # W3 UV 窗口注册表：tex 名 → (u, v, u2, v2)（Card.cpp:388-416 直源，
+        # _burst_params 挑选带 UV 的 lead 时登记；_particle 渲染取子窗口帧）。
+        self._tex_uv: dict[str, tuple[float, float, float, float]] = {}
+        # W3 官方拖尾参数 memo：wtype → _trail_params 结果（None = 程序化回退）。
+        self._trail_cache: dict[str, tuple[str, float, float, bool] | None] = {}
 
     def set_fx_library(
         self,
@@ -274,16 +305,39 @@ class FXDirector:
         """帧推进（契约表）：拖尾/烟雾/火焰自持发射 + 池推进（FR-3.2 同帧语义）。
         A2：拖尾按弹种分色（TRAIL_COLOR_BY_WTYPE——Effects.csv trail 列语义）。"""
         for projectile in service.projectiles:  # 拖尾：弹丸当前位置每帧 1 粒（D6）
-            self.pool.spawn(
-                "trail",
-                projectile.x,
-                projectile.y,
-                0.0,
-                0.0,
-                TRAIL_LIFE_S,
-                2.0,
-                color=TRAIL_COLOR_BY_WTYPE.get(projectile.wtype.name),  # enum .name = 大写键
-            )
+            # W3 官方拖尾直源：库在场 → wtype → Trail 复合特效贴图粒；无库/名缺 → 程序化分色。
+            # 贴图粒 spawn 在弹丸后方（半径+4px——官方拖尾本就拖在弹后；避免覆盖
+            # _draw_projectile 弹体官方色像素，wave3 颜色 e2e 钉测口径）。
+            trail = self._trail_params(projectile.wtype.name)
+            if trail is not None:
+                trail_tex, trail_life, trail_size, trail_additive = trail
+                dx = projectile.impact_x - projectile.x
+                dy = projectile.impact_y - projectile.y
+                dist = math.hypot(dx, dy) or 1.0
+                offset = trail_size / 2.0 + 4.0
+                self.pool.spawn(
+                    "trail",
+                    projectile.x - dx / dist * offset,
+                    projectile.y - dy / dist * offset,
+                    0.0,
+                    0.0,
+                    trail_life,
+                    trail_size,
+                    None,
+                    trail_tex,
+                    trail_additive,
+                )
+            else:
+                self.pool.spawn(
+                    "trail",
+                    projectile.x,
+                    projectile.y,
+                    0.0,
+                    0.0,
+                    TRAIL_LIFE_S,
+                    2.0,
+                    color=TRAIL_COLOR_BY_WTYPE.get(projectile.wtype.name),  # enum .name = 大写键
+                )
         for unit in service.mechs.values():  # 烟雾：hull_ratio ≤ 阈值存活机甲上飘灰烟
             if not unit.alive or unit.hull_ratio > SMOKE_HULL_RATIO:
                 continue
@@ -362,6 +416,10 @@ class FXDirector:
                     size = 2.0 * lead.card_height_mean * lead.p_scale_mean * FX_SIZE_SCALE_PX
                 else:
                     size = FX_SIZE_DEFAULT_PX
+                # W3 UV 窗口登记（_uv_rect 合法性口径——Tube 滚动语义整幅渲染）。
+                rect = _uv_rect(lead)
+                if tex is not None and rect is not None:
+                    self._tex_uv[tex] = rect
             else:
                 r, g, b = (int(round(channel * 255)) for channel in lead.color_rgba[:3])
                 color = (r, g, b)
@@ -372,6 +430,45 @@ class FXDirector:
             color = (r, g, b)
             size = 5.0
         return count, life, speed, color, tex, size, additive
+
+    def _trail_params(self, wtype: str) -> tuple[str, float, float, bool] | None:
+        """W3 官方拖尾参数：wtype → TRAIL_EFFECT_BY_WTYPE 复合特效 → 首个带纹理
+        一级子特效 → (tex, life, size, additive)；无库/名缺失/无纹理子特效 → None。
+
+        - life = 子特效 pLifeSpan 直源（Tube ring_life_mean，缺省 TRAIL_LIFE_S），
+          FX_TRAIL_LIFE_CAP_S 钳；
+        - size = 2 × p_scale_mean × FX_SIZE_SCALE_PX（A1 尺寸公式同形态），
+          FX_SIZE_MIN/MAX 钳；
+        - additive 按 MLRState AlphaMode 直源；UV 窗口登记复用 _burst_params 口径
+          （uv_size ∈ (0,1] 合法子窗口）。memo 按 wtype 缓存（帧热路径）。"""
+        if wtype in self._trail_cache:
+            return self._trail_cache[wtype]
+        result = self._trail_params_uncached(wtype)
+        self._trail_cache[wtype] = result
+        return result
+
+    def _trail_params_uncached(self, wtype: str) -> tuple[str, float, float, bool] | None:
+        if self._fx_library is None or not wtype:
+            return None
+        spec = self._fx_library.get(TRAIL_EFFECT_BY_WTYPE.get(wtype, ""))
+        if spec is None:
+            return None
+        textured = [child for child in self._fx_library.children(spec) if child.texture_name]
+        if not textured:
+            return None
+        # W3 选窗口径：首个 UV 窗口合法的带纹理子特效（实证 PPC→Head FX02、
+        # AC→lozenge FX03、LRM→LRM_Flare FX02）；全不合法 → 首个整幅（Tube 芯）。
+        child = next((candidate for candidate in textured if _uv_rect(candidate) is not None), textured[0])
+        life = min(FX_TRAIL_LIFE_CAP_S, child.ring_life_mean if child.ring_life_mean else TRAIL_LIFE_S)
+        size = 2.0 * child.p_scale_mean * FX_SIZE_SCALE_PX if child.p_scale_mean else FX_SIZE_DEFAULT_PX
+        size = max(FX_SIZE_MIN_PX, min(FX_SIZE_MAX_PX, size))
+        rect = _uv_rect(child)
+        tex_name = child.texture_name
+        if rect is not None and tex_name is not None:
+            self._tex_uv[tex_name] = rect
+        if tex_name is None:
+            return None
+        return tex_name, life, size, child.alpha_mode == _FX_ALPHA_ADDITIVE
 
     def _spawn_burst(
         self,
@@ -508,7 +605,11 @@ class FXDirector:
         size_q = max(1, round(size / _SIZE_QUANT) * _SIZE_QUANT)
         alpha_q = max(1, min(_ALPHA_STEPS, round(fade * _ALPHA_STEPS)))
         if tex is not None:
-            cache_key = (f"texadd#{tex}" if additive else f"tex#{tex}", size_q, alpha_q)
+            # W3：UV 窗口档并入键（每 tex 至多登记一窗——_burst_params 单 lead 口径）
+            tag = f"tex{'add' if additive else ''}#{tex}"
+            if tex in self._tex_uv:
+                tag += "@uv"
+            cache_key = (tag, size_q, alpha_q)
         elif color is not None:
             cache_key = (f"{kind}#{color}", size_q, alpha_q)
         else:
@@ -518,6 +619,15 @@ class FXDirector:
             radius = max(1, size_q // 2)
             source = self._texture_source(tex) if tex is not None and self._texture_source is not None else None
             if source is not None:
+                # W3 UV 子窗口（Card.cpp:388-416 直源）：登记表命中 → 取 UV 矩形
+                # subsurface（粒子四角 uv 窗口的 pygame 等价实现）；未登记 → 整幅。
+                uv_rect = self._tex_uv.get(tex) if tex is not None else None
+                if uv_rect is not None:
+                    u, v, u2, v2 = uv_rect
+                    width, height = source.get_size()
+                    px = max(1, round((u2 - u) * width))
+                    py = max(1, round((v2 - v) * height))
+                    source = source.subsurface((round(u * width), round(v * height), px, py))
                 surface = pygame.transform.smoothscale(source, (radius * 2 + 1, radius * 2 + 1))
                 if additive:
                     # smoothscale 已返回新 surface（不别名 pack 资产）；OneOneMode

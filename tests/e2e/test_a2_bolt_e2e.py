@@ -15,7 +15,7 @@ import pytest
 import pymc2.main as main_module
 from pymc2.domain.entities.mech import Faction, Mech, Weapon, WeaponType
 from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
-from pymc2.presentation.particles import MUZZLE_FLARE_COUNT, TRAIL_COLOR_BY_WTYPE
+from pymc2.presentation.particles import MUZZLE_FLARE_COUNT
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX
 
 SCREEN_SIZE = (WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX)
@@ -51,13 +51,15 @@ def test_three_wtype_bolt_journey() -> None:
     assert {payload["wtype"] for payload in fired} == {"energy", "ballistic", "missile"}
     assert game.fx.pool.count >= 3 * MUZZLE_FLARE_COUNT  # 三次枪口焰入池
 
-    # 推进数帧（弹丸在飞：beam 存续/尾焰展开/拖尾分色显形；service.tick 同链结算）
+    # 推进数帧（弹丸在飞：beam 存续/尾焰展开/拖尾显形；service.tick 同链结算）
     for _ in range(6):
         service.tick(0.05)
         game.fx.update(service, 0.05)
     game.renderer.render(service, 0.0, 0.0)
-    trail_colors = {game.fx.pool.color[i] for i in range(game.fx.pool.count) if game.fx.pool.kind[i] == "trail"}
-    assert TRAIL_COLOR_BY_WTYPE["ENERGY"] in trail_colors  # 拖尾分色显形
+    # W3 官方拖尾直源：真资产下拖尾走 mc2.fx Trail 特效贴图粒（color=None），
+    # 程序化分色（TRAIL_COLOR_BY_WTYPE）为无资产回退口径——本断言升级为贴图在池。
+    trail_texs = {game.fx.pool.tex[i] for i in range(game.fx.pool.count) if game.fx.pool.kind[i] == "trail"}
+    assert any(tex is not None for tex in trail_texs)  # 官方贴图拖尾显形
     pathlib.Path(SHOT_DIR).mkdir(parents=True, exist_ok=True)
     pygame.image.save(screen, f"{SHOT_DIR}/a2_bolt_wtypes.png")
     assert pygame.image.load(f"{SHOT_DIR}/a2_bolt_wtypes.png").get_size() == SCREEN_SIZE

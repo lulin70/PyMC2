@@ -256,6 +256,27 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     R12 收口）：热量纲 0-30/Move Mod/Fire Mod 渐进/弹药殉爆/热伤/部位命中弧向表/
     状态产热/武器双层口径——详见 docs/P0_ORACLE_FINDINGS_20261226.md。
     教训：脚本/测试改动同样过 ruff（SIM102/E501/I001 三类即时修）。
+* 2026-12-27 波 P1-W3（mc2.fx 贴图渲染收尾——GAP_CLOSURE_PLAN G1/A1 剩余面）：
+  - S1 考证修正：纹理 id→tga 映射链 A1 已通（pack._sprites + FXDirector
+    texture_source 直连，GAP 总账 G1「待考证」前提过时）；真库 UV 实证——
+    0 个 animated spec 但 UV 窗口在用（Sparks offset (0,0.5)/size (0.25,0.5)
+    子窗口、Glow/Fireball 半幅）、Tube = 弹道拖尾类（PPC_Trail/AC_10_Trail/
+    LRM_Trail，Rings→Gauss_trail 属 W4 弹道飞行体）。
+  - W3 实现：①Card/CardCloud/Tube UV 四曲线 + animated + index 直源捕获
+    （mc2_fx.py FxSpec 新五字段）②_particle UV 子窗口 subsurface 渲染 +
+    缓存键 @uv 档（_uv_rect 合法性：size∈(0,1] 且全落 0-1 域——Tube 滚动
+    语义整幅）③官方拖尾直源：TRAIL_EFFECT_BY_WTYPE（ENERGY→PPC_Trail/
+    BALLISTIC→AC_10_Trail/MISSILE→LRM_Trail）→ 首个 UV 合法带纹理子特效
+    贴图拖尾粒 + memo（程序化分色回退口径不变）。
+  - 钉测：test_w3_fx_uv 13 例（解析器 roundtrip/_uv_rect 拒绝域/真库
+    Sparks(0,0.5)(0.25,0.5)+Rings 3.668/1.2s 实测钉/子窗口像素级渲染/
+    拖尾映射+memo/程序化回退）。uat_fx_uv 4 帧截图留痕。
+  - 门禁：ruff 过、mypy src 过。教训：_uv_rect 合法性防线（FX_PPC offset
+    (0,1) 越界实证）先于 subsurface 写码。
+  - S4 波及修复：a2_bolt/wave3_colors 两 e2e——①贴图拖尾 16px 粒精确覆盖弹体
+    4×4 官方色像素（LRM_BODY count=0）→ 贴图拖尾 spawn 弹丸后方（半径+4px，
+    官方拖尾本在弹后——语义修正而非测试放宽）②a2 拖尾断言升级为「官方贴图
+    拖尾在池」（程序化分色保留为无资产回退口径）。
 
 
 

@@ -94,6 +94,12 @@ class FxSpec:
     alpha_mode: int = 0  # MLRState AlphaMode 位域值（A1：1=加色/4=标准 alpha/0=替换）
     card_height_mean: float | None = None  # Card 类 halfHeight 均值（渲染尺寸标定）
     p_scale_mean: float | None = None  # Card/Spinning 类 pScale 均值（渲染尺寸因子）
+    # W3 UV 动画直源（Card.cpp:388-416 官方 UV 语义）：
+    uv_offset: tuple[float, float] | None = None  # U/V Offset 曲线均值（UV 窗口原点，0-1 域）
+    uv_size: tuple[float, float] | None = None  # U/V Size 曲线均值（窗口尺寸；1/u = 网格列数派生，Card.cpp:247-251）
+    uv_animated: bool = False  # m_animated（真 → index 曲线选网格帧）
+    uv_index_mean: float | None = None  # index 曲线均值（动画总帧数校准）
+    ring_life_mean: float | None = None  # Tube pLifeSpan 常量（冲击环粒子寿命直源）
 
     @property
     def class_name(self) -> str:
@@ -320,22 +326,28 @@ def _singleton_fields(r: _Reader) -> dict:
 
 def _tube_fields(r: _Reader) -> dict:
     _curve_constant(r)  # profilesPerSecond
-    _curve_constant(r)  # pLifeSpan
+    tube_life = _curve_constant(r)  # pLifeSpan（W3 冲击环寿命直源）
     for _ in range(3):
         _curve_linear(r)  # emitterSizeXYZ
     _curve_constant(r)  # minimumDeviation
     _curve_complex(r)  # maximumDeviation
     _seeded(r, _curve_complex, _curve_spline)  # pDisplacement
-    _seeded(r, _curve_complex, _curve_spline)  # pScale
+    p_scale = _seeded(r, _curve_complex, _curve_spline)  # pScale（W3 环尺寸因子）
     rgba = [_seeded(r, _curve_complex, _curve_linear) for _ in range(4)]  # RGBA
-    _seeded(r, _curve_complex, _curve_spline)  # pUOffset
-    _seeded(r, _curve_complex, _curve_spline)  # pVOffset
-    _seeded(r, _curve_spline, _curve_spline)  # pUSize
-    _seeded(r, _curve_spline, _curve_spline)  # pVSize
+    u_off = _seeded(r, _curve_complex, _curve_spline)  # pUOffset（W3）
+    v_off = _seeded(r, _curve_complex, _curve_spline)  # pVOffset
+    u_size = _seeded(r, _curve_spline, _curve_spline)  # pUSize
+    v_size = _seeded(r, _curve_spline, _curve_spline)  # pVSize
     r.i32()  # maxProfileCount
     r.i32()  # profileType
     r.bool_()  # insideOut
-    return {"color_rgba": tuple(_clamp01(v) for v in rgba)}
+    return {
+        "color_rgba": tuple(_clamp01(v) for v in rgba),
+        "p_scale_mean": abs(p_scale),
+        "uv_offset": (u_off, v_off),
+        "uv_size": (u_size, v_size),
+        "ring_life_mean": tube_life,
+    }
 
 
 def _debris_fields(r: _Reader) -> dict:
@@ -390,10 +402,10 @@ def _cardcloud_fields(r: _Reader) -> dict:
     fields = _spinning_reader(r)
     fields["card_height_mean"] = abs(_seeded(r, _curve_complex, _curve_complex))  # halfHeight
     _seeded(r, _curve_complex, _curve_complex)  # aspectRatio
-    _seeded(r, _curve_complex, _curve_spline)  # pIndex
-    for _ in range(4):
-        _curve_constant(r)  # U/V Offset/Size
-    r.bool_()  # animated
+    fields["uv_index_mean"] = _seeded(r, _curve_complex, _curve_spline)  # pIndex（W3 动画选格）
+    fields["uv_offset"] = (_curve_constant(r), _curve_constant(r))  # U/V Offset
+    fields["uv_size"] = (_curve_constant(r), _curve_constant(r))  # U/V Size
+    fields["uv_animated"] = r.bool_()
     return fields
 
 
@@ -411,10 +423,10 @@ def _effect_cloud_tail(fields: dict, r: _Reader) -> dict:
 def _card_tail(fields: dict, r: _Reader) -> dict:
     fields["card_height_mean"] = abs(_seeded(r, _curve_constant, _curve_complex))  # halfHeight
     _seeded(r, _curve_constant, _curve_complex)  # aspectRatio
-    _seeded(r, _curve_complex, _curve_spline)  # index
-    for _ in range(4):
-        _curve_constant(r)  # U/V Offset/Size
-    r.bool_()  # animated
+    fields["uv_index_mean"] = _seeded(r, _curve_complex, _curve_spline)  # index（W3 动画选格）
+    fields["uv_offset"] = (_curve_constant(r), _curve_constant(r))  # U/V Offset
+    fields["uv_size"] = (_curve_constant(r), _curve_constant(r))  # U/V Size
+    fields["uv_animated"] = r.bool_()
     return fields
 
 
@@ -472,6 +484,11 @@ def parse_fx_library(data: bytes) -> FxLibrary:
                 alpha_mode=alpha_mode,
                 card_height_mean=fields.get("card_height_mean"),
                 p_scale_mean=fields.get("p_scale_mean"),
+                uv_offset=fields.get("uv_offset"),
+                uv_size=fields.get("uv_size"),
+                uv_animated=bool(fields.get("uv_animated", False)),
+                uv_index_mean=fields.get("uv_index_mean"),
+                ring_life_mean=fields.get("ring_life_mean"),
             )
             by_index.append(spec)
             if name not in by_name:
