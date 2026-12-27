@@ -412,6 +412,14 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   - 探针实证（真资产）：DMS 曲在册 34/34、Betty 在册 54/54、mc2_01
     scenarioTuneNum=0、占先门过、menu stem=music27、result stem=music08。
   - 门禁：ruff format/check 过、mypy 89 文件 0 error、全量回归（见 CI）。
+* 2026-12-27 波 P1-W10（屏切换过渡 InAnim/OutAnim——跳过裁决，零代码改动）：
+  - S1 盘点：roadmap W10 计划项 = InAnim/OutAnim 屏切换过渡。对照在册：
+    A4 波已完成屏切换过渡——presentation/screen_transition.py（ScreenSwitch/
+    ScreenTransition 状态机 + mcl_mm.fit [InAnim]/[OutAnim] 官方剪辑解析 +
+    黑罩插值）+ mc2_assets.screen_transition_clips + main.py 接线
+    （:526-527 注入/:1032/:1390 消费）+ tests/unit/test_a4_screen_transition.py。
+  - S2 裁决：W10 内容已提前完成，无剩余缺口 → 如实跳过（同 W7 口径）。
+    P1 波次（W1-W10）至此全部收口，推进 P2-W11。
 
 
 
