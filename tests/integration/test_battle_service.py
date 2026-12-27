@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pymc2.domain.entities.mech import Faction, Mech, Weapon
+from pymc2.domain.entities.pilot import Pilot
 from pymc2.domain.orders.tactical_order import OrderOrigin, OrderType
 from pymc2.services.battle_service import BattleService, create_m1_battle
 from pymc2.services.order_dispatcher import OrderDispatcher
@@ -128,6 +129,87 @@ class TestFiring:
 
     def test_tick_on_empty_battle_is_safe(self) -> None:
         BattleService().tick(0.016)
+
+
+class SequencedRng:
+    """按序吐值的随机源（W5 掷骰钉测）：命中判定消耗 #1、掷骰消耗 #2。"""
+
+    def __init__(self, values: list[float]) -> None:
+        self._values = list(values)
+        self._i = 0
+
+    def random(self) -> float:
+        value = self._values[min(self._i, len(self._values) - 1)]
+        self._i += 1
+        return value
+
+    def uniform(self, a: float, b: float) -> float:
+        return (a + b) / 2
+
+
+class TestPilotingCheckKnockdown:
+    """W5 官方掷骰击倒直源钉测（mech.cpp:3531 roll>=skill 失败 → fall）：
+    触发主干 = 单发 HEAVY（≥20，mover.cpp:349）；MODERATE 不掷骰；ACE(100) 永不倒。"""
+
+    def _heavy_attacker(self, service: BattleService) -> Mech:
+        heavy = Mech("px-heavy", Faction.PLAYER, 300.0, 336.0, weapon=Weapon("ac20", 25, 420.0, 2.0))
+        service.add_mech(heavy)
+        return heavy
+
+    def _tough_enemy(self, service: BattleService) -> Mech:
+        # 厚甲目标：25 重击不致死（alive 保持）——击毁走 begin_fall，不测本链
+        tough = Mech("ex-tough", Faction.ENEMY, 592.0, 336.0, hull=400, weapon=Weapon("mlaser", 5, 500.0, 2.0))
+        service.add_mech(tough)
+        return tough
+
+    def test_roll_fail_knocks(self) -> None:
+        service = create_m1_battle(rng=SequencedRng([0.0, 0.99]))  # 命中 + roll 99 ≥ 50
+        self._heavy_attacker(service)
+        enemy = self._tough_enemy(service)
+        assert service.fire_at("px-heavy", "ex-tough") is True
+        for _ in range(10):
+            service.tick(0.25)
+            if not service.projectiles:
+                break
+        assert enemy.alive and enemy.hull < enemy.max_hull  # 命中掉血未击毁
+        assert enemy.knock_state == "falling"  # 检定失败 → 击倒
+
+    def test_roll_pass_no_knock(self) -> None:
+        service = create_m1_battle(rng=SequencedRng([0.0, 0.0]))  # 命中 + roll 0 < 50
+        self._heavy_attacker(service)
+        enemy = self._tough_enemy(service)
+        assert service.fire_at("px-heavy", "ex-tough") is True
+        for _ in range(10):
+            service.tick(0.25)
+            if not service.projectiles:
+                break
+        assert enemy.alive and enemy.hull < enemy.max_hull
+        assert enemy.knock_state == "none"  # 检定通过 → 不倒
+
+    def test_ace_pilot_never_knocks(self) -> None:
+        service = create_m1_battle(rng=SequencedRng([0.0, 0.99]))
+        self._heavy_attacker(service)
+        enemy = self._tough_enemy(service)
+        enemy.pilot = Pilot("ace", rank=4)  # ACE skill=100 → roll max 99 < 100
+        assert service.fire_at("px-heavy", "ex-tough") is True
+        for _ in range(10):
+            service.tick(0.25)
+            if not service.projectiles:
+                break
+        assert enemy.knock_state == "none"  # 官方 roll>=skill 恒不成立
+
+    def test_moderate_hit_skips_roll(self) -> None:
+        service = create_m1_battle(rng=SequencedRng([0.0, 0.99]))  # roll 99 也不倒
+        enemy = self._tough_enemy(service)
+        assert service.fire_at("ex-tough", "px-01") is True  # m1 默认武器 damage 15 = MODERATE
+        target = service.get("px-01")
+        assert target is not None
+        for _ in range(10):
+            service.tick(0.25)
+            if not service.projectiles:
+                break
+        assert target.knock_state == "none"  # 掷骰主干仅 HEAVY（≥20）
+        assert enemy.knock_state == "none"
 
 
 class TestAutoEngagement:

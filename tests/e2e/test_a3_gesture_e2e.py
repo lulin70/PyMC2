@@ -13,7 +13,7 @@ import pygame
 import pytest
 
 import pymc2.main as main_module
-from pymc2.domain.entities.mech import HIT_PULSE_S, KNOCKDOWN_DAMAGE_THRESHOLD
+from pymc2.domain.entities.mech import HIT_PULSE_S
 from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX
 
@@ -52,9 +52,11 @@ def test_hit_getup_gesture_journey() -> None:
     main_module.run_frame(game, 1 / 60)
     _shot(screen, "a3_hit_pulse")
 
-    # 2) 重击：击倒 falling（FallForward 轨迹）+ tick 推进到 down 终态
+    # 2) 重击：击倒 falling（battle 层掷骰成功后 begin_knockdown——W5 官方掷骰直源）
+    # + tick 推进到 down 终态；front 来向 → fallbackward 轨迹（官方 mech.cpp:4825）
     mech.heading = 0
-    mech.register_hit((mech.x, mech.y - 64.0), KNOCKDOWN_DAMAGE_THRESHOLD + 1)
+    mech.register_hit((mech.x, mech.y - 64.0), 999.0)
+    mech.begin_knockdown()
     assert mech.knock_state == "falling" and mech.hit_dir == "front"
     main_module.run_frame(game, 1 / 60)
     _shot(screen, "a3_knock_falling")

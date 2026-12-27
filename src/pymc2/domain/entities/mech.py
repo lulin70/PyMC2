@@ -85,11 +85,18 @@ FALL_DURATION_S = 1.0
 FALL_ROTATION_DEG = 90.0
 FALL_SINK_PX = 12.0
 
-# F-D 击倒/起身（docs/DEBT_REMEDIATION_PLAN_20261217.md §2 F-D——同构近似留痕：
-# 官方 knockdown = 重击翻倒 → Getup 起身（gesture 骨架轨迹，解析留后续波）；
-# 本复刻 = 状态机时序 + 渲染层 model matrix 翻滚近似（复用 Fall 90° 旋转语义）。
-# 击毁 Fall（2.20）语义不变——击倒仅作用于存活机体；跳跃滞空期不击倒。
-KNOCKDOWN_DAMAGE_THRESHOLD = 25.0  # 单发重击阈值（同构近似参数，AC20/PPC 级）
+# F-D 击倒/起身（docs/DEBT_REMEDIATION_PLAN_20261217.md §2 F-D）+ W5 官方掷骰直源
+# （mech.cpp:3482/3531 roll>=skill 失败 → mech.cpp:4820-4830 fall；mover.cpp:347
+# hitLevel {10,20} 分级）：单发 HEAVY（≥20）→ battle 层掷骰（概率制，替代旧 25 必倒）；
+# MODERATE（≥10）才播受击踉跄姿态（mech.cpp:7519 hit gesture 分级）。击毁 Fall
+# （2.20）语义不变——击倒仅作用于存活机体；跳跃滞空期不击倒（官方 MOVETYPE_AIR 同口径）。
+# piloting skill 官方百分刻度（roll 0-99）：fit 实证普通=50/精英=100（Warriors/*.fit
+# Piloting）、SkillMin=30（gamesys.fit:778）；五档映射 30/50/70/85/100——中间档为
+# SkillMin-SkillMax 域内插值留痕（官方仅两锚点）。
+HIT_LEVEL_MODERATE = 10.0  # mover.cpp:348 weak hit is damage of <10
+HIT_LEVEL_HEAVY = 20.0  # mover.cpp:349 moderate hit is damage <20, else heavy
+PILOTING_SKILL_BY_RANK = (30.0, 50.0, 70.0, 85.0, 100.0)  # PilotRank 0-4 → 官方百分刻度
+DEFAULT_PILOTING_SKILL = 50.0  # 官方 fit 普通驾驶员实证值（无 pilot 缺省档）
 KNOCKDOWN_FALL_S = 0.5  # 翻倒段时长
 KNOCKDOWN_DOWN_S = 1.0  # 倒地停留段
 KNOCKDOWN_RISE_S = 0.5  # 起身段（Getup 窗口）
@@ -294,7 +301,9 @@ class Mech:
 
     def register_hit(self, hit_from: tuple[float, float], damage: float) -> None:
         """F-D 受击反馈：弹道来向四象限（官方 hitfront/back/left/right gesture 语义）
-        + 脉冲计时；重击（damage ≥ 阈值）且存活 → 击倒状态机（击毁 Fall 不变）。"""
+        + 脉冲计时（W5 分级直源 mech.cpp:7519——MODERATE（≥10）才播踉跄姿态，
+        weak 击中仅掉血）。击倒不在此触发——battle 层官方掷骰后调 begin_knockdown
+        （mech.cpp:3531 roll>=skill 失败 → fall）。击毁 Fall 不变。"""
         east = hit_from[0] - self.x
         north = -(hit_from[1] - self.y)  # 屏幕坐标 y 下向 → 北分量取负
         bearing = math.degrees(math.atan2(east, north))  # 0=北、90=东（heading 同系）
@@ -307,10 +316,14 @@ class Mech:
             self.hit_dir = "right"
         else:
             self.hit_dir = "left"
-        self.hit_pulse_s = HIT_PULSE_S
+        if damage >= HIT_LEVEL_MODERATE:
+            self.hit_pulse_s = HIT_PULSE_S
+
+    def begin_knockdown(self) -> None:
+        """W5 官方掷骰击倒入口（battle 层 roll≥skill 失败后调用——mech.cpp:4820-4830
+        fall 直源）：存活且空闲（非击倒/跳跃期）→ 翻倒状态机启动。击毁走 Fall 不变。"""
         if (
             not self.alive
-            or damage < KNOCKDOWN_DAMAGE_THRESHOLD
             or self.falling
             or self.knock_state != "none"
             or self.jump_phase is not JumpPhase.NONE

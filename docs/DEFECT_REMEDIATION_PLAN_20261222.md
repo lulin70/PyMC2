@@ -299,6 +299,31 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     （三弹种全景目检：beam 青/胶囊贴图拖尾串/尾焰橙可辨 + 三特写）。
   - 门禁：ruff 过、mypy 89 文件 0 error（_fx_library 局部守卫修 union-attr
     2 处）、相关钉测 46 passed + 全量回归（见 CI）。
+* 2026-12-27 波 P1-W5（gesture 姿态行为直源——掷骰击倒 + fall 方向 + 分级脉冲）：
+  - S1 考证：mover.cpp:347-350 hitLevel {10,20} 分级（weak<10/moderate<20/
+    heavy≥20）；mech.cpp:3482/3531 驾驶检定 roll(0-99) >= skill → 失败 →
+    4820-4830 fall（方向：被背打→FORWARD、被正打→BACKWARD）；skill 百分刻度
+    实证（Warriors/*.fit Piloting=50 普通/100 精英、gamesys.fit:778 SkillMin=30、
+    SkillMax=80 成长域）；mech.cpp:7519 hit gesture 分级触发（MODERATE 才播）。
+  - S2 裁决：击倒从「单发 ≥25 必倒」改官方概率制——battle 层 ShotRng 掷骰
+    （存档随机序列连续口径）+ HEAVY 触发主干；官方组件受击修正表（gyro/腿/髋
+    +30/+100/+10，mech.cpp:3488-3512）依赖组件毁坏态，PyMC2 无组件 inventory
+    → 简化留痕（无修正项）；五档 rank→skill 映射 (30,50,70,85,100)（50/100
+    为 fit 实证锚点，中间档 SkillMin-SkillMax 域内插值留痕）；renderer3d
+    pitch 公式已与官方向一致（仅 2D ASE 映射表反向）。
+  - W5 实现：mech.py（HIT_LEVEL_MODERATE/HEAVY + PILOTING_SKILL_BY_RANK +
+    begin_knockdown 入口；register_hit 收敛为四象限+分级 pulse）；battle_service
+    ._piloting_check（PilotSkill.PILOTING 消费点接通——pilot.py 预留点落地）；
+    mc2_assets FALL/GETUP 方向映射修正（back→fallforward/getupfront）。
+  - 钉测：test_fd_knockdown 重写（分级 pulse/掷骰边界/rank 映射锚点）+
+    integration 掷骰 4 例（SequencedRng 命中+roll 序列控制；ACE 100 恒不倒/
+    MODERATE 跳过掷骰）+ a3 映射钉测更新——42 passed。
+  - uat：scripts/test_w5_gesture_screenshots.py → docs/assets/uat_w5/ 3 帧
+    （掷骰失败倒/检定通过站姿/weak 无脉冲；行为断言硬证据——程序化回退模式
+    倒地视觉幅度有限，A3 轨迹帧真资产模式命中）。
+  - 门禁波及：fd_knockdown_e2e 旧语义（register_hit 直接触发击倒）→ 新口径
+    register_hit+begin_knockdown 修复；ruff 过、mypy 0 error、全量回归（见 CI）。
+
 
 
 

@@ -49,10 +49,13 @@ from pymc2.domain.elevation import (
     MutableElevationGrid,
 )
 from pymc2.domain.entities.mech import (
+    DEFAULT_PILOTING_SKILL,
     FALL_DURATION_S,
     HEADING_STEPS,
+    HIT_LEVEL_HEAVY,
     JUMP_MAX_TILES,
     MAP_TILES,
+    PILOTING_SKILL_BY_RANK,
     TILE_SIZE_PX,
     Faction,
     FireMode,
@@ -63,7 +66,7 @@ from pymc2.domain.entities.mech import (
     heading_bucket,
 )
 from pymc2.domain.entities.mech_chassis import MechLocation, make_medium_chassis
-from pymc2.domain.entities.pilot import Pilot
+from pymc2.domain.entities.pilot import Pilot, PilotSkill
 from pymc2.domain.entities.turret import Turret
 from pymc2.domain.entities.unit import Unit
 from pymc2.domain.entities.vehicle import VEHICLE_HEADING_STEPS, Vehicle
@@ -947,8 +950,12 @@ class BattleService:
         if target is not None and will_hit:
             killed = target.apply_damage(projectile.location, projectile.damage)
             if isinstance(target, Mech):
-                # F-D：受击四象限反馈 + 重击击倒（击毁走 Fall 不变——register_hit
-                # 内部按 alive/threshold 分流）。
+                # F-D：受击四象限反馈（W5 分级：MODERATE 才播踉跄姿态）；击倒改官方
+                # 掷骰直源（mech.cpp:3531 roll>=skill 失败 → 4820 fall）：battle 层用
+                # ShotRng 确定性掷骰（RandomNumber(100) 同刻度 0-99）。触发主干 =
+                # 单发 HEAVY（mover.cpp:349 ≥20）；官方组件受击修正表（gyro/腿/髋
+                # +30/+100/+10，mech.cpp:3488-3512）依赖组件毁坏态——PyMC2 无组件
+                # inventory，简化留痕（无修正项）。
                 origin_attacker = self.mechs.get(projectile.attacker_id)
                 origin = (
                     (origin_attacker.x, origin_attacker.y)
@@ -956,6 +963,8 @@ class BattleService:
                     else (projectile.impact_x, projectile.impact_y)
                 )
                 target.register_hit(origin, projectile.damage)
+                if target.alive and projectile.damage >= HIT_LEVEL_HEAVY and self._piloting_check(target):
+                    target.begin_knockdown()
             # M4 技能成长：击杀归属开火方驾驶员（kills 只增不减）。
             if killed:
                 attacker = self.mechs.get(projectile.attacker_id)
@@ -981,6 +990,19 @@ class BattleService:
             )
             if killed and target is not None:
                 self.combat_hook("destroy", {"target_id": target.id, "x": target.x, "y": target.y})
+
+    def _piloting_check(self, mech: Mech) -> bool:
+        """W5 官方驾驶检定直源（mech.cpp:3482/3531）：roll(0-99) >= piloting skill
+        → 失败（True = 检定失败应击倒）。skill = pilot rank 五档官方百分刻度映射
+        （fit 实证 50/100 锚点 + gamesys.fit SkillMin=30），无 pilot → 普通档 50。
+        官方修正表（gyro/腿/髋 +30/+100/+10）依赖组件毁坏态，PyMC2 无组件
+        inventory 不实现（W5 波记录留痕）。随机走 ShotRng（存档快照连续口径）。"""
+        if mech.pilot is not None:
+            skill = PILOTING_SKILL_BY_RANK[mech.pilot.rank_of(PilotSkill.PILOTING)]
+        else:
+            skill = DEFAULT_PILOTING_SKILL
+        roll = min(99, int(self._rng.random() * 100.0))
+        return roll >= skill
 
     def _resolve_object_impact(self, projectile: Projectile) -> None:
         """T5-10 弹丸落点波及静态对象（官方 Building::setDamage 语义直源）。

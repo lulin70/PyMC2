@@ -186,8 +186,12 @@ ASE_HIT_SUFFIX_BY_DIR = {  # register_hit hit_dir 四象限 → Hit 轨迹 stem 
     "left": "hitleft",
     "right": "hitright",
 }
-ASE_FALL_SUFFIX_BY_DIR = {"front": "fallforward", "left": "fallforward", "right": "fallforward", "back": "fallbackward"}
-ASE_GETUP_SUFFIX_BY_DIR = {"front": "getupfront", "left": "getupfront", "right": "getupfront", "back": "getupback"}
+# W5 fall 方向官方直源（mech.cpp:4822-4825）：被背面打（hitFromBehind）→
+# FALLEN_FORWARD（被推前倒）、被正面打 → FALLEN_BACKWARD；左右官方随机 50/50
+# （RandomNumber(2) 缺省分支）→ fallforward 近似。GETUP 链随 fall 对齐
+# （mech.h:120 GETUP = 从 FallForward 起身；FallBackward 走 getupback）。
+ASE_FALL_SUFFIX_BY_DIR = {"front": "fallbackward", "left": "fallforward", "right": "fallforward", "back": "fallforward"}
+ASE_GETUP_SUFFIX_BY_DIR = {"front": "getupback", "left": "getupfront", "right": "getupfront", "back": "getupfront"}
 ASE_GESTURE_MAX_STEMS = 8  # A3 gesture 族独立 stem 预算（hit4+fall2+getup2 与 walk 预算隔离——D7）
 ASE_WALK_MAX_STEMS = 8
 

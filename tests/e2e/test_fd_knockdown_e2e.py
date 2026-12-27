@@ -43,8 +43,9 @@ def test_knockdown_getup_journey(game: main_module.Game) -> None:
     unit = next(iter(game.service.mechs.values()))
     origin = (unit.x, unit.y)
     attacker = (unit.x, unit.y + 128.0)  # 南向来弹 → back
-    # 重击 → 击倒 falling
+    # 重击 → battle 层掷骰失败 → 击倒 falling（W5 官方掷骰直源语义）
     unit.register_hit(attacker, 30.0)
+    unit.begin_knockdown()
     assert unit.knock_state == "falling" and unit.hit_dir == "back"
     main_module.run_frame(game, 1 / 60)
     _shot(game, "fd_knockdown_falling")

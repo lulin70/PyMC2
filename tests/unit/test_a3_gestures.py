@@ -9,7 +9,7 @@ from __future__ import annotations
 import pygame
 import pytest
 
-from pymc2.domain.entities.mech import HIT_PULSE_S, KNOCKDOWN_DAMAGE_THRESHOLD, Faction, Mech, MechLocation
+from pymc2.domain.entities.mech import HIT_PULSE_S, Faction, Mech, MechLocation
 from pymc2.infrastructure.mc2_assets import (
     ASE_FALL_BACKWARD_SUFFIX,
     ASE_FALL_FORWARD_SUFFIX,
@@ -36,9 +36,11 @@ class TestGestureSpriteMapping:
             "left": "hitleft",
             "right": "hitright",
         }
-        assert ASE_FALL_SUFFIX_BY_DIR["back"] == ASE_FALL_BACKWARD_SUFFIX
-        assert ASE_GETUP_SUFFIX_BY_DIR["back"] == "getupback"
-        assert ASE_FALL_SUFFIX_BY_DIR["front"] == ASE_FALL_FORWARD_SUFFIX
+        # W5 官方 fall 方向直源（mech.cpp:4822-4825）：被背面打 → fallforward
+        # （被推前倒）、被正面打 → fallbackward；GETUP 链随 fall 对齐（mech.h:120）。
+        assert ASE_FALL_SUFFIX_BY_DIR["back"] == ASE_FALL_FORWARD_SUFFIX
+        assert ASE_GETUP_SUFFIX_BY_DIR["back"] == "getupfront"
+        assert ASE_FALL_SUFFIX_BY_DIR["front"] == ASE_FALL_BACKWARD_SUFFIX
 
     @pytest.mark.skipif(_REAL_ROOT is None, reason="无真实 MC2 资产环境（CI 跳过；本地全量取证）")
     def test_real_gesture_frames_hit(self) -> None:
@@ -101,7 +103,8 @@ class TestGestureRenderBranch:
         mech.register_hit((mech.x, mech.y - 64.0), 10.0)  # 轻击（pulse）
         assert mech.hit_pulse_s > 0.0 and mech.knockdown_progress is None
         game.renderer.render(service, 0.0, 0.0)
-        mech.register_hit((mech.x, mech.y - 64.0), KNOCKDOWN_DAMAGE_THRESHOLD + 1)  # 重击
+        mech.register_hit((mech.x, mech.y - 64.0), 999.0)  # 重击（battle 层掷骰后击倒）
+        mech.begin_knockdown()
         assert mech.knock_state == "falling"
         game.renderer.render(service, 0.0, 0.0)
         mech.knock_state = "rising"  # 起身段直接置位（时序推进由 tick 语义管）
