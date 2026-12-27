@@ -562,6 +562,14 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     uat_w17/w17_pilot_review.png（官方金属铺底 + 四条目 + KIA 深红 +
     DONE 完成按钮目检通过）。
   - 门禁：ruff format/check 过、mypy 91 文件 0 error、全量回归（见 CI）。
+* 2026-12-27 波 P4-W21（发布前终审——docs/W21_FINAL_REVIEW_20261227.md 全景）：
+  - 覆盖面自证 e2e：test_w21_finale_e2e 5 例（结算流官方时序 AST 语序 pin
+    ——complete_mission → 打捞 → PilotReview → 整备 + demo 门控位序；
+    12 系统全消费 src 域 pin；e2e 旅程 ≥12 文件在册 + W17 接线参数面）。
+  - 终审报告：21 波全景表（实现 13 + 跳波 6 + 推迟 1 + 终审）+ 性能口径
+    （真机基准不入 CI 裁决）+ Mac 实测走查清单 12 项（发布签字项）+
+    遗留六项如实留痕 + 发布裁决（当前 main 形态）。
+  - 门禁：ruff format/check 过、mypy 91 文件 0 error、全量回归（见 CI）。
 
 
 
