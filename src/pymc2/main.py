@@ -523,6 +523,7 @@ def create_game(
     # A1：纹理查表回调（pack._sprites 小写 stem 索引——FX 名 → Data/TGL/128 tga）。
     if asset_pack is not None:
         game.fx.set_fx_library(asset_pack.fx_library, lambda name: asset_pack._sprites.get(name.lower()))
+        game.fx.set_weapon_effects(asset_pack.weapon_fx_effects())  # W4：Effects.csv 武器→fx 名映射
     else:
         game.fx.set_fx_library(None)
     # T-C5：AudioBus 官方音效资产注入（惰性首触发时 sfx_index 取 wav；None=合成恒等）。

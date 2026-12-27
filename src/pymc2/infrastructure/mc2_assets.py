@@ -330,6 +330,18 @@ class WeaponBoltColors:
 
 
 @dataclass(frozen=True)
+class WeaponBoltParams:
+    """W4 弹道飞行体几何参数（weaponbolt.h:58-60 官方字段直源）：武器 .fit
+    [BoltProjectileData] f ProjectileLength/BulgeLength/BulgeWidth/Velocity
+    （世界单位；beam 类无段——ppc.fit 实证 → None）。"""
+
+    projectile_length: float
+    bulge_length: float
+    bulge_width: float
+    velocity: float
+
+
+@dataclass(frozen=True)
 class AnimKeyframe:
     """aAnimation MoveInfo 直源（aanim.cpp:91-135）：单关键帧五元组。
 
@@ -766,6 +778,9 @@ class MC2AssetPack:
         self._splash_logo: SplashLogoParts | None | object = _FIT_UNPARSED  # C4 splash logo lazy 缓存哨兵
         self._d3f_fonts: dict[int, object] = {}  # C5 官方 .d3f 字体缓存（size → D3FFont | None）
         self._bolt_colors: dict[str, WeaponBoltColors | None] = {}  # 波3 武器弹色缓存（weapon id → 解析结果）
+        self._bolt_params: dict[str, WeaponBoltParams | None] = {}  # W4 弹体几何缓存（weapon id → 解析结果）
+        # W4 Effects.csv 武器→fx 映射（None=未解析；值=(trail,flare,hit,miss)）
+        self._weapon_fx: dict[str, tuple[str | None, str | None, str | None, str | None]] | None = None
         self._mission_fits: dict[str, object] = {}  # 波5 官方任务 .fit 缓存（mission name → MissionFitDef | None）
         self._env_scaled_cache: dict[tuple[str, int], pygame.Surface | None] = {}
         self._button_layout: ButtonLayout | None = None
@@ -1827,6 +1842,71 @@ class MC2AssetPack:
         result = self._parse_bolt_colors(_BOLT_FIT_BY_WEAPON.get(key, ""))
         self._bolt_colors[key] = result
         return result
+
+    def weapon_bolt_params(self, weapon_id: str) -> WeaponBoltParams | None:
+        """W4：武器 .fit [BoltProjectileData] 几何参数直源（同 weapon_bolt_colors
+        定位链；无段/无文件 → None——ppc 等 beam 类无段实证）。"""
+        key = weapon_id.strip().lower()
+        if key in self._bolt_params:
+            return self._bolt_params[key]
+        result = self._parse_bolt_params(_BOLT_FIT_BY_WEAPON.get(key, ""))
+        self._bolt_params[key] = result
+        return result
+
+    def _parse_bolt_params(self, stem: str) -> WeaponBoltParams | None:
+        try:
+            stem = stem.strip().lower()
+            if not stem:
+                return None
+            objects_dir = self.root / "Data" / "Objects"
+            if not objects_dir.is_dir():
+                return None
+            path = objects_dir / f"{stem}.fit"
+            if not path.is_file():
+                target = f"{stem}.fit"
+                match = next((p for p in objects_dir.iterdir() if p.is_file() and p.name.lower() == target), None)
+                if match is None:
+                    return None
+                path = match
+            section = parse_fit_sections(path.read_bytes().decode(errors="replace")).get("BoltProjectileData")
+        except OSError:
+            return None
+        if section is None:
+            return None
+        values: list[float] = []
+        for field in ("ProjectileLength", "BulgeLength", "BulgeWidth", "Velocity"):
+            raw = section.get(field)
+            if not isinstance(raw, (int, float)):
+                return None
+            values.append(float(raw))
+        return WeaponBoltParams(*values)
+
+    def weapon_fx_effects(self) -> dict[str, tuple[str | None, str | None, str | None, str | None]]:
+        """W4：Data/Objects/Effects.csv 武器→fx 特效名映射直读（官方 weaponfx.cpp
+        数据源，列序 weaponId/Effect/Flare/Hit/ObjectNumber/Miss/WeaponName 实测）。
+        键 = Weapon Name 小写；值 = (trail, flare, hit, miss)（NONE → None）。
+        文件缺失 → {}（wtype 级映射回退口径不变）。"""
+        if self._weapon_fx is not None:
+            return self._weapon_fx
+        mapping: dict[str, tuple[str | None, str | None, str | None, str | None]] = {}
+        path = self.root / "Data" / "Objects" / "Effects.csv"
+        if path.is_file():
+            for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                fields = [field.strip() for field in raw.split(",")]
+                if len(fields) < 7 or not fields[0].isdigit() or fields[6] in ("", "Weapon Name"):
+                    continue
+
+                def _name(value: str) -> str | None:
+                    return None if value in ("", "NONE") else value
+
+                mapping[fields[6].lower()] = (
+                    _name(fields[1]),
+                    _name(fields[2]),
+                    _name(fields[3]),
+                    _name(fields[5]),
+                )
+        self._weapon_fx = mapping
+        return mapping
 
     def mission_fit(self, mission_name: str) -> object | None:
         """官方任务 .fit（波5，lazy 缓存）：Data/Missions/{name}.fit →

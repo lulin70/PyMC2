@@ -59,6 +59,7 @@ from pymc2.infrastructure.mc2_assets import (
     ButtonLayout,
     MC2AssetPack,
     WeaponBoltColors,
+    WeaponBoltParams,
 )
 from pymc2.infrastructure.mesh_render import WALK_PHASE_COUNT, mech_shadow_surface
 from pymc2.infrastructure.mission_pak import MissionTerrain  # W1 任务 1：pak 纹理映射数据源
@@ -2268,6 +2269,18 @@ class Renderer:
             return None
         return self._assets.weapon_bolt_colors(str(getattr(weapon, "name", "")))
 
+    def _bolt_params(self, projectile: Projectile, service: BattleService) -> WeaponBoltParams | None:
+        """W4 弹体几何参数单点：攻击者武器 → pack.weapon_bolt_params（weaponbolt.h
+        ProjectileLength/BulgeLength/BulgeWidth 直源）。无资产/无段 → None
+        （程序化几何回退口径——ppc 等 beam 类无段实证）。"""
+        if self._assets is None:
+            return None
+        attacker = service.get(projectile.attacker_id)
+        weapon = getattr(attacker, "weapon", None)
+        if weapon is None:
+            return None
+        return self._assets.weapon_bolt_params(str(getattr(weapon, "name", "")))
+
     def _draw_projectile(self, projectile: Projectile, service: BattleService, cam_x: float, cam_y: float) -> None:
         """弹丸绘制（P2 三分类 + A2 官方 WeaponBolt 观感直源——weaponbolt.h:53-84）：
 
@@ -2297,24 +2310,32 @@ class Renderer:
             body_color = colors.front if colors is not None else _MISSILE_PROJECTILE_COLOR
             flame_color = colors.back if colors is not None else _MISSILE_FLAME_COLOR
             pygame.draw.rect(self.screen, body_color, (sx - 2, sy - 2, 4, 4))
-            # 尾焰：反向（弹着点 → 弹丸方向）渐隐三角（Missile_flare 语义近似）
-            tip_x = int(sx - ux * 10)
-            tip_y = int(sy - uy * 10)
+            # 尾焰：反向（弹着点 → 弹丸方向）渐隐三角（Missile_flare 语义近似）；
+            # W4：尾焰长 = BulgeLength × 0.6（官方 fit 几何直源，lrm 15→9px 实证）
+            params = self._bolt_params(projectile, service)
+            flame_len = int(min(16.0, max(6.0, params.bulge_length * 0.6))) if params is not None else 10
+            tip_x = int(sx - ux * flame_len)
+            tip_y = int(sy - uy * flame_len)
             pygame.draw.polygon(
                 self.screen,
                 flame_color,
                 [(sx - int(uy * 2), sy + int(ux * 2)), (sx + int(uy * 2), sy - int(ux * 2)), (tip_x, tip_y)],
             )
         else:
-            # 拉长弹体：沿飞行方向两段胶囊（前=front 弹着端亮/后=back 枪口端暗）
+            # 拉长弹体：沿飞行方向两段胶囊（前=front 弹着端亮/后=back 枪口端暗）；
+            # W4：半长 = ProjectileLength × 0.3、宽 = BulgeWidth × 2（官方 fit 几何
+            # 直源——ac10 30/2.0 → 9px×4、gauss 20/2.5 → 6px×5；0.6 标定族拆半口径）
+            params = self._bolt_params(projectile, service)
+            half_len = int(min(20.0, max(3.0, params.projectile_length * 0.3))) if params is not None else 6
+            width = max(2, min(5, round(params.bulge_width * 2))) if params is not None else 3
             head_color = colors.front if colors is not None else _PROJECTILE_COLOR
             tail_color = colors.back if colors is not None else _BOLT_TAIL_COLOR
-            head_x = int(sx + ux * 6)
-            head_y = int(sy + uy * 6)
-            tail_x = int(sx - ux * 6)
-            tail_y = int(sy - uy * 6)
-            pygame.draw.line(self.screen, tail_color, (tail_x, tail_y), (sx, sy), 3)
-            pygame.draw.line(self.screen, head_color, (sx, sy), (head_x, head_y), 3)
+            head_x = int(sx + ux * half_len)
+            head_y = int(sy + uy * half_len)
+            tail_x = int(sx - ux * half_len)
+            tail_y = int(sy - uy * half_len)
+            pygame.draw.line(self.screen, tail_color, (tail_x, tail_y), (sx, sy), width)
+            pygame.draw.line(self.screen, head_color, (sx, sy), (head_x, head_y), width)
 
     def _draw_beam(self, projectile: Projectile, service: BattleService, cam_x: float, cam_y: float) -> None:
         """A2 能量武器 beam 光束：发射者→弹丸当前位置，6 段折线正弦横摆

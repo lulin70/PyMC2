@@ -236,10 +236,11 @@ class TestOfficialTrail:
         )
 
     def test_trail_params_fallback_to_any_textured(self, screen: pygame.Surface) -> None:
-        """PPC Trail 唯一带纹理子特效 UV 滚动 → 整幅回退（不空手）。"""
+        """PPC Trail 唯一带纹理子特效 UV 滚动 → 整幅回退（不空手）。W4 口径：
+        _trail_params 收 Trail 特效名（wtype 级映射名由 _effect_name_for 解析）。"""
         fx = FXDirector(seed=7)
         fx.set_fx_library(parse_fx_library(self._trail_library()))
-        params = fx._trail_params("ENERGY")  # noqa: SLF001 - memo 钉测
+        params = fx._trail_params("PPC_Trail")  # noqa: SLF001 - memo 钉测
         assert params is not None
         tex, life, size, additive = params
         assert tex == "FX_PPC"
@@ -247,10 +248,25 @@ class TestOfficialTrail:
         assert size == pytest.approx(6.0)  # 2×5.0×0.6
         assert additive is True
 
+    def test_weapon_effects_override_trail(self, screen: pygame.Surface) -> None:
+        """W4：Effects.csv 武器级名覆盖 wtype 级映射（gauss → gauss_trail）。"""
+        fx = FXDirector(seed=7)
+        fx.set_fx_library(parse_fx_library(self._trail_library()))
+        fx.set_weapon_effects({"ppc": ("PPC_Trail", None, None, None)})
+        trail_name = fx._effect_name_for("ppc", "trail", "FALLBACK")  # noqa: SLF001
+        assert trail_name == "PPC_Trail"
+        assert fx._trail_params(trail_name) is not None  # noqa: SLF001
+
+    def test_weapon_effects_missing_row_falls_back(self, screen: pygame.Surface) -> None:
+        fx = FXDirector(seed=7)
+        fx.set_weapon_effects({"lrm": (None, None, None, None)})  # NONE 列 → 全 None
+        assert fx._effect_name_for("lrm", "trail", "WTYPE_MAP") == "WTYPE_MAP"  # noqa: SLF001
+        assert fx._effect_name_for("unknown", "hit", "WTYPE_MAP") == "WTYPE_MAP"  # noqa: SLF001
+
     def test_trail_spawns_textured_particles(self, screen: pygame.Surface) -> None:
         fx = FXDirector(seed=7)
         fx.set_fx_library(parse_fx_library(self._trail_library()))
-        fx._trail_params("ENERGY")  # noqa: SLF001 - 预热 memo
+        fx._trail_params("PPC_Trail")  # noqa: SLF001 - 预热 memo
         fx.update(_FakeService([_FakeProjectile(WeaponType.ENERGY)]), 0.05)
         trails = [index for index in range(fx.pool.count) if fx.pool.kind[index] == "trail"]
         assert len(trails) == 1
@@ -268,8 +284,8 @@ class TestOfficialTrail:
     def test_trail_memo_stable(self, screen: pygame.Surface) -> None:
         fx = FXDirector(seed=7)
         fx.set_fx_library(parse_fx_library(self._trail_library()))
-        first = fx._trail_params("ENERGY")  # noqa: SLF001
-        second = fx._trail_params("ENERGY")  # noqa: SLF001
+        first = fx._trail_params("PPC_Trail")  # noqa: SLF001
+        second = fx._trail_params("PPC_Trail")  # noqa: SLF001
         assert first is second  # memo 同对象（帧热路径零重算）
 
 
@@ -281,11 +297,11 @@ class TestRealPackTrailMapping:
         pack = MC2AssetPack.load(_REAL_ROOT)
         fx = FXDirector(seed=7)
         fx.set_fx_library(pack.fx_library)
-        for wtype in ("ENERGY", "BALLISTIC", "MISSILE"):
-            params = fx._trail_params(wtype)  # noqa: SLF001
+        for wtype, name in particles_mod.TRAIL_EFFECT_BY_WTYPE.items():
+            params = fx._trail_params(name)  # noqa: SLF001
             assert params is not None, wtype
             tex, _life, size, _additive = params
             assert tex in {"FX02", "FX03"}  # 实测：ENERGY/BALLISTIC→闪光/光斑窗
             assert particles_mod.FX_SIZE_MIN_PX <= size <= particles_mod.FX_SIZE_MAX_PX
-        assert fx._trail_params("ENERGY")[0] == "FX02"  # noqa: SLF001 - Head 闪光窗
-        assert fx._trail_params("BALLISTIC")[0] == "FX03"  # noqa: SLF001 - lozenge 窗
+        assert fx._trail_params("PPC_Trail")[0] == "FX02"  # noqa: SLF001 - Head 闪光窗
+        assert fx._trail_params("AC_10_Trail")[0] == "FX03"  # noqa: SLF001 - lozenge 窗

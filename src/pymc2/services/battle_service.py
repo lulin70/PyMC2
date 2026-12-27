@@ -976,6 +976,7 @@ class BattleService:
                     "damage": projectile.damage,
                     "location": projectile.location,
                     "wtype": projectile.wtype.value,  # V4：FXDirector 直源 hit 特效名映射
+                    "weapon": str(getattr(getattr(self.get(projectile.attacker_id), "weapon", None), "name", "") or ""),
                 },
             )
             if killed and target is not None:

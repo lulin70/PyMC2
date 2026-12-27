@@ -277,6 +277,29 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     4×4 官方色像素（LRM_BODY count=0）→ 贴图拖尾 spawn 弹丸后方（半径+4px，
     官方拖尾本在弹后——语义修正而非测试放宽）②a2 拖尾断言升级为「官方贴图
     拖尾在池」（程序化分色保留为无资产回退口径）。
+* 2026-12-27 波 P1-W4（弹道飞行体直源——Effects.csv 武器级映射 + bolt 几何）：
+  - S1 考证：Data/Objects/Effects.csv = 官方武器→fx 全映射表（78 行；列序
+    weaponId/Effect/Flare/Hit/ObjectNumber/Miss/WeaponName；键名与 mc2.fx
+    spec 名大小写不一致——csv 'gauss_trail' vs fx 'Gauss_trail' → 大小写
+    不敏感查找）；[BoltProjectileData] 几何段直读（lrm P=50/B=15/W=1.5/V=250、
+    gauss 20/5/2.5/500、ac10 30/10/2/550；ppc 无段 = beam 类）；
+    weaponbolt.h:58-60 官方字段印证。
+  - W4 实现：①mc2_assets.WeaponBoltParams dataclass + weapon_bolt_params()
+    （ac→ac10/autocannon→ac10 定位链，四字段全数值否则 None）+
+    weapon_fx_effects()（Effects.csv 78 行直读，NONE/表头过滤）②renderer
+    弹体几何直源：MISSILE 尾焰长 = bulge_length×0.6（钳 6-16）、BALLISTIC
+    胶囊半长 = projectile_length×0.3（钳 3-20）、宽 = bulge_width×2（钳 2-5）
+    ③particles 武器级特效名：set_weapon_effects 注入 + _effect_name_for
+    （trail/flare/hit/miss 列序索引）+ _spec 大小写不敏感查找；impact 事件
+    payload 增 weapon 名（battle_service）④main.py 接线 asset_pack 注入分支。
+  - 钉测扩：test_w3_fx_uv 13→15 例（武器级覆盖 + 缺行回退）；探针实证
+    per-weapon trail texs = {'FX00','FX02','FX03'}（gauss→Gauss_trail 芯
+    FX00、lrm→LRM_Flare FX02）。
+  - uat：scripts/test_w4_bolt_screenshots.py → docs/assets/uat_w4/ 4 帧
+    （三弹种全景目检：beam 青/胶囊贴图拖尾串/尾焰橙可辨 + 三特写）。
+  - 门禁：ruff 过、mypy 89 文件 0 error（_fx_library 局部守卫修 union-attr
+    2 处）、相关钉测 46 passed + 全量回归（见 CI）。
+
 
 
 

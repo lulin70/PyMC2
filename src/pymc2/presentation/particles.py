@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 import pygame
 
 if TYPE_CHECKING:
-    from pymc2.infrastructure.mc2_fx import FxLibrary
+    from pymc2.infrastructure.mc2_fx import FxLibrary, FxSpec
     from pymc2.presentation.renderer import Renderer
     from pymc2.services.battle_service import BattleService
 
@@ -225,6 +225,8 @@ class FXDirector:
         self._tex_uv: dict[str, tuple[float, float, float, float]] = {}
         # W3 官方拖尾参数 memo：wtype → _trail_params 结果（None = 程序化回退）。
         self._trail_cache: dict[str, tuple[str, float, float, bool] | None] = {}
+        # W4 Effects.csv 武器→fx 名映射（键=武器名小写，值=(trail,flare,hit,miss)）。
+        self._weapon_effects: dict[str, tuple[str | None, str | None, str | None, str | None]] | None = None
 
     def set_fx_library(
         self,
@@ -235,6 +237,24 @@ class FXDirector:
         None 库/无回调 → 程序化特效不变。"""
         self._fx_library = library
         self._texture_source = texture_source
+
+    def set_weapon_effects(
+        self, effects: dict[str, tuple[str | None, str | None, str | None, str | None]] | None
+    ) -> None:
+        """W4：Effects.csv 武器→fx 名映射注入（mc2_assets.weapon_fx_effects 直读）。
+        None = 未注入（wtype 级 TRAIL/HIT 映射回退口径不变）。"""
+        self._weapon_effects = effects
+
+    def _effect_name_for(self, weapon_name: str, kind: str, fallback: str) -> str:
+        """W4：武器级特效名（kind ∈ trail/flare/hit/miss——Effects.csv 列序直读）。
+        映射未注入/武器缺行/该列为 NONE → fallback（wtype 级映射）。"""
+        if self._weapon_effects and weapon_name:
+            entry = self._weapon_effects.get(weapon_name)
+            if entry is not None:
+                name = entry[("trail", "flare", "hit", "miss").index(kind)]
+                if name:
+                    return name
+        return fallback
 
     def on_event(self, kind: str, payload: dict) -> None:
         """combat_hook 直连入口（契约表）：impact/destroy 发射；fire 由拖尾发射器自持。
@@ -248,11 +268,13 @@ class FXDirector:
         if kind == "impact":
             x = float(payload["impact_x"])
             y = float(payload["impact_y"])
+            weapon_name = str(payload.get("weapon", "") or "").lower()
             if payload.get("will_hit"):
                 # wtype 归一化大写（battle_service 载荷用 enum .value 小写——
                 # V4 隐性缺陷修复：此前真实对局查表落空走程序化回退）
                 wtype = str(payload.get("wtype", "")).upper()
-                burst = self._burst_params(HIT_EFFECT_BY_WTYPE.get(wtype, ""))
+                hit_name = self._effect_name_for(weapon_name, "hit", HIT_EFFECT_BY_WTYPE.get(wtype, ""))
+                burst = self._burst_params(hit_name)
                 if burst is not None:
                     count, life, speed, color, tex, size, additive = burst
                     self._spawn_burst(
@@ -261,7 +283,7 @@ class FXDirector:
                 else:
                     self._spawn_burst(x, y, EXPLOSION_COUNT, "explosion", EXPLOSION_LIFE_S, 90.0, size=5.0)
             else:
-                burst = self._burst_params(MISS_EFFECT_NAME)
+                burst = self._burst_params(self._effect_name_for(weapon_name, "miss", MISS_EFFECT_NAME))
                 if burst is not None:
                     count, life, speed, color, tex, size, additive = burst
                     self._spawn_burst(
@@ -305,10 +327,14 @@ class FXDirector:
         """帧推进（契约表）：拖尾/烟雾/火焰自持发射 + 池推进（FR-3.2 同帧语义）。
         A2：拖尾按弹种分色（TRAIL_COLOR_BY_WTYPE——Effects.csv trail 列语义）。"""
         for projectile in service.projectiles:  # 拖尾：弹丸当前位置每帧 1 粒（D6）
-            # W3 官方拖尾直源：库在场 → wtype → Trail 复合特效贴图粒；无库/名缺 → 程序化分色。
-            # 贴图粒 spawn 在弹丸后方（半径+4px——官方拖尾本就拖在弹后；避免覆盖
-            # _draw_projectile 弹体官方色像素，wave3 颜色 e2e 钉测口径）。
-            trail = self._trail_params(projectile.wtype.name)
+            # W3 官方拖尾直源：库在场 → 武器级（W4 Effects.csv）→ wtype 级 Trail 贴图粒；
+            # 无库/名缺 → 程序化分色。贴图粒 spawn 在弹丸后方（半径+4px——官方拖尾
+            # 本就拖在弹后；避免覆盖 _draw_projectile 弹体官方色像素，wave3 颜色 e2e 钉测口径）。
+            attacker = service.get(projectile.attacker_id) if callable(getattr(service, "get", None)) else None
+            weapon_name = str(getattr(getattr(attacker, "weapon", None), "name", "") or "").lower()
+            trail = self._trail_params(
+                self._effect_name_for(weapon_name, "trail", TRAIL_EFFECT_BY_WTYPE.get(projectile.wtype.name, ""))
+            )
             if trail is not None:
                 trail_tex, trail_life, trail_size, trail_additive = trail
                 dx = projectile.impact_x - projectile.x
@@ -368,6 +394,20 @@ class FXDirector:
         self._fires = [fire for fire in self._fires if fire[2] > 0.0]
         self.pool.update(dt)
 
+    def _spec(self, name: str) -> FxSpec | None:
+        """W4：特效名 → FxSpec（先精确后大小写不敏感——Effects.csv 名与 mc2.fx
+        spec 名大小写不一致实证：csv 'gauss_trail' vs fx 'Gauss_trail'）。"""
+        if self._fx_library is None or not name:
+            return None
+        spec = self._fx_library.get(name)
+        if spec is not None:
+            return spec
+        lowered = name.lower()
+        for key, candidate in self._fx_library.by_name.items():
+            if key.lower() == lowered:
+                return candidate
+        return None
+
     def _burst_params(
         self, name: str
     ) -> tuple[int, float, float, tuple[int, int, int] | None, str | None, float, bool] | None:
@@ -389,12 +429,11 @@ class FXDirector:
         - additive = lead alpha_mode == OneOne（MLRState AlphaMode 直源：
           火系 FX01/FX02 加色、烟尘 FX00 标准 alpha——实证 Fireball=1/Smoke=4）。
         无库/名字缺失/无粒子子特效/初速 0 → None（回退程序化）。"""
-        if self._fx_library is None or not name:
+        spec = self._spec(name)
+        library = self._fx_library
+        if spec is None or library is None:
             return None
-        spec = self._fx_library.get(name)
-        if spec is None:
-            return None
-        children = [child for child in self._fx_library.children(spec) if child.max_particle_count > 0]
+        children = [child for child in library.children(spec) if child.max_particle_count > 0]
         if not children:
             return None
         lead = max(children, key=lambda child: child.speed_mean)
@@ -431,29 +470,29 @@ class FXDirector:
             size = 5.0
         return count, life, speed, color, tex, size, additive
 
-    def _trail_params(self, wtype: str) -> tuple[str, float, float, bool] | None:
-        """W3 官方拖尾参数：wtype → TRAIL_EFFECT_BY_WTYPE 复合特效 → 首个带纹理
-        一级子特效 → (tex, life, size, additive)；无库/名缺失/无纹理子特效 → None。
+    def _trail_params(self, effect_name: str) -> tuple[str, float, float, bool] | None:
+        """W3/W4 官方拖尾参数：Trail 复合特效名（W4 武器级 Effects.csv 名或 wtype
+        级映射名）→ 首个带纹理一级子特效 → (tex, life, size, additive)；无库/名
+        缺失/无纹理子特效 → None。
 
         - life = 子特效 pLifeSpan 直源（Tube ring_life_mean，缺省 TRAIL_LIFE_S），
           FX_TRAIL_LIFE_CAP_S 钳；
         - size = 2 × p_scale_mean × FX_SIZE_SCALE_PX（A1 尺寸公式同形态），
           FX_SIZE_MIN/MAX 钳；
         - additive 按 MLRState AlphaMode 直源；UV 窗口登记复用 _burst_params 口径
-          （uv_size ∈ (0,1] 合法子窗口）。memo 按 wtype 缓存（帧热路径）。"""
-        if wtype in self._trail_cache:
-            return self._trail_cache[wtype]
-        result = self._trail_params_uncached(wtype)
-        self._trail_cache[wtype] = result
+          （uv_size ∈ (0,1] 合法子窗口）。memo 按特效名缓存（帧热路径）。"""
+        if effect_name in self._trail_cache:
+            return self._trail_cache[effect_name]
+        result = self._trail_params_uncached(effect_name)
+        self._trail_cache[effect_name] = result
         return result
 
-    def _trail_params_uncached(self, wtype: str) -> tuple[str, float, float, bool] | None:
-        if self._fx_library is None or not wtype:
+    def _trail_params_uncached(self, effect_name: str) -> tuple[str, float, float, bool] | None:
+        spec = self._spec(effect_name)
+        library = self._fx_library
+        if spec is None or library is None:
             return None
-        spec = self._fx_library.get(TRAIL_EFFECT_BY_WTYPE.get(wtype, ""))
-        if spec is None:
-            return None
-        textured = [child for child in self._fx_library.children(spec) if child.texture_name]
+        textured = [child for child in library.children(spec) if child.texture_name]
         if not textured:
             return None
         # W3 选窗口径：首个 UV 窗口合法的带纹理子特效（实证 PPC→Head FX02、
