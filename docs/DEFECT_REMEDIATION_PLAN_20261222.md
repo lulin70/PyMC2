@@ -484,6 +484,39 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     ③ruff format 对三元组/循环多行有既定折行口径——手写格式需先过
     --check。
   - 门禁：ruff format/check 过、mypy 90 文件 0 error、全量回归（见 CI）。
+* 2026-12-27 波 P2-W13（高帧率 B2——固定逻辑步长与渲染解耦 + 插值呈现）：
+  - S1 考证：主循环三处战斗循环 `clock.tick(60)` + 实测帧时长直入
+    `service.tick(dt)`——模拟步长随时钟抖动漂移（确定性/回放/锁步前提缺失）；
+    存量测试 run_frame dt 传参分布（1/60×195、0.05×32、0.016×7、1/30×9 等）
+    ——直接改造 run_frame 为 accumulator 会波及 ~50 处期望值（R10 期望值
+    重推教训）。
+  - S2 裁决：①双入口架构——run_frame(game, dt) 存量语义零扰动（一次调用 =
+    一步模拟 + 一帧渲染，测试/回放确定性输入域红线）；新 run_frame_fixed
+    (game, elapsed) 主循环专用（accumulator 固定 SIMULATION_DT_S=1/60 子步
+    ——模拟只吃固定步长序列，实测抖动不入模拟）。②渲染插值——机甲/物影
+    lerp(prev, cur, alpha)（battle_service.tick 首行 prev_mech_positions
+    快照；alpha>=1/快照缺省直通恒等；经典 2D 渲染器同协议接受忽略留痕；
+    弹丸/粒子插值留痕后续）。③--fps 新 CLI（缺省 0 解锁——高刷屏满速；
+    --fps 60 回退口径留痕）；菜单/结算/编辑器循环保持 tick(60) 省电。④
+    螺旋钳制 MAX_SIM_STEPS_PER_FRAME=6 超限残量清零。⑤帧预算基准脚本
+    （真机口径不入 CI——软渲数值无意义）。
+  - W13 实现：①main.py——SIMULATION_DT_S/MAX_SIM_STEPS_PER_FRAME 常量 +
+    Game.tick_accum/render_alpha 字段 + run_frame 拆分（_draw_nonbattle_
+    screen 四分支共用/_sim_step 模拟段收敛守卫同源/_render_battle 渲染收尾
+    域——paused 拖框预览/部署期无拖框原分支直源保持）+ run_frame_fixed +
+    --fps + 三处战斗循环替换。②battle_service.py——prev_mech_positions
+    快照。③renderer3d.py——render(render_alpha=1.0) + _unit_render_pos
+    lerp（机甲绘制/贴地高度/物影批同步插值位）。④renderer.py——2D 同协议
+    参数接受忽略。⑤scripts/benchmark_frame_budget.py（p50/p95/60Hz/120Hz
+    预算占比 + 解锁帧率上限口径）。
+  - 钉测：test_w13_highfps 20 例（存量直调恒等三例/accumulator 子步切片/
+    高频帧残量延迟补齐/螺旋钳制/_sim_step 三守卫+部署落穿开战/插值 lerp
+    四例+确定性锚（固定两子步位移 == 直调 1/30 单步位移——线性守恒）/
+    源码 pin 三例（run_frame_fixed×3 消费/旧锁帧退役/菜单循环不动））。
+  - 门禁：ruff format/check 过、mypy 90 文件 0 error、全量回归（见 CI）。
+  - 遗留留痕：弹丸/粒子插值（60Hz 逻辑步进感——高刷下可辨）；2D 渲染器
+    插值（经典路径存量红线）；--fps 0 无 vsync 时 CPU 全速（SDL vsync
+    控制留痕 W14）。
 
 
 

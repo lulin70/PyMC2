@@ -226,6 +226,12 @@ def _move_key_directions() -> dict[int, tuple[int, int]]:
 MOVE_KEY_DIRECTIONS: dict[int, tuple[int, int]] = _move_key_directions()  # 模块级缺省快照（存量引用兼容）
 KEYBOARD_MOVE_TILES = 5  # 单次按键沿方向移动的格数（模块常量，可调）
 MAX_FRAME_DT_S = 0.1
+# W13 固定逻辑步长（高帧率 B2）：模拟只消费固定 1/60 步长序列（确定性——
+# 回放/锁步前提；真实时钟抖动不入模拟）。渲染帧解耦：accumulator 累积真实
+# elapsed → N 子步 + 渲染插值（render_alpha）。存量 run_frame(game, dt) 直调
+# 语义零扰动（测试/回放确定性输入域）。
+SIMULATION_DT_S = 1.0 / 60.0
+MAX_SIM_STEPS_PER_FRAME = 6  # 螺旋死亡钳制（= MAX_FRAME_DT_S / SIMULATION_DT_S 上取整域）
 CLICK_MAX_DRAG_PX = 4.0  # 拖拽位移低于该阈值视为单击（保留 M1 单击选中路径）
 MAX_RETRIES_PER_MISSION = 3  # demo 同任务连续战败上限（防自动演示死循环）
 SETTLEMENT_CONFIRM_TIMEOUT_S = 6.0  # 结算画面停留上限（按键/点击可提前继续）
@@ -313,6 +319,16 @@ def parse_args(argv: Sequence[str] = ()) -> argparse.Namespace:
         action="store_true",
         help="C1 打开任务编辑器 GUI（顶视画刷绘制 → S 保存 data/editor/ → ESC 退出）",
     )
+    parser.add_argument(
+        "--fps",
+        type=int,
+        default=0,
+        metavar="N",
+        help=(
+            "W13 渲染帧率上限（战斗循环；0=解锁——高刷屏满速，模拟仍固定 1/60 步长"
+            "确定性推进 + 插值呈现；低功耗/风扇控制可 --fps 60 回退）"
+        ),
+    )
     return parser.parse_args(list(argv))
 
 
@@ -361,6 +377,10 @@ class Game:
     right_dragged: bool = False
     frames: int = 0
     running: bool = True
+    # W13 固定步长 accumulator + 渲染插值系数（run_frame_fixed 消费；存量
+    # run_frame 直调路径 tick_accum 不用、render_alpha 恒 1.0 = 插值直通）。
+    tick_accum: float = 0.0
+    render_alpha: float = 1.0
     # Wave V3 面板槽位内容：任务名 + RP（None=槽位不画；RP 每帧由 main 回写，
     # grant_rp 触发器中途入账在面板可见）。
     mission_id: str | None = None
@@ -1430,22 +1450,38 @@ def run_frame(game: Game, dt: float) -> None:
 
     2.16 暂停（M2）：paused 时跳过 tick/AI/特效（战局冻结），事件路由照常（指令
     入缓冲），相机照常（观察战场）；恢复后每帧出队 1 条缓冲指令（保序）。
+
+    W13：模拟段收敛至 _sim_step（固定步长子步单元）；本函数保持「一次调用 =
+    一步模拟 + 一帧渲染」存量语义（测试/回放确定性输入直调零扰动）。主循环
+    高帧率路径走 run_frame_fixed（accumulator N 子步 + 插值渲染）。
     """
     for event in pygame.event.get():
         handle_event(game, event)
     # A4 屏切换过渡：状态机每帧推进（out→in 收口帧单次应用切屏载荷——
     # mainmenu.cpp:479-481 endAnim.isDone 才切屏直源时序）。
     _tick_screen_transition(game, dt)
+    if _draw_nonbattle_screen(game):
+        return
+    if game.paused:
+        _render_battle(game, dt, paused=True)
+        return
+    _sim_step(game, dt)
+    _render_battle(game, dt)
+
+
+def _draw_nonbattle_screen(game: Game) -> bool:
+    """非战斗屏分支（W2 装配编辑器/W8 驾驶员面板/G3 百科/2.33 简报）：
+    战斗推进挂起，仅绘制对应屏（命中绘制 + finish 并返回 True）。"""
     # W2 装配编辑器分支（FR-4.1）：lab 激活时战斗推进挂起，仅绘制装配界面。
     if game.screen_state == "mech_lab" and game.mech_lab is not None:
         draw_mech_lab(game.screen, game.mech_lab)
         _finish_frame(game)
-        return
+        return True
     # W8 驾驶员面板分支（D6/I7）：roster 激活时战斗推进挂起，仅绘制面板（战局状态不变）。
     if game.screen_state == "roster" and game.pilot_panel is not None:
         draw_pilot_panel(game.screen, game.pilot_panel)
         _finish_frame(game)
-        return
+        return True
     # G3 机体百科分支（roster 同款）：mechlopedia 激活时战斗推进挂起，仅绘制百科屏。
     if game.screen_state == "mechlopedia" and game.mechlopedia is not None:
         draw_mechlopedia(
@@ -1456,60 +1492,32 @@ def run_frame(game: Game, dt: float) -> None:
             SHELL_OFFSET if game.mechlopedia_layout is not None else (0, 0),
         )
         _finish_frame(game)
-        return
+        return True
     # 2.33 简报分支（M2）：briefing 激活时战斗推进挂起，仅绘制三区块（确认进 battle）。
     if game.screen_state == "briefing" and game.briefing is not None:
         draw_briefing(game.screen, game.briefing, game.briefing_layout, game.briefing_offset)
         _finish_frame(game)
+        return True
+    return False
+
+
+def _sim_step(game: Game, dt: float) -> None:
+    """W13 模拟子步（固定步长单元——确定性核心）：一次战场时间推进。
+
+    守卫语义与原 run_frame 分支同源：非战斗屏/暂停零推进；部署期只推倒计时
+    （真实域——官方 deploy 摆位窗口），归零开战当帧落穿继续模拟（原 run_frame
+    同语义）。事件路由/相机/渲染在渲染帧域（run_frame/run_frame_fixed）不进子步。
+    """
+    if game.screen_state != "battle" or game.paused:
         return
-    if game.paused:
-        update_camera(game, dt)  # 观察战场：暂停期相机照常
-        drag_rect_paused: tuple[float, float, float, float] | None = None
-        if game.drag_start is not None and game.drag_current is not None:
-            x0, y0 = game.drag_start
-            x1, y1 = game.drag_current
-            drag_rect_paused = (x0, y0, x1, y1)
-        game.renderer.render(
-            game.service,
-            game.camera.x,
-            game.camera.y,
-            drag_rect=drag_rect_paused,
-            auto_command=game.player_commander is not None,
-            show_hints=not game.demo_mode,
-            mission_id=game.mission_id,
-            requisition_points=game.requisition_points,
-            paused=True,
-            time_scale=game.time_scale,
-            panel_tab=game.panel_tab,
-        )
-        _draw_battle_overlays(game)  # G3：编队栏 + 键位帮助（暂停观察态同绘）
-        _finish_frame(game)
-        return
-    # R10-④ 出击部署缓冲：tick/特效/动画冻结（战斗时间未开始——官方 deploy 摆位
-    # 阶段语义近似），事件路由照常（玩家可下令摆位——指令即刻受理、开战生效），
-    # 相机照常；倒计时归零自动开战。
     if game.deploy_timer_s is not None:
         game.deploy_timer_s = game.deploy_timer_s - dt
         if game.deploy_timer_s <= 0.0:
-            game.deploy_timer_s = None  # 开战
+            game.deploy_timer_s = None  # 开战（落穿继续模拟——原 run_frame 分支直源语义）
         else:
-            update_camera(game, dt)
-            game.renderer.render(
-                game.service,
-                game.camera.x,
-                game.camera.y,
-                auto_command=game.player_commander is not None,
-                show_hints=not game.demo_mode,
-                mission_id=game.mission_id,
-                requisition_points=game.requisition_points,
-                time_scale=game.time_scale,
-                panel_tab=game.panel_tab,
-            )
-            _draw_battle_overlays(game)  # 含部署倒计时 overlay
-            _finish_frame(game)
-            return
+            return  # 部署期冻结：tick/AI/特效挂起（倒计时 overlay 渲染在 _render_battle）
     if game.command_buffer:
-        # 2.16 恢复逐帧出队：每帧 1 条，保序（DOD ≥3 条缓冲恢复语义）。
+        # 2.16 恢复逐帧出队：每逻辑帧 1 条，保序（DOD ≥3 条缓冲恢复语义）。
         buffered = game.command_buffer.pop(0)
         game.dispatcher.dispatch(buffered, game.service)
     _poll_held_move(game)
@@ -1523,9 +1531,17 @@ def run_frame(game: Game, dt: float) -> None:
     game.service.tick(dt_sim)
     game.fx.update(game.service, dt_sim)  # W7：拖尾/烟雾/火焰自持发射 + 池推进（D6，tick 前 hook 已挂）
     game.renderer.advance_animation(dt_sim * 1000.0)  # M1 渲染层唯一时钟（水域/热量/闪烁）
+
+
+def _render_battle(game: Game, dt: float, *, paused: bool = False) -> None:
+    """战斗渲染帧（W13 拆分——渲染/收尾域）：相机 + 世界渲染 + 叠加层 + finish。
+
+    paused：暂停观察态（拖框预览照常）；部署期：渲染不含拖框（原分支硬
+    None 直源）+ 倒计时 overlay；render_alpha 供插值呈现（存量 1.0 恒等）。"""
     update_camera(game, dt)  # W7 自由相机：边缘滚动/拖拽（dt=帧时长）+ 钳制
     drag_rect: tuple[float, float, float, float] | None = None
-    if game.drag_start is not None and game.drag_current is not None:
+    deploy_frozen = game.deploy_timer_s is not None
+    if (paused or not deploy_frozen) and game.drag_start is not None and game.drag_current is not None:
         x0, y0 = game.drag_start
         x1, y1 = game.drag_current
         drag_rect = (x0, y0, x1, y1)
@@ -1538,11 +1554,45 @@ def run_frame(game: Game, dt: float) -> None:
         show_hints=not game.demo_mode,
         mission_id=game.mission_id,
         requisition_points=game.requisition_points,
+        paused=paused,
         time_scale=game.time_scale,
         panel_tab=game.panel_tab,
+        render_alpha=game.render_alpha,
     )
-    _draw_battle_overlays(game)  # G3：编队栏（formations 数据驱动）+ 键位帮助浮层
+    _draw_battle_overlays(game)  # G3 编队栏 + 键位帮助（部署态含倒计时 overlay）
     _finish_frame(game)
+
+
+def run_frame_fixed(game: Game, elapsed: float) -> None:
+    """W13 主循环帧（固定逻辑步长与渲染解耦——高帧率 B2）：
+
+    - accumulator 累积真实 elapsed（钳 MAX_FRAME_DT_S 防螺旋）→ N×SIMULATION_DT_S
+      固定子步（模拟只吃固定步长序列——实测抖动不入模拟，回放/锁步确定性前提）；
+    - 渲染每循环一帧（插值系数 render_alpha = 残量/步长——机甲/物影
+      lerp(prev, cur, alpha) 平滑呈现；零子步高频帧同样出帧）；
+    - 事件路由/屏切换过渡每渲染帧一次（原 run_frame 域语义）；
+    - 螺旋钳制：单帧至多 MAX_SIM_STEPS_PER_FRAME 子步（超限残量清零——
+      低帧率设备不积压）。
+
+    存量 run_frame(game, dt) 直调路径（测试/回放）语义零扰动。"""
+    for event in pygame.event.get():
+        handle_event(game, event)
+    _tick_screen_transition(game, elapsed)
+    if _draw_nonbattle_screen(game):
+        return
+    if game.paused:
+        _render_battle(game, elapsed, paused=True)
+        return
+    game.tick_accum = min(game.tick_accum + elapsed, MAX_FRAME_DT_S)
+    steps = min(int(game.tick_accum / SIMULATION_DT_S + 1e-9), MAX_SIM_STEPS_PER_FRAME)
+    if steps >= MAX_SIM_STEPS_PER_FRAME:
+        game.tick_accum = 0.0  # 超限残量清零（低帧率设备不积压——牺牲时间精度保帧率）
+    else:
+        game.tick_accum -= steps * SIMULATION_DT_S
+    for _ in range(steps):
+        _sim_step(game, SIMULATION_DT_S)
+    game.render_alpha = game.tick_accum / SIMULATION_DT_S
+    _render_battle(game, elapsed)
 
 
 def _tick_screen_transition(game: Game, dt: float) -> None:
@@ -1716,8 +1766,8 @@ def _run_mission_pak_session(
             if player_ai is not None:
                 player_ai.update(battle, game.dispatcher)
             enemy_ai.update(battle, game.dispatcher)
-        dt = min(clock.tick(60) / 1000.0, MAX_FRAME_DT_S)
-        run_frame(game, dt)
+        elapsed = min(clock.tick(args.fps) / 1000.0, MAX_FRAME_DT_S)
+        run_frame_fixed(game, elapsed)
     if not game.running:
         return 0
     victory = MissionChain.is_victory(battle)
@@ -2075,8 +2125,8 @@ def _run_editor_map_session(
         if not alive_player:
             outcome = "DEFEAT"
             break
-        dt = min(clock.tick(60) / 1000.0, MAX_FRAME_DT_S)
-        run_frame(game, dt)
+        elapsed = min(clock.tick(args.fps) / 1000.0, MAX_FRAME_DT_S)
+        run_frame_fixed(game, elapsed)
     if game.running:
         _show_settlement(
             game,
@@ -2358,8 +2408,8 @@ def main(argv: Sequence[str] = ()) -> int:
                     for betty_id in engine.betty_requests:  # W9 目标语音（objective.cpp:1932 官方直源）
                         game.audio.play_betty(betty_id)
                     engine.betty_requests.clear()
-                    dt = min(clock.tick(60) / 1000.0, MAX_FRAME_DT_S)
-                    run_frame(game, dt)
+                    elapsed = min(clock.tick(args.fps) / 1000.0, MAX_FRAME_DT_S)
+                    run_frame_fixed(game, elapsed)
                 if not game.running:
                     return False  # QUIT：直接退出，不做结算
                 for message in context.messages:

@@ -30,6 +30,7 @@ import numpy as np
 import pygame
 
 from pymc2.domain.entities.mech import FALL_ROTATION_DEG, HIT_PULSE_S, MAP_SIZE_PX, MAP_TILES, TILE_SIZE_PX
+from pymc2.domain.entities.unit import Unit
 from pymc2.domain.terrain_rules import water_tiles_from_grid
 from pymc2.infrastructure.mc2_assets import UNIT_SPRITE_NAMES
 from pymc2.infrastructure.mission_pak import load_object_types
@@ -138,6 +139,7 @@ class Renderer3D:
     fall_enabled: bool = False  # 2.20 Fall 倒地（v1 存储即接口——domain falling 态接线留痕）
     terrain_atlas_active: bool = False  # T5-1c-2：per-quad 真链图集是否接管地形纹理
     _time_scale: float = 1.0  # T6-3 变速 HUD 显示（render 注入，非 init 字段）
+    _render_alpha: float = 1.0  # W13 插值系数（run_frame_fixed 注入；1.0 = 恒等直通存量口径）
 
     def __post_init__(self) -> None:
         import pygame as _pygame
@@ -349,11 +351,13 @@ class Renderer3D:
         paused: bool = False,
         time_scale: float = 1.0,  # T6-3 变速（HUD 提示显示；默认 1.0 恒等）
         panel_tab: int = 0,  # H5 页签（3D HUD 无底栏面板——同协议接受忽略）
+        render_alpha: float = 1.0,  # W13 插值系数（缺省 1.0 恒等——存量测试直调零扰动）
     ) -> None:
         """单帧渲染：3D 世界 → NDC HUD 叠加（窗口路径直绘 screen / CI 路径 FBO）。"""
         # 2D 相机口径映射：cam_x/cam_y = 视口左上角世界像素 → 3D target = 视口中心。
         self._camera.target = (cam_x + self.size[0] / 2.0, cam_y + self.size[1] / 2.0)
         self._time_scale = time_scale
+        self._render_alpha = render_alpha
         self._ensure_mesh(service)
         self._sync_target_z()  # T5-10 焦点贴地形面（对焦高程区取景锚定）
         # T5-10 摧毁签名比对：对象摧毁集变化 → 装饰重建（_ensure_mesh 已建时早退
@@ -691,6 +695,16 @@ class Renderer3D:
         frame = int(self._water_frame_clock_ms / _WALK_PHASE_MS)
         gl.render_water(self._camera, plane_z=plane_z, wave_z=wave, frame=frame)
 
+    def _unit_render_pos(self, service: BattleService, unit: Unit) -> tuple[float, float]:
+        """W13 插值渲染位：lerp(prev, cur, alpha)——固定步长模拟 + 高刷新率渲染
+        解耦的平滑呈现（快照缺省/alpha>=1 恒等直通存量口径）。"""
+        alpha = self._render_alpha
+        prev = service.prev_mech_positions.get(unit.id)
+        if prev is None or alpha >= 1.0:
+            return (unit.x, unit.y)
+        px, py = prev
+        return (px + (unit.x - px) * alpha, py + (unit.y - py) * alpha)
+
     def _render_mechs(self, gl: GLScene, service: BattleService, selected: set[str]) -> None:
         """机甲直绘：moving → walk 相位组，静止 → 静态网格（T4-4 两态）。
 
@@ -718,13 +732,12 @@ class Renderer3D:
             else:
                 mesh = static_mesh
             gl.upload_mech(mesh, texture)
+            rx, ry = self._unit_render_pos(service, unit)  # W13 插值位（贴地高度同步插值口径）
             z = 0.5
             if self._mesh is not None:
-                z = self._mesh.height_at(unit.x, unit.y) + 0.5
+                z = self._mesh.height_at(rx, ry) + 0.5
             heading_deg = int(getattr(unit, "heading", 0)) * (360.0 / 16.0)
-            gl.render_mech(
-                self._camera, (unit.x, unit.y), heading_deg=heading_deg, z=z, pitch_deg=pitch_deg, roll_deg=roll_deg
-            )
+            gl.render_mech(self._camera, (rx, ry), heading_deg=heading_deg, z=z, pitch_deg=pitch_deg, roll_deg=roll_deg)
 
     def _render_mech_shadows(self, gl: GLScene, service: BattleService) -> None:
         """机甲物影逐帧批（T5-7：官方 mechShape->RenderShadows——mech3d.cpp:2848
@@ -750,11 +763,12 @@ class Renderer3D:
             else:
                 mesh = static_mesh
             heading_deg = int(getattr(unit, "heading", 0)) * (360.0 / 16.0)
+            rx, ry = self._unit_render_pos(service, unit)  # W13 插值位（影子随本体平滑）
             batches.append(
                 _merge_shadow_instances(
                     mesh,
                     cast("pygame.Surface", texture),  # _mech_meshes 第三元 object 注记（实为 Surface）
-                    [(unit.x, unit.y, heading_deg)],
+                    [(rx, ry, heading_deg)],
                     self._mesh.height_at,
                     TERRAIN_LIGHT_DIR,
                     height_many=self._mesh.height_at_many,

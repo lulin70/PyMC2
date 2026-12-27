@@ -1525,6 +1525,7 @@ class Renderer:
         paused: bool = False,
         time_scale: float = 1.0,  # T6-3 变速：经典 2.5D 路径接受但忽略（Renderer 同协议）
         panel_tab: int = 0,  # H5 底栏页签（TAB 循环 0=TACMAP/1=INFO/2=VEHICLE）
+        render_alpha: float = 1.0,  # W13 插值：经典 2.5D 路径接受但忽略（插值仅 3D 管线——留痕）
     ) -> None:
         """绘制一帧：地形 → 水域动画 → 移动标记 → 弹丸 → 机甲（按 y 排序，血条/选中框）→ 攻击高亮 → 框选矩形 → UI。
 

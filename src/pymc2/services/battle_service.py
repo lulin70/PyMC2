@@ -196,6 +196,9 @@ class BattleService:
     ) -> None:
         self.mechs: dict[str, Unit] = {}  # P2 泛化：字段名保留（存量调用零改动），值为任意 Unit
         self.projectiles: list[Projectile] = []
+        # W13 插值快照：tick 首行记录上子步单位位（渲染层 lerp(prev, cur, alpha)
+        # 消费——固定步长模拟 + 高刷新率渲染解耦；缺省空 = alpha 恒等直通）。
+        self.prev_mech_positions: dict[str, tuple[float, float]] = {}
         # T5-10 静态对象实体表（index = pak ObjPlacement 枚举序；空 = 无对象战局，
         # 存量 create_m*_battle 零影响）。
         self.objects: dict[int, BattleObject] = {}
@@ -633,6 +636,7 @@ class BattleService:
         ——crater 数据即改（occupancy/LOS 实时一致），渲染重烘焙每帧至多一次。
         """
         self._cratered_tiles_this_tick.clear()
+        self.prev_mech_positions = {uid: (unit.x, unit.y) for uid, unit in self.mechs.items()}  # W13 插值快照
         snapshot = self._occupancy_snapshot(dt)
         pre_tiles = {uid: unit.tile for uid, unit in self.mechs.items()}
         for mech in self.mechs.values():

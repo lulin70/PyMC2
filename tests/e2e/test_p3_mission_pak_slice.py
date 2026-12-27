@@ -268,17 +268,19 @@ def _run_pak_session_briefing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         "build_battle_from_mission_pak",
         lambda *args, **kwargs: real_build(*args, **{**kwargs, "rng": SequenceRng()}),
     )
-    args = argparse.Namespace(mission_pak=missions / "tut03.pak", mc2_assets=None, demo=False, projection="top")
+    args = argparse.Namespace(
+        mission_pak=missions / "tut03.pak", mc2_assets=None, demo=False, projection="top", fps=0
+    )  # W13 --fps 直构补缺省（0=解锁）
     briefing_captured: list[tuple[pygame.Surface, object]] = []
     captured_at = [0]
     settle_posted = [False]
     frame_count = [0]
     advanced = [False]
     session_game: list[main_module.Game] = []
-    real_run_frame = main_module.run_frame
+    real_run_frame = main_module.run_frame_fixed
 
-    def _spy_run_frame(game: main_module.Game, dt: float) -> None:
-        real_run_frame(game, dt)
+    def _spy_run_frame(game: main_module.Game, elapsed: float) -> None:
+        real_run_frame(game, elapsed)  # W13 主循环入口（run_frame_fixed——spy 换锚）
         frame_count[0] += 1
         session_game.append(game)
         if frame_count[0] > 30000:  # 防呆：确定性战局异常不收敛 → QUIT 收口（断言失败留证）
@@ -312,7 +314,7 @@ def _run_pak_session_briefing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
             settle_posted[0] = True
             pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RETURN))  # 结算继续
 
-    monkeypatch.setattr(main_module, "run_frame", _spy_run_frame)
+    monkeypatch.setattr(main_module, "run_frame_fixed", _spy_run_frame)
     exit_code = main_module._run_mission_pak_session(args, screen, None, _FastClock())
     assert exit_code == 0
     assert settle_posted[0], "战局未收敛（玩家推进后 SequenceRng 恒命中应全歼待机敌）"
