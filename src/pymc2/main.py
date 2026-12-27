@@ -1746,6 +1746,7 @@ def _run_mission_pak_session(
         print("[PyMC2] 战局无敌方单位：沙盒试玩（QUIT 退出）")
     player_ai = AiCommander(Faction.PLAYER) if args.demo else None
     enemy_ai = AiCommander(Faction.ENEMY, defensive=True)  # R7 官方触发器待机语义
+    enemy_ai.squad_map = dict(result.squad_map)  # R12-B ABL 分波组号（fit SquadNum 直源）
     mode_label = "AI Demo" if args.demo else "Interactive"
     pygame.display.set_caption(f"PyMC2 - Mission Pak ({args.mission_pak.stem}) [{mode_label}]")
     game = create_game(
@@ -2422,6 +2423,9 @@ def main(argv: Sequence[str] = ()) -> int:
                 ):
                     return False
                 battle = chain.start_mission(state)
+                enemy_ai.squad_map = {
+                    spec.unit_id: spec.squad for spec in mission.enemies if spec.squad
+                }  # R12-B ABL 分波组号（fit `ul SquadNum` 直源——整组接触激活）
                 # 2.23 道路加速：默认地图道路十字（row10/col25）由组合根注入（判定规则
                 # 统一 terrain_rules.is_road_tile；直构战局/测试缺省 None 零改动）。
                 battle.road_tiles = default_road_tiles()

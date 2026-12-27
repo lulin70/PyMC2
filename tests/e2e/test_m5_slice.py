@@ -77,11 +77,11 @@ def test_m5_campaign_refit_carryover_slice(screen: pygame.Surface) -> None:
     refit = RefitService()
     saved: list[Path] = []
 
-    # --- 任务 1 开局：名册 2 台 vs 敌 1 台（AI 指挥官自动反击）---
+    # --- 任务 1 开局：名册 3 台 vs 敌 1 台（AI 指挥官自动反击）---
     battle1 = chain.start_mission(state, rng=random.Random(UAT_SEED))
     game = main_module.create_game(screen, service=battle1, commander=AiCommander(Faction.ENEMY))
     main_module.run_frame(game, 1 / 60)
-    assert sorted(battle1.mechs) == ["ex-01", "px-01", "px-02"]
+    assert sorted(battle1.mechs) == ["ex-01", "px-01", "px-02", "px-03"]  # R12-A 官方起始名册 3 台
     saved.append(save_screenshot(game.screen, "01_mission1_start.png"))
 
     # --- 玩家经 dispatcher 指令交战 → 敌全灭（真战斗、固定 seed）---

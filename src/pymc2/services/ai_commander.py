@@ -92,7 +92,11 @@ class AiCommander:
         self.tick_count = 0
         self.current_goal: Goal | None = None
         self.defensive = defensive  # R7：防御待机（敌方指挥官注入 True）
-        self._activated: set[str] = set()  # 已接触激活单位（latch——激活后不回退）
+        self._activated: set[str] = set()  # 已接触激活组键（latch——激活后不回退）
+        # R12-B 官方 ABL 分波直源（mc2_01.fit `ul SquadNum` + patrol1/2/3 触发器
+        # 分组语义）：unit_id → 组号（0/缺项 = 单机独立激活）。同组任一单位接触
+        # → 整组激活（组键共享 latch）；跨组独立。会话层在建局后注入。
+        self.squad_map: dict[str, int] = {}
 
     # ------------------------------------------------------------------ 决策循环
 
@@ -122,19 +126,30 @@ class AiCommander:
         return orders
 
     def _is_activated(self, mech: Unit, battle: BattleService) -> bool:
-        """R7 接触激活（latch）：defensive 关闭恒 True；已激活恒 True；否则任一
-        敌方单位进入接触半径（max(300px, 武器射程)——mc2_01_Pat1.abl
-        setTargetPriority CONTACT_CRITERIA 半径区间上限 + 射程下限）→ 激活。"""
-        if not self.defensive or mech.id in self._activated:
+        """R7/R12 接触激活（组级 latch）：defensive 关闭恒 True；已激活恒 True；
+        否则任一敌方单位进入接触半径（max(300px, 武器射程)——mc2_01_Pat1.abl
+        setTargetPriority CONTACT_CRITERIA 半径区间上限 + 射程下限）→ 激活。
+
+        R12-B 组键语义：squad_map 登记的单位以组号作 latch 键（同组任一接触 →
+        整组激活——官方 patrol 触发器分波口径）；未编组单机独立（R7 存量口径）。"""
+        if not self.defensive:
+            return True
+        key = self._group_key(mech)
+        if key in self._activated:
             return True
         contact = CONTACT_RADIUS_PX
         if mech.weapon is not None:
             contact = max(contact, mech.weapon.range_px)
         for enemy in self._alive_enemies(battle):
             if math.hypot(enemy.x - mech.x, enemy.y - mech.y) <= contact:
-                self._activated.add(mech.id)
+                self._activated.add(key)
                 return True
         return False
+
+    def _group_key(self, mech: Unit) -> str:
+        """R12-B 激活组键：squad_map 登记组号 → ``squad:N``；未编组 → 单机键。"""
+        squad = self.squad_map.get(mech.id)
+        return f"squad:{squad}" if squad else f"unit:{mech.id}"
 
     # ------------------------------------------------------------------ goal 评估
 

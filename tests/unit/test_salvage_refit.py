@@ -112,18 +112,18 @@ class TestHire:
         state.requisition_points = 100  # hire 测试独立于起始 RP（40 > 起始 30）
         hired = RefitService().hire(state)
         assert hired is not None
-        assert hired.id == "px-03"
+        assert hired.id == "px-04"  # R12-A 起始名册 3 台 → 编号从 04 起
         assert hired.pilot is not None
-        assert hired.pilot.name == "recruit-px-03"
+        assert hired.pilot.name == "recruit-px-04"
         assert hired.hull == hired.max_hull
-        assert [m.id for m in state.roster] == ["px-01", "px-02", "px-03"]
+        assert [m.id for m in state.roster] == ["px-01", "px-02", "px-03", "px-04"]
         assert state.requisition_points == 100 - HIRE_COST_RP
 
     def test_hire_rejected_when_rp_insufficient(self) -> None:
         state = start_campaign()
         state.requisition_points = HIRE_COST_RP - 1
         assert RefitService().hire(state) is None
-        assert len(state.roster) == 2
+        assert len(state.roster) == 3  # R12-A 官方起始名册 3 台
         assert state.requisition_points == HIRE_COST_RP - 1
 
     def test_hire_id_increments_from_existing_roster(self) -> None:
@@ -171,7 +171,7 @@ class TestInventoryConsumption:
         roster = state.roster[0]
         assert RefitService().install_item(state, "px-01", "mlaser") is True
         assert state.inventory == []  # 同件存在则扣一件
-        assert len(roster.weapons) == 2 and roster.weapon.name == "ppc"  # 主武器不变，加装副武器
+        assert len(roster.weapons) == 2 and roster.weapon.name == "llaser"  # R12-A 主武器不变，加装副武器
         assert roster.weapons[1].name == "mlaser" and roster.weapons[1].damage == 15  # 目录规格
         restored = mech_from_dict(mech_to_dict(roster))  # D8：加装件随名册快照跨任务携带
         assert len(restored.weapons) == 2
@@ -191,15 +191,15 @@ class TestInventoryConsumption:
         state = start_campaign()
         state.inventory = ["ppc"]
         refit = RefitService()
-        assert refit.install_item(state, "px-01", "ppc") is True  # 同名副武器（主武器 ppc 保留）
+        assert refit.install_item(state, "px-01", "ppc") is True  # 同名副武器（主武器 llaser 保留）
         assert refit.remove_item(state, "px-01", "ppc") is True
         assert state.inventory == ["ppc"]  # 卸下回库存
-        assert len(state.roster[0].weapons) == 1 and state.roster[0].weapon.name == "ppc"  # 主武器保留
+        assert len(state.roster[0].weapons) == 1 and state.roster[0].weapon.name == "llaser"  # 主武器保留
 
     def test_remove_primary_only_mount_refused(self) -> None:
         """主武器不参与卸下（出生配置口径）：仅主武器挂载该名时拒绝。"""
         state = start_campaign()
-        assert RefitService().remove_item(state, "px-01", "ppc") is False
+        assert RefitService().remove_item(state, "px-01", "llaser") is False
         assert state.inventory == [] and len(state.roster[0].weapons) == 1
 
     def test_remove_rejected_when_not_mounted_or_unknown(self) -> None:

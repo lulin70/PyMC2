@@ -157,7 +157,7 @@ class TestCampaignStateSerialization:
         assert restored.campaign_id == "uat"
         assert restored.mission_index == 1
         assert restored.requisition_points == 55
-        assert [m.id for m in restored.roster] == ["px-01", "px-02"]
+        assert [m.id for m in restored.roster] == ["px-01", "px-02", "px-03"]  # R12-A 官方起始名册 3 台
         assert restored.roster[0].hull == state.roster[0].hull
         assert restored.roster[0].pilot is not None
         assert restored.roster[0].pilot.kills == 1
@@ -165,6 +165,6 @@ class TestCampaignStateSerialization:
     def test_start_campaign_initial_loadout(self) -> None:
         state = start_campaign()
         assert state.requisition_points == 30
-        assert [m.id for m in state.roster] == ["px-01", "px-02"]
+        assert [m.id for m in state.roster] == ["px-01", "px-02", "px-03"]  # R12-A 官方起始名册 3 台
         assert all(m.pilot is not None for m in state.roster)
         assert state.mission_index == 0

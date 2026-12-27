@@ -79,7 +79,7 @@ from pymc2.presentation.tactical_hud import (
     world_to_minimap,
 )
 from pymc2.services.battle_service import BattleService, create_m2_battle, create_m3_battle
-from pymc2.services.campaign_state import C_BILLS, PLAYER_PPC, CampaignState, make_roster_mech, start_campaign
+from pymc2.services.campaign_state import C_BILLS, CampaignState, start_campaign
 from pymc2.services.loot_service import LOOT_DROP_CHANCE, LootService, collect_loot
 from pymc2.services.mission_chain import MISSION_CHAIN, MissionChain
 from pymc2.services.save_service import SaveService
@@ -226,10 +226,10 @@ def run_until(
 def _session_battle(rng: object) -> tuple[BattleService, CampaignState]:
     """组合根战役会话战局（main.main 先例）：三名册机甲 + 首关敌方编制。
 
-    名册 3 台（px-01/02/03）满足散开下限（SPREAD_MIN_UNITS=3）；道路十字
-    default_road_tiles() 注入（2.23 组合根口径）；全员 HOLD（交互串测静默）。"""
+    名册 3 台（R12-A 官方起始编制 px-01/02/03）满足散开下限
+    （SPREAD_MIN_UNITS=3）；道路十字 default_road_tiles() 注入（2.23 组合根
+    口径）；全员 HOLD（交互串测静默）。"""
     state = start_campaign()
-    state.roster.append(make_roster_mech("px-03", PLAYER_PPC, "player-third"))
     battle = MissionChain().start_mission(state, rng=rng)  # type: ignore[arg-type]
     battle.road_tiles = default_road_tiles()
     for mech in battle.mechs.values():
@@ -788,7 +788,7 @@ def test_e4_cbills_surfaces_and_mission_chain_three() -> None:
         assert settled.victory is True and settled.mission_id == mission.mission_id
         assert state.mission_index == index + 1  # 指针串行推进
     assert not chain.has_next(state)
-    assert len(state.roster) == 2  # 幸存者携带回写
+    assert len(state.roster) == 3  # R12-A 官方起始名册 3 台（幸存者携带回写）
 
 
 # ---------------------------------------------------------------- E5 全特性存读回归

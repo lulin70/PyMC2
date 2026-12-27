@@ -95,9 +95,10 @@ CACHE_ASSETS_SUBPATH = Path(".pymc2") / "mc2-assets"
 # 项目机甲模板 → MC2 精灵名（小写 stem，可调）：渲染层以 mech.id 作为 chassis_kind 查询。
 # 未登记的 id 先剥尾部编号回退模板前缀（px-03 → px），仍无命中则按原样进匹配链。
 CHASSIS_SPRITE_NAMES: dict[str, str] = {
-    "px-01": "madcat",
-    "px-02": "thor",
-    "px": "madcat",  # M5 hire 产出的 px-03+ 统一回退 MadCat
+    "px-01": "werewolf",  # R12-A 官方 mc2_01 玩家 lance（Werewolf.ase 在册）
+    "px-02": "bushwacker",  # Bushwacker.ase 在册
+    "px-03": "bushwacker",
+    "px": "madcat",  # M5 hire 产出的 px-04+ 统一回退 MadCat
     "ex": "urbanmech",
 }
 
@@ -231,6 +232,7 @@ _BUTTON_PREFIX = "Button"  # H1 命令按钮段（官方 Button0..N——UNormal
 _BOLT_FIT_BY_WEAPON: dict[str, str] = {
     "ac": "ac10",
     "autocannon": "ac10",
+    "ac10": "ac10",  # R12-A：px-03 直接以 ac10 为武器 id（W4 几何链直通）
     "gauss": "gauss",
     "lrm": "lrm",
     "srm": "srm",

@@ -35,9 +35,9 @@ class TestMissionChainWalkthrough:
         chain = MissionChain()
         refit = RefitService()
 
-        # --- 任务 1：开局（roster 2 台参战 vs 1 台敌）---
+        # --- 任务 1：开局（roster 3 台参战 vs 1 台敌——R12-A 官方编制）---
         battle1 = chain.start_mission(state)
-        assert sorted(battle1.mechs) == ["ex-01", "px-01", "px-02"]
+        assert sorted(battle1.mechs) == ["ex-01", "px-01", "px-02", "px-03"]
         assert chain.current_def(state).mission_id == "m1_river_crossing"
         px01 = battle1.get("px-01")
         assert px01 is not None and px01.pilot is not None
@@ -60,7 +60,7 @@ class TestMissionChainWalkthrough:
         assert state.mission_index == 1
         rp_after_m1 = state.requisition_points
         assert rp_after_m1 == 30 + 25 + result1.rp_salvage
-        assert result1.survivor_ids == ["px-01", "px-02"]
+        assert result1.survivor_ids == ["px-01", "px-02", "px-03"]
         # 携带回写：受损状态与 pilot 成长已进名册
         carried_px01 = state.roster[0]
         assert carried_px01.hull == px01.hull == carried_px01.max_hull - 30.0
@@ -72,13 +72,13 @@ class TestMissionChainWalkthrough:
         assert refit.repair(state, "px-01") is True
         assert state.roster[0].hull == state.roster[0].max_hull
         hired = refit.hire(state)
-        assert hired is not None and hired.id == "px-03"
+        assert hired is not None and hired.id == "px-04"  # R12-A 起始名册 3 台 → hire 从 04 起
         assert state.requisition_points == rp_after_m1 - repair_cost - HIRE_COST_RP
-        assert [m.id for m in state.roster] == ["px-01", "px-02", "px-03"]
+        assert [m.id for m in state.roster] == ["px-01", "px-02", "px-03", "px-04"]
 
         # --- 任务 2 开局：pilot rank / 装甲状态 / 新机甲三项携带 ---
         battle2 = chain.start_mission(state)
-        assert sorted(battle2.mechs) == ["ex-01", "ex-02", "px-01", "px-02", "px-03"]
+        assert sorted(battle2.mechs) == ["ex-01", "ex-02", "px-01", "px-02", "px-03", "px-04"]
         assert chain.current_def(state).mission_id == "m2_ridge_ambush"
         b2_px01 = battle2.get("px-01")
         assert b2_px01 is not None
@@ -170,8 +170,8 @@ class TestDefeatPath:
         px02.take_damage(px02.max_hull)
         result = chain.complete_mission(state, battle)  # 无胜利无全灭 → 战败结算
         assert result.victory is False
-        assert result.survivor_ids == ["px-01"]
-        assert [m.id for m in state.roster] == ["px-01"]
+        assert result.survivor_ids == ["px-01", "px-03"]  # px-02 全损，px-03 存活
+        assert [m.id for m in state.roster] == ["px-01", "px-03"]
         assert state.mission_index == 0
 
 

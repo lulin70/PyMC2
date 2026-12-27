@@ -57,7 +57,7 @@ def make_static_only_pack(tmp_path: Path) -> MC2AssetPack:
 
 
 def make_mech(*, moving: bool) -> Mech:
-    mech = Mech("px-01", Faction.PLAYER, 300.0, 300.0, weapon=Weapon("ppc", 25, 420.0, 2.0))
+    mech = Mech("px-04", Faction.PLAYER, 300.0, 300.0, weapon=Weapon("ppc", 25, 420.0, 2.0))
     if moving:
         mech.move_to(500.0, 400.0)
     return mech
@@ -84,7 +84,7 @@ class TestWalkRenderMatrix:
         service = self.make_service(make_mech(moving=True))
         renderer = Renderer(screen, asset_pack=make_walk_pack(tmp_path), projection="isometric")
         renderer.render(service, 0.0, 0.0)
-        mech = service.mechs["px-01"]
+        mech = service.mechs["px-04"]
         phase_a = renderer._unit_sprite(mech)
         assert phase_a is not None
         # fixture 采样组 [0,0,1,1,1,2,2,3]：相位 0=组 0，相位 2=组 1（可辨帧对）
@@ -115,10 +115,10 @@ class TestWalkRenderMatrix:
         service = self.make_service(make_mech(moving=True))
         renderer = Renderer(screen, asset_pack=make_walk_pack(tmp_path))  # 缺省 top
         renderer.render(service, 0.0, 0.0)
-        sprite = renderer._unit_sprite(service.mechs["px-01"])
+        sprite = renderer._unit_sprite(service.mechs["px-04"])
         assert sprite is not None
         static_only = make_static_only_pack(tmp_path)
-        heading = static_only.scaled_mech_heading_sprite("px-01", service.mechs["px-01"].heading, sprite.get_width())
+        heading = static_only.scaled_mech_heading_sprite("px-04", service.mechs["px-04"].heading, sprite.get_width())
         assert heading is not None
         # walk 帧来自动画 bake（相位变换后与静态朝向帧不同）
         assert pygame.image.tobytes(sprite, "RGBA") != pygame.image.tobytes(heading, "RGBA")
@@ -146,7 +146,7 @@ class TestWalkShadowAndFallback:
         service = BattleService()
         service.add_mech(make_mech(moving=True))
         renderer = Renderer(screen, asset_pack=make_walk_pack(tmp_path))
-        mech = service.mechs["px-01"]
+        mech = service.mechs["px-04"]
         heights = set()
         for phase in range(WALK_PHASE_COUNT):
             monkeypatch.setattr(renderer, "_walk_phase", lambda phase=phase: phase)
@@ -162,10 +162,10 @@ class TestWalkShadowAndFallback:
         service.add_mech(make_mech(moving=True))
         renderer = Renderer(screen, asset_pack=make_static_only_pack(tmp_path))
         renderer.render(service, 0.0, 0.0)
-        mech = service.mechs["px-01"]
+        mech = service.mechs["px-04"]
         sprite = renderer._unit_sprite(mech)
         heading = make_static_only_pack(tmp_path).scaled_mech_heading_sprite(
-            "px-01", mech.heading, sprite.get_width() if sprite else 32
+            "px-04", mech.heading, sprite.get_width() if sprite else 32
         )
         assert sprite is not None and heading is not None
         assert pygame.image.tobytes(sprite, "RGBA") == pygame.image.tobytes(heading, "RGBA")

@@ -392,7 +392,7 @@ class TestPilotPanelIntegration:
         # 战斗副本态换绑（mission_chain 快照参战 → 独立 Pilot 对象，独立于名册）
         battle = _mission_chain().start_mission(campaign)
         player_mechs = [m for m in battle.mechs.values() if m.faction is Faction.PLAYER]
-        assert len(player_mechs) == 2
+        assert len(player_mechs) == 3  # R12-A 官方起始名册 3 台
         target, other = player_mechs[0], player_mechs[1]
         assert target.pilot is not None and other.pilot is not None  # 快照携带驾驶员（roster 快照语义）
         other_pilot = other.pilot

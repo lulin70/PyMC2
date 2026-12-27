@@ -33,6 +33,12 @@ C_BILLS = "C-Bills"
 # 起始名册武器（口径与 create_m2_battle 双机甲一致）。
 PLAYER_PPC = ("ppc", 25, 420.0, 2.0)
 PLAYER_MLASER = ("mlaser", 15, 380.0, 1.5)
+# R12-A 官方编制直源（mc2_01.fit PlayerPart×3 + compbas.csv 武器表——用户裁决
+# 「战役始终失败」平衡修复）：Werewolf = Large Laser、Bushwacker = PPC/AC10。
+# 数值刻度 = PyMC2 现役（PPC 25 基准 × 官方 dmg 比例 4/7、6/7——compbas 列序
+# name/reload/heat/?/damage；冷却保持现役节奏口径留痕）。
+PLAYER_LLASER = ("llaser", 14, 420.0, 1.8)
+PLAYER_AC10 = ("ac10", 21, 400.0, 2.5)
 
 
 # ------------------------------------------------------------------ 底盘 / 机甲序列化
@@ -350,12 +356,14 @@ def make_roster_mech(mech_id: str, weapon_spec: tuple[str, int, float, float], p
 
 
 def start_campaign(campaign_id: str = CAMPAIGN_ID_DEMO) -> CampaignState:
-    """起始战役：RP 30 + 双机甲名册（px-01 重炮 / px-02 中炮，均带 rookie 驾驶员）。"""
+    """起始战役：RP 30 + 三机甲名册（R12-A 官方 mc2_01 PlayerPart×3 直源——
+    px-01 Werewolf/Large Laser、px-02 Bushwacker/PPC、px-03 Bushwacker/AC10）。"""
     return CampaignState(
         campaign_id=campaign_id,
         requisition_points=STARTING_REQUISITION_POINTS,
         roster=[
-            make_roster_mech("px-01", PLAYER_PPC, "player-gunner"),
-            make_roster_mech("px-02", PLAYER_MLASER, "player-rookie"),
+            make_roster_mech("px-01", PLAYER_LLASER, "player-gunner"),
+            make_roster_mech("px-02", PLAYER_PPC, "player-rookie"),
+            make_roster_mech("px-03", PLAYER_AC10, "player-veteran"),
         ],
     )

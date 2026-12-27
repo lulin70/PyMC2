@@ -20,6 +20,8 @@ from pymc2.domain.entities.mech_chassis import BodyPart, MechChassis
 from pymc2.domain.entities.pilot import Pilot
 from pymc2.services.battle_service import BattleService
 from pymc2.services.campaign_state import (
+    PLAYER_AC10,
+    PLAYER_LLASER,
     PLAYER_MLASER,
     PLAYER_PPC,
     CampaignState,
@@ -43,6 +45,8 @@ PILOT_POOL_MAX_RANK = 2  # 池补充军衔上限（rookie/veteran 档——官�
 _INVENTORY_WEAPON_SPECS: dict[str, tuple[int, float, float]] = {
     PLAYER_PPC[0]: (PLAYER_PPC[1], PLAYER_PPC[2], PLAYER_PPC[3]),
     PLAYER_MLASER[0]: (PLAYER_MLASER[1], PLAYER_MLASER[2], PLAYER_MLASER[3]),
+    PLAYER_LLASER[0]: (PLAYER_LLASER[1], PLAYER_LLASER[2], PLAYER_LLASER[3]),
+    PLAYER_AC10[0]: (PLAYER_AC10[1], PLAYER_AC10[2], PLAYER_AC10[3]),
 }
 _FALLBACK_WEAPON_SPEC = (10, 400.0, 2.0)
 

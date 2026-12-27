@@ -124,13 +124,13 @@ class TestW5DodRecheck:
 
     def test_u25_walk_phase_bake_bucket_sync(self, walk_pack: MC2AssetPack) -> None:
         """相位烘焙桶数同步：walk 相位组 × 16 桶帧全量；16 桶选帧全命中可辨。"""
-        assert walk_pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is not None  # lazy bake 暖机
+        assert walk_pack.scaled_mech_walk_sprite("px-04", 0, 0, 32) is not None  # lazy bake 暖机（px→madcat 回退）
         phases = walk_pack._ase_walk_phases["madcatwalk"]
         assert phases is not None
         assert len(phases) == 8  # WALK_PHASE_COUNT（stem 缓存口径不变）
         assert all(len(frames) == HEADING_STEPS for frames in phases)  # 桶数同步 16
         seen = {
-            pygame.image.tobytes(walk_pack.scaled_mech_walk_sprite("px-01", heading, 0, 32), "RGBA")
+            pygame.image.tobytes(walk_pack.scaled_mech_walk_sprite("px-04", heading, 0, 32), "RGBA")
             for heading in range(HEADING_STEPS)
         }
         assert None not in seen and len(seen) >= 4  # 16 桶全命中（fixture 4 可辨相位组）
@@ -206,7 +206,7 @@ class TestFallDualPath:
     @staticmethod
     def _fall_render(screen: pygame.Surface, pack: MC2AssetPack | None, progress: float) -> pygame.Surface:
         service = BattleService()
-        mech = Mech("px-01", Faction.PLAYER, 300.0, 300.0, weapon=Weapon("ppc", 25, 420.0, 2.0))
+        mech = Mech("px-04", Faction.PLAYER, 300.0, 300.0, weapon=Weapon("ppc", 25, 420.0, 2.0))
         mech.take_damage(10_000)
         mech.begin_fall()
         mech.fall_elapsed_s = FALL_DURATION_S * progress  # 直接注入进度（不收口）

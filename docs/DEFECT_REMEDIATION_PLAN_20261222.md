@@ -570,6 +570,32 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     （真机基准不入 CI 裁决）+ Mac 实测走查清单 12 项（发布签字项）+
     遗留六项如实留痕 + 发布裁决（当前 main 形态）。
   - 门禁：ruff format/check 过、mypy 91 文件 0 error、全量回归（见 CI）。
+* 2026-12-27 波 R12（平衡修复——用户 Mac 实测「战役始终失败」根因考证 + 裁决 C 双修）：
+  - S1 直源考证：①编制差——官方 mc2_01.fit `b PlayerPart = TRUE` ×3
+    （Part1=Werewolf、Part2/3=Bushwacker，st ObjectProfile="PM207300"）vs
+    PyMC2 start_campaign 2 台（火力/吸伤 -33%）；敌方 26 台（`c TeamID = 1`）
+    ABL patrol1/2/3 分组分波激活 vs PyMC2 R7 逐单位接触激活；fit 每单位
+    `ul SquadNum`（:116=2/:149=4/:182=5/:230=8…）未透传。②武器直源——
+    compbas.csv（`EnergyWeapon PPC 3 6.67 10.00 6.00 7.00` 列序实证）。
+  - 排除项：时钟频率（W13 固定 1/60 与真实时间线性对齐，模拟内容不变）、
+    命中/热量表（W2 oracle 钉）——平衡无偏差；根因 = 编制 + 分波激活缺失。
+  - R12-A 实现：start_campaign 三机甲名册（px-01 Werewolf=llaser 14/420/1.8、
+    px-02 Bushwacker=ppc 25/420/2.0、px-03 Bushwacker=ac10 21/400/2.5——
+    PPC 25 基准 × 官方 dmg 比例，冷却保持现役节奏口径留痕）；
+    CHASSIS_SPRITE_NAMES 官方映射（werewolf/bushwacker，hire px-04+ 回退
+    madcat）；refit_service 武器目录 + ac10 弹种键（BALLISTIC 链直通）。
+  - R12-B 实现：`ul SquadNum` 全链透传（mission_fit.MissionPart.squad /
+    mission_pak.FitPart.squad_num → mission_chain.EnemyUnitSpec.squad →
+    main 会话注入 AiCommander.squad_map）；组级共享 latch（同 SquadNum 组内
+    任一接触 → 整组激活，跨组独立；未编组单机独立 = R7 存量口径）——
+    官方 ABL patrol 区域触发器分组语义近似。
+  - 钉测：test_r12_balance 14 例（名册 3 台/武器数值/CHASSIS 映射/SquadNum
+    双解析器透传/组级 latch/跨组独立/空表 R7 等价）；波及钉测重推 13 文件
+    （映射换官方机 + 名册 2→3 + hire 编号后移 + px-01 主武器口径）；
+    e2e 重推：phase4 确定性时间线按三名册新编排（px-02 ppc 接管推进位、
+    px-03 原地火力自由承接敌唯一命中、px-01 西撤）逐值重钉。
+  - 门禁：ruff check/format 过、mypy 91 文件 0 error、全量回归（unit 1767 +
+    e2e 见 CI）。
 
 
 

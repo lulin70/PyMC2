@@ -158,6 +158,7 @@ class FitPart:
     rotation_deg: float
     player: bool
     active: bool
+    squad_num: int = 0  # R12-B `ul SquadNum` 直源——ABL 分波组号（0=未编组）
 
 
 @dataclass(frozen=True)
@@ -302,6 +303,7 @@ def load_mission_fit(path: Path) -> tuple[FitPart, ...]:
                 rotation_deg=_as_float(values.get("rotation"), 0.0),
                 player=_as_bool(values.get("playerpart")),
                 active=_as_bool(values.get("active")) and _as_bool(values.get("exists")),
+                squad_num=_as_int(values.get("squadnum"), 0),
             )
         )
     parts.sort(key=lambda part: part.part_index)

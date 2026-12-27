@@ -1,6 +1,6 @@
 """W5 行走动画 e2e：fixture 资产包（合成 TestMechWalk.ase）跑真实战局切片（E1-E3）。
 
-端到端管线（真 MC2 资产零入库）：create_game 接线（madcat → MadcatWalk.ase 行走帧）
+端到端管线（真 MC2 资产零入库）：create_game 接线（R12-A 官方映射 werewolf → WerewolfWalk.ase 行走帧）
 → 移动中相位帧序列可辨（≥4 帧，dummy 无头下相位时钟以 monkeypatch 确定性驱动——
 wall-clock 相位在无头快放下的时序不可断言，真实时间驱动语义由 FR-2.4 纯函数单测覆盖）
 → 到达后静止帧恒等（回归钉）→ top/isometric 双模式 → 40 单位同屏 30 FPS 基线。
@@ -51,11 +51,11 @@ class SequenceRng:
 
 
 def make_walk_pack(tmp_path: Path) -> MC2AssetPack:
-    """行走帧 fixture pack：MadcatWalk.ase（动画）+ MadCat.ase（静态帧）+ 紫纹理。"""
+    """行走帧 fixture pack：WerewolfWalk.ase（动画）+ Werewolf.ase（静态帧）+ 紫纹理。"""
     root = tmp_path / "walk"
-    write_walk_ase(root / "Data" / "TGL" / "MadcatWalk.ase")
-    write_arrow_ase(root / "Data" / "TGL" / "MadCat.ase")
-    write_arrow_texture(root / "Data" / "TGL" / "128" / "MadcatRGB.tga")
+    write_walk_ase(root / "Data" / "TGL" / "WerewolfWalk.ase")
+    write_arrow_ase(root / "Data" / "TGL" / "Werewolf.ase")
+    write_arrow_texture(root / "Data" / "TGL" / "128" / "WerewolfRGB.tga")
     pack = MC2AssetPack.load(root)
     assert pack is not None
     return pack
@@ -139,8 +139,8 @@ def test_e2_top_mode_moving_vs_static(tmp_path: Path, monkeypatch: pytest.Monkey
         sprite = game.renderer._unit_sprite(px)
         assert sprite is not None
         ref_root = tmp_path / "w5-ref"  # 参考包：同 fixture 静态帧（仅字节对照）
-        write_arrow_ase(ref_root / "Data" / "TGL" / "MadCat.ase")
-        write_arrow_texture(ref_root / "Data" / "TGL" / "128" / "MadcatRGB.tga")
+        write_arrow_ase(ref_root / "Data" / "TGL" / "Werewolf.ase")
+        write_arrow_texture(ref_root / "Data" / "TGL" / "128" / "WerewolfRGB.tga")
         ref_pack = MC2AssetPack.load(ref_root)
         assert ref_pack is not None
         heading = ref_pack.scaled_mech_heading_sprite("px-01", px.heading, sprite.get_width())

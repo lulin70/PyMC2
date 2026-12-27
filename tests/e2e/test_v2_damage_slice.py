@@ -1,11 +1,11 @@
 """Wave V2 受损变体 e2e：带 fixture 资产包跑真实战局，验证 HP 阈值切换受损精灵。
 
 程序化 fixture（PIL 现场生成，真资产零入库）验证端到端管线：create_game 接线
-（madcat 基名 + MadCatDam 受损变体）→ run_frame 真实渲染 → 开局满血像素=基名色 →
-hull_ratio 压到阈值下（服务级 take_damage 确定性诱导，渲染链路全真实）→ 像素切
-受损变体色且机甲仍存活 → 自动交战照常击毁敌机甲（战斗链路与 M2 语义一致）。
-无变体/无资产包回退由集成测试覆盖；真实资产观感由用户真机确认。
-截图存 docs/assets/uat_v2/。
+（R12-A 官方映射 werewolf 基名 + WerewolfDam 受损变体）→ run_frame 真实渲染 →
+开局满血像素=基名色 → hull_ratio 压到阈值下（服务级 take_damage 确定性诱导，
+渲染链路全真实）→ 像素切受损变体色且机甲仍存活 → 自动交战照常击毁敌机甲
+（战斗链路与 M2 语义一致）。无变体/无资产包回退由集成测试覆盖；真实资产观感
+由用户真机确认。截图存 docs/assets/uat_v2/。
 """
 
 from __future__ import annotations
@@ -27,8 +27,8 @@ from pymc2.services.battle_service import BattleService, create_m2_battle
 SCREENSHOT_DIR = Path(__file__).resolve().parents[2] / "docs" / "assets" / "uat_v2"
 SCREEN_SIZE = (WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX)
 # fixture 色板（单色精灵让像素断言无需推算缩放差值）
-MADCAT_COLOR = (200, 40, 40, 255)
-MADCAT_DAM_COLOR = (120, 40, 30, 255)
+WEREWOLF_COLOR = (200, 40, 40, 255)
+WEREWOLF_DAM_COLOR = (120, 40, 30, 255)
 WRECK_COLOR = (60, 60, 66)  # 与 renderer._WRECK_COLOR 一致（私有常量不 import）
 # px-01 出生 tile (6,10) 中心 (208,336)；精灵 32px 覆盖 (192,320)-(224,352)。
 # 断言点取中线下方 8px：避开水平弹道（双方机甲同排，弹丸沿 y≈336 飞行）。
@@ -50,12 +50,12 @@ class StaticRng:
 
 
 def make_damage_pack(tmp_path: Path) -> MC2AssetPack:
-    """受损变体 fixture pack：madcat 基名 + MadCatDam 变体（32x32 = 格子尺寸）。"""
+    """受损变体 fixture pack：werewolf 基名 + WerewolfDam 变体（32x32 = 格子尺寸）。"""
     root = tmp_path / "damage"
     tgl = root / "Data" / "TGL" / "128"
     tgl.mkdir(parents=True)
-    Image.new("RGBA", (32, 32), MADCAT_COLOR).save(tgl / "MadCat.tga")
-    Image.new("RGBA", (32, 32), MADCAT_DAM_COLOR).save(tgl / "MadCatDam.tga")
+    Image.new("RGBA", (32, 32), WEREWOLF_COLOR).save(tgl / "Werewolf.tga")
+    Image.new("RGBA", (32, 32), WEREWOLF_DAM_COLOR).save(tgl / "WerewolfDam.tga")
     pack = MC2AssetPack.load(root)
     assert pack is not None
     return pack
@@ -94,7 +94,7 @@ def test_damaged_variant_switch_in_battle(game: main_module.Game) -> None:
     # --- 步骤 0：开局帧——满血机甲用基名精灵，自动交战同帧生效 ---
     main_module.run_frame(game, 1 / 60)
     assert px.alive and px.hull_ratio > MECH_DAMAGED_HULL_RATIO
-    assert game.screen.get_at(PX01_PIXEL)[:3] == MADCAT_COLOR[:3]
+    assert game.screen.get_at(PX01_PIXEL)[:3] == WEREWOLF_COLOR[:3]
     assert px.attack_target_id == "ex-01"  # 精灵切换不影响自动交战链路
     saved.append(save_screenshot(game.screen, "01_full_hull_base_sprite.png"))
 
@@ -102,7 +102,7 @@ def test_damaged_variant_switch_in_battle(game: main_module.Game) -> None:
     px.take_damage((1 - DAMAGE_TARGET_RATIO) * px.max_hull)
     assert px.alive and px.hull_ratio <= MECH_DAMAGED_HULL_RATIO
     main_module.run_frame(game, 1 / 60)
-    assert game.screen.get_at(PX01_PIXEL)[:3] == MADCAT_DAM_COLOR[:3]
+    assert game.screen.get_at(PX01_PIXEL)[:3] == WEREWOLF_DAM_COLOR[:3]
     saved.append(save_screenshot(game.screen, "02_damaged_variant_sprite.png"))
 
     # --- 步骤 2：自动交战照常击毁敌机甲（受损渲染不拦截战斗链路）---

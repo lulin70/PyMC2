@@ -24,7 +24,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pymc2.domain.elevation import ELEVATION_MAX, MutableElevationGrid
@@ -67,6 +67,7 @@ class MissionPakBattle:
     elevation_min: float  # 裁剪窗原始高程范围（米，量化输入）
     elevation_max: float
     crop_origin: tuple[int, int]  # 裁剪窗左上 MC2 tile (row, col)
+    squad_map: dict[str, int] = field(default_factory=dict)  # R12-B unit_id → SquadNum（0=未编组）
 
 
 def build_battle_from_mission_pak(
@@ -86,6 +87,7 @@ def build_battle_from_mission_pak(
     # --- 第一段：收集候选（unit + MC2 tile + 战报标签），窗口在此之后定死 ---
     candidates: list[tuple[Unit, tuple[int, int], str]] = []
     notices: list[str] = []  # 未入局原因（inactive/不支持类号），战报留痕
+    squad_map: dict[str, int] = {}  # R12-B：unit_id → SquadNum（分波激活数据源）
     for part in parts:
         if not part.active:
             notices.append(f"part{part.part_index}: inactive")
@@ -97,6 +99,8 @@ def build_battle_from_mission_pak(
                 f"part{part.part_index}: unsupported object class {definition.object_class if definition else '?'}"
             )
             continue
+        if part.squad_num:
+            squad_map[unit.id] = part.squad_num
         candidates.append((unit, mission.terrain.world_to_tile(part.x, part.y), f"part{part.part_index}"))
     if types is not None:  # 类型表缺失降级：静态物全跳过（§6.9）
         for index, placement in enumerate(mission.objects):
@@ -164,6 +168,7 @@ def build_battle_from_mission_pak(
         elevation_min=min_elevation,
         elevation_max=max_elevation,
         crop_origin=window,
+        squad_map=squad_map,
     )
 
 

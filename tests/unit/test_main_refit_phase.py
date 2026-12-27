@@ -55,9 +55,9 @@ class TestRunRefitPhase:
         out = capsys.readouterr().out
         assert "== 整备 ==" in out
         assert "修复 px-01（-15 C-Bills → 结余 85）" in out  # B4：展示层 C_BILLS 单点
-        assert "新购 px-03（-40 C-Bills → 结余 45）" in out
+        assert "新购 px-04（-40 C-Bills → 结余 45）" in out  # R12-A 起始名册 3 台 → hire 从 04 起
         assert state.roster[0].hull == state.roster[0].max_hull
-        assert [m.id for m in state.roster] == ["px-01", "px-02", "px-03"]
+        assert [m.id for m in state.roster] == ["px-01", "px-02", "px-03", "px-04"]
         assert state.requisition_points == 45
 
     def test_refit_phase_skips_full_integrity_mechs(self, capsys: pytest.CaptureFixture[str]) -> None:
@@ -67,4 +67,4 @@ class TestRunRefitPhase:
         out = capsys.readouterr().out
         assert out.strip() == "== 整备 =="
         assert state.requisition_points == 10
-        assert len(state.roster) == 2
+        assert len(state.roster) == 3  # R12-A 官方起始名册 3 台

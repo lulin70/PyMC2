@@ -2,8 +2,8 @@
 
 覆盖：load 优雅降级（root 缺失 / 无 Data / 零命中）、三目录扫描与 256 优先、
 大小写不敏感（stem 与扩展名）、resolve 匹配链（精确 → 包含 → None）、模板映射
-（px-01→madcat / px-02→thor / ex→urbanmech / px 前缀回退）、缩放缓存、
-default_pack_root 三级探测（env → 缓存目录 → None，HOME/env 全程 monkeypatch，
+（R12-A 官方口径：px-01→werewolf / px-02→bushwacker / ex→urbanmech / px 前缀回退）、
+缩放缓存、default_pack_root 三级探测（env → 缓存目录 → None，HOME/env 全程 monkeypatch，
 不读本机真实资产仓库）。
 Wave V1 地形合成：ground/overlay/environment 三类索引、resolve_ground 确定性选张
 （seed 取模、道路序列按帧号排序、Cement 城镇地形不暴露）、地面纹理 alpha 强制
@@ -32,11 +32,13 @@ from pymc2.infrastructure.mc2_assets import (
 
 SIZE_PX = (32, 32)
 MADCAT_COLOR = (200, 40, 40, 255)
-MADCAT_DAM_COLOR = (120, 40, 30, 255)
-MADCAT_X_COLOR = (60, 30, 25, 255)
-THOR_COLOR = (40, 200, 80, 255)
 URBANMECH_COLOR = (60, 90, 220, 255)
 AWESOME_COLOR = (200, 160, 40, 255)
+# R12-A 官方起始名册机甲色板（mc2_01.fit PlayerPart 直源——Werewolf/Bushwacker）
+WEREWOLF_COLOR = (150, 150, 175, 255)
+WEREWOLF_DAM_COLOR = (110, 110, 130, 255)
+WEREWOLF_X_COLOR = (70, 70, 90, 255)
+BUSHWACKER_COLOR = (160, 130, 60, 255)
 # P2 单位谱系 fixture 色板（vehicle→storm / 受损变体 stormdam）
 STORM_COLOR = (90, 110, 130, 255)
 STORM_DAM_COLOR = (60, 70, 85, 255)
@@ -78,7 +80,8 @@ def pack_root(tmp_path: Path) -> Path:
     """mini pack：覆盖 256/128/Art 三目录 + 大写扩展名 + 包含匹配命名。"""
     root = tmp_path / "mc2-shared-source"
     write_tga(root / "Data" / "TGL" / "256" / "MadCat.tga", MADCAT_COLOR)
-    write_tga(root / "Data" / "TGL" / "128" / "THOR.TGA", THOR_COLOR)
+    write_tga(root / "Data" / "TGL" / "256" / "Werewolf.tga", WEREWOLF_COLOR)
+    write_tga(root / "Data" / "TGL" / "128" / "BUSHWACKER.TGA", BUSHWACKER_COLOR)
     write_tga(root / "Data" / "Art" / "MCL_MC_UrbanMech_A.tga", URBANMECH_COLOR)
     write_tga(root / "Data" / "TGL" / "256" / "AWESOME1.tga", AWESOME_COLOR)
     return root
@@ -126,13 +129,13 @@ class TestLoad:
         broken.write_bytes(b"not-a-tga")
         pack = MC2AssetPack.load(pack_root)
         assert pack is not None
-        assert pack.tga_count == 4  # 损坏文件不阻断也不计入
+        assert pack.tga_count == 5  # 损坏文件不阻断也不计入
         assert pack.resolve_mech_sprite("broken") is None
 
     def test_load_indexes_all_dirs_with_stats(self, pack_root: Path) -> None:
         pack = MC2AssetPack.load(pack_root)
         assert pack is not None
-        assert pack.tga_count == 4
+        assert pack.tga_count == 5
         assert pack.root == pack_root
 
     def test_duplicate_stem_prefers_256_dir(self, tmp_path: Path) -> None:
@@ -141,24 +144,33 @@ class TestLoad:
         write_tga(root / "Data" / "TGL" / "128" / "madcat.tga", (9, 9, 9, 255))
         pack = MC2AssetPack.load(root)
         assert pack is not None
-        sprite = pack.resolve_mech_sprite("px-01")
+        sprite = pack.resolve_mech_sprite("px-04")  # hire 编号剥尾回退 px → madcat
         assert sprite is not None
         assert sprite.get_at((16, 16)) == MADCAT_COLOR  # 256 高清版胜出
 
 
 class TestResolveMechSprite:
-    def test_px01_maps_to_madcat_exact_stem(self, pack_root: Path) -> None:
+    def test_px01_maps_to_werewolf_exact_stem(self, pack_root: Path) -> None:
+        """R12-A 官方口径：起始名册 px-01 = Werewolf（mc2_01.fit PlayerPart 直源）。"""
         pack = MC2AssetPack.load(pack_root)
         sprite = pack.resolve_mech_sprite("px-01")
         assert sprite is not None
         assert sprite.get_size() == SIZE_PX
-        assert sprite.get_at((16, 16)) == MADCAT_COLOR
+        assert sprite.get_at((16, 16)) == WEREWOLF_COLOR
 
-    def test_px02_maps_to_thor_via_128_dir(self, pack_root: Path) -> None:
+    def test_px02_maps_to_bushwacker_via_128_dir(self, pack_root: Path) -> None:
+        """R12-A 官方口径：px-02 = Bushwacker（128 目录大写扩展名命中）。"""
         pack = MC2AssetPack.load(pack_root)
         sprite = pack.resolve_mech_sprite("px-02")
         assert sprite is not None
-        assert sprite.get_at((16, 16)) == THOR_COLOR  # .TGA 大写扩展名 + 大写 stem 均命中
+        assert sprite.get_at((16, 16)) == BUSHWACKER_COLOR
+
+    def test_px03_maps_to_bushwacker(self, pack_root: Path) -> None:
+        """R12-A 官方口径：px-03 = Bushwacker（mc2_01.fit Part2/3 同族直源）。"""
+        pack = MC2AssetPack.load(pack_root)
+        sprite = pack.resolve_mech_sprite("px-03")
+        assert sprite is not None
+        assert sprite.get_at((16, 16)) == BUSHWACKER_COLOR
 
     def test_ex_mechs_map_to_urbanmech_via_containment(self, pack_root: Path) -> None:
         pack = MC2AssetPack.load(pack_root)
@@ -168,9 +180,9 @@ class TestResolveMechSprite:
             assert sprite.get_at((16, 16)) == URBANMECH_COLOR  # urbanmech ⊆ mcl_mc_urbanmech_a
 
     def test_px_prefix_fallback_for_hired_mechs(self, pack_root: Path) -> None:
-        """M5 hire 的 px-03+ 剥编号回退 px 模板 → madcat。"""
+        """M5 hire 的 px-04+ 剥编号回退 px 模板 → madcat（起始三台走官方机映射）。"""
         pack = MC2AssetPack.load(pack_root)
-        sprite = pack.resolve_mech_sprite("px-03")
+        sprite = pack.resolve_mech_sprite("px-04")
         assert sprite is not None
         assert sprite.get_at((16, 16)) == MADCAT_COLOR
 
@@ -207,9 +219,9 @@ class TestDamagedMechVariant:
     def damaged_root(self, tmp_path: Path) -> Path:
         """基名 + Dam/X 双变体 mini pack（真资产零入库）。"""
         root = tmp_path / "mc2-damaged"
-        write_tga(root / "Data" / "TGL" / "128" / "MadCat.tga", MADCAT_COLOR)
-        write_tga(root / "Data" / "TGL" / "128" / "MadCatDam.tga", MADCAT_DAM_COLOR)
-        write_tga(root / "Data" / "TGL" / "128" / "MadCatX.tga", MADCAT_X_COLOR)
+        write_tga(root / "Data" / "TGL" / "128" / "Werewolf.tga", WEREWOLF_COLOR)
+        write_tga(root / "Data" / "TGL" / "128" / "WerewolfDam.tga", WEREWOLF_DAM_COLOR)
+        write_tga(root / "Data" / "TGL" / "128" / "WerewolfX.tga", WEREWOLF_X_COLOR)
         return root
 
     def test_base_lookup_unchanged_by_variant_files(self, damaged_root: Path) -> None:
@@ -217,24 +229,24 @@ class TestDamagedMechVariant:
         pack = MC2AssetPack.load(damaged_root)
         sprite = pack.resolve_mech_sprite("px-01")
         assert sprite is not None
-        assert sprite.get_at((16, 16)) == MADCAT_COLOR
+        assert sprite.get_at((16, 16)) == WEREWOLF_COLOR
 
     def test_damaged_hits_dam_stem_first(self, damaged_root: Path) -> None:
-        """damaged=True 先查变体词（dam 优先于 x）：命中 MadCatDam。"""
+        """damaged=True 先查变体词（dam 优先于 x）：命中 WerewolfDam。"""
         pack = MC2AssetPack.load(damaged_root)
         sprite = pack.resolve_mech_sprite("px-01", damaged=True)
         assert sprite is not None
-        assert sprite.get_at((16, 16)) == MADCAT_DAM_COLOR
+        assert sprite.get_at((16, 16)) == WEREWOLF_DAM_COLOR
 
     def test_damaged_hits_x_stem_without_dam_file(self, tmp_path: Path) -> None:
-        """包内只有 X 变体：damaged=True 回退候选第二个变体词命中 MadCatX。"""
+        """包内只有 X 变体：damaged=True 回退候选第二个变体词命中 WerewolfX。"""
         root = tmp_path / "mc2-x-only"
-        write_tga(root / "Data" / "TGL" / "128" / "MadCat.tga", MADCAT_COLOR)
-        write_tga(root / "Data" / "TGL" / "128" / "MadCatX.tga", MADCAT_X_COLOR)
+        write_tga(root / "Data" / "TGL" / "128" / "Werewolf.tga", WEREWOLF_COLOR)
+        write_tga(root / "Data" / "TGL" / "128" / "WerewolfX.tga", WEREWOLF_X_COLOR)
         pack = MC2AssetPack.load(root)
         sprite = pack.resolve_mech_sprite("px-01", damaged=True)
         assert sprite is not None
-        assert sprite.get_at((16, 16)) == MADCAT_X_COLOR
+        assert sprite.get_at((16, 16)) == WEREWOLF_X_COLOR
 
     def test_damaged_falls_back_to_base_when_no_variant(self, pack_root: Path) -> None:
         """无变体文件：damaged=True 与 damaged=False 返回同一基名精灵（回退语义）。"""
@@ -262,7 +274,7 @@ class TestDamagedMechVariant:
         damaged = pack.scaled_mech_sprite("px-01", 16, damaged=True)
         assert damaged is not None
         assert damaged.get_size() == (16, 16)
-        assert damaged.get_at((8, 8)) == MADCAT_DAM_COLOR
+        assert damaged.get_at((8, 8)) == WEREWOLF_DAM_COLOR
         assert pack.scaled_mech_sprite("px-01", 16, damaged=True) is damaged
         base = pack.scaled_mech_sprite("px-01", 16)
         assert base is not None and base is not damaged
@@ -332,8 +344,8 @@ class TestMechHeadingFrames:
     @pytest.fixture()
     def ase_root(self, tmp_path: Path) -> Path:
         root = tmp_path / "mc2-ase"
-        write_arrow_ase(root / "Data" / "TGL" / "MadCat.ase")
-        write_arrow_texture(root / "Data" / "TGL" / "128" / "MadcatRGB.tga")
+        write_arrow_ase(root / "Data" / "TGL" / "Werewolf.ase")
+        write_arrow_texture(root / "Data" / "TGL" / "128" / "WerewolfRGB.tga")
         return root
 
     def test_heading_frame_rendered_from_ase(self, ase_root: Path, pygame_context: None) -> None:
@@ -369,7 +381,7 @@ class TestMechHeadingFrames:
         pack = MC2AssetPack.load(pack_root)
         assert pack.scaled_mech_heading_sprite("px-01", 0, 32) is None
         assert pack.scaled_mech_heading_sprite("px-01", 3, 32) is None
-        assert pack._ase_frames["madcat"] is None  # 负缓存驻留
+        assert pack._ase_frames["werewolf"] is None  # 负缓存驻留
 
     def test_corrupt_ase_with_static_card_falls_back(self, tmp_path: Path, pygame_context: None) -> None:
         """损坏 .ase（缺导出头）+ 静态卡在 → 朝向帧 None（不抛出，回退链生效），静态卡照常解析。"""
@@ -380,8 +392,8 @@ class TestMechHeadingFrames:
         write_tga(root / "Data" / "TGL" / "128" / "MadCat.tga", MADCAT_COLOR)
         pack = MC2AssetPack.load(root)
         assert pack is not None
-        assert pack.scaled_mech_heading_sprite("px-01", 0, 32) is None
-        sprite = pack.resolve_mech_sprite("px-01")
+        assert pack.scaled_mech_heading_sprite("px-04", 0, 32) is None
+        sprite = pack.resolve_mech_sprite("px-04")
         assert sprite is not None and sprite.get_at((16, 16)) == MADCAT_COLOR
 
     def test_empty_kind_returns_none(self, ase_root: Path, pygame_context: None) -> None:
@@ -761,9 +773,9 @@ class TestMechWalkFrames:
 
     def test_u17_walk_frame_cached_same_object(self, walk_root: Path, pygame_context: None) -> None:
         pack = MC2AssetPack.load(walk_root)
-        first = pack.scaled_mech_walk_sprite("px-01", 0, 0, 32)
+        first = pack.scaled_mech_walk_sprite("px-04", 0, 0, 32)
         assert first is not None
-        assert pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is first
+        assert pack.scaled_mech_walk_sprite("px-04", 0, 0, 32) is first
 
     def test_u18_negative_cache_no_rescan(
         self, tmp_path: Path, pygame_context: None, monkeypatch: pytest.MonkeyPatch
@@ -783,8 +795,8 @@ class TestMechWalkFrames:
             return real_find(stem)
 
         monkeypatch.setattr(pack, "_find_ase", counting_find)
-        assert pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is None
-        assert pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is None
+        assert pack.scaled_mech_walk_sprite("px-04", 0, 0, 32) is None
+        assert pack.scaled_mech_walk_sprite("px-04", 0, 0, 32) is None
         assert calls["n"] == 1  # 第二次走负缓存
 
     def test_u19_static_only_ase_walk_none_heading_hit(self, tmp_path: Path, pygame_context: None) -> None:
@@ -793,15 +805,15 @@ class TestMechWalkFrames:
         write_arrow_ase(root / "Data" / "TGL" / "MadCat.ase")
         write_arrow_texture(root / "Data" / "TGL" / "128" / "MadcatRGB.tga")
         pack = MC2AssetPack.load(root)
-        assert pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is None
-        assert pack.scaled_mech_heading_sprite("px-01", 0, 32) is not None
+        assert pack.scaled_mech_walk_sprite("px-04", 0, 0, 32) is None
+        assert pack.scaled_mech_heading_sprite("px-04", 0, 32) is not None
 
     def test_u20_no_pack_returns_none(self, pygame_context: None, tmp_path: Path) -> None:
         """空资产目录（无 TGL）→ walk 恒 None（FR-5.3）。"""
         root = tmp_path / "mc2-empty"
         (root / "Data").mkdir(parents=True)
         pack = MC2AssetPack.load(root)
-        assert pack is None or pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is None
+        assert pack is None or pack.scaled_mech_walk_sprite("px-04", 0, 0, 32) is None
 
     def test_u21_stem_limit_blocks_second(
         self, tmp_path: Path, pygame_context: None, monkeypatch: pytest.MonkeyPatch
@@ -817,14 +829,14 @@ class TestMechWalkFrames:
         write_arrow_texture(root / "Data" / "TGL" / "128" / "zzunitRGB.tga")
         pack = MC2AssetPack.load(root)
         assert pack is not None
-        assert pack.scaled_mech_walk_sprite("px-01", 0, 0, 32) is not None  # madcatwalk 烘焙
+        assert pack.scaled_mech_walk_sprite("px-04", 0, 0, 32) is not None  # madcatwalk 烘焙
         assert pack.scaled_mech_walk_sprite("zz-01", 0, 0, 32) is None  # 超限
         assert len(pack._walk_stems_baked) == 1
 
     def test_u22_walk_frame_size_matches_canvas(self, walk_root: Path, pygame_context: None) -> None:
         """命中帧尺寸 == 请求 size_px，与 heading 帧同 canvas 规格（FR-4.2/D6）。"""
         pack = MC2AssetPack.load(walk_root)
-        walk = pack.scaled_mech_walk_sprite("px-01", 0, 0, 48)
-        heading = pack.scaled_mech_heading_sprite("px-01", 0, 48)
+        walk = pack.scaled_mech_walk_sprite("px-04", 0, 0, 48)
+        heading = pack.scaled_mech_heading_sprite("px-04", 0, 48)
         assert walk is not None and heading is not None
         assert walk.get_size() == (48, 48) == heading.get_size()

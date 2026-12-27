@@ -1,6 +1,6 @@
 """P4 朝向帧 e2e：fixture 资产包（合成 TestMech .ase）跑真实战局，验证朝向选帧与回退。
 
-端到端管线（真 MC2 资产零入库，箭头网格 fixture）：create_game 接线（madcat →
+端到端管线（真 MC2 资产零入库，箭头网格 fixture）：create_game 接线（R12-A 官方映射 werewolf →
 TestMech.ase 朝向帧）→ 开局自动交战锁定东向目标 → 域状态 heading 量化为东桶 + 渲染
 像素走朝向帧（箭头纹理色 + 脚影）→ 南移到达后朝向南桶且攻击朝向重算（NE 桶）→
 无 .ase 回退静态卡（像素断言，存量输出不变）。
@@ -53,18 +53,18 @@ class SequenceRng:
 def make_heading_pack(tmp_path: Path) -> MC2AssetPack:
     """朝向帧 fixture pack：TestMech.ase + 配套紫纹理 + 静态卡（无地面纹理 → 程序化地形）。"""
     root = tmp_path / "heading"
-    write_arrow_ase(root / "Data" / "TGL" / "MadCat.ase")
-    write_arrow_texture(root / "Data" / "TGL" / "128" / "MadcatRGB.tga")
-    write_static_card(root / "Data" / "TGL" / "128" / "MadCat.tga")
+    write_arrow_ase(root / "Data" / "TGL" / "Werewolf.ase")
+    write_arrow_texture(root / "Data" / "TGL" / "128" / "WerewolfRGB.tga")
+    write_static_card(root / "Data" / "TGL" / "128" / "Werewolf.tga")
     pack = MC2AssetPack.load(root)
     assert pack is not None
     return pack
 
 
 def make_static_pack(tmp_path: Path) -> MC2AssetPack:
-    """静态卡-only fixture pack（无 .ase）：回退路径用。"""
+    """静态卡-only fixture pack（Werewolf 基名）（无 .ase）：回退路径用。"""
     root = tmp_path / "static"
-    write_static_card(root / "Data" / "TGL" / "128" / "MadCat.tga")
+    write_static_card(root / "Data" / "TGL" / "128" / "Werewolf.tga")
     pack = MC2AssetPack.load(root)
     assert pack is not None
     return pack

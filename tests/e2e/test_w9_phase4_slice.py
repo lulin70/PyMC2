@@ -245,9 +245,10 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     _center_mouse()
     px01 = battle1.get("px-01")
     px02 = battle1.get("px-02")
-    assert px01 is not None and px02 is not None
-    px01.fire_mode = FireMode.HOLD  # 简报前静默（先渲染一帧战局作简报底图，不开火）
-    px02.fire_mode = FireMode.HOLD
+    px03 = battle1.get("px-03")
+    assert px01 is not None and px02 is not None and px03 is not None
+    for mech in (px01, px02, px03):
+        mech.fire_mode = FireMode.HOLD  # 简报前静默（先渲染一帧战局作简报底图，不开火）
     main_module.run_frame(game1, FRAME_DT)  # 简报底图（E4-4 先例：先渲染战局再开简报）
     main_module._open_briefing(game1, chain.current_def(state), None, state.requisition_points)
     assert game1.screen_state == "briefing"
@@ -265,24 +266,28 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     _post_key(pygame.K_SPACE)  # 确认进战斗（briefing 路由先于暂停，互斥零串扰）
     main_module.run_frame(game1, FRAME_DT)
     assert game1.screen_state == "battle" and game1.paused is False
-    px01.fire_mode = FireMode.FREE  # 解除静默：出生位互在射程 → 首轮齐射
-    px02.fire_mode = FireMode.FREE
+    for mech in (px01, px02, px03):
+        mech.fire_mode = FireMode.FREE  # 解除静默：出生位互在射程 → 首轮齐射
     main_module.run_frame(game1, FRAME_DT)
     _assert_panel_cbills(screen, game1, state.requisition_points)  # 面板槽位 C-Bills 实绘文本
 
-    # 交战：出生位互在射程 → 首轮齐射（敌弹先落 px-02 -15，己方两弹连摧 CT）
+    # 交战：出生位互在射程 → 首轮齐射（三弹连摧 CT；敌弹先落 px-03——距敌最近）
     assert run_until(game1, lambda: bool(battle1.projectiles))
     assert run_until(game1, lambda: not battle1.projectiles)
     ex01 = battle1.get("ex-01")
     assert ex01 is not None and ex01.alive is False  # 敌全毁（hull 归零）
     px01 = battle1.get("px-01")
     px02 = battle1.get("px-02")
+    px03 = battle1.get("px-03")
     assert px01 is not None and px01.alive and px01.hull_ratio == pytest.approx(1.0)
-    assert px02 is not None and px02.alive and px02.hull_ratio == pytest.approx(0.85)  # 敌唯一命中
+    assert px02 is not None and px02.alive and px02.hull_ratio == pytest.approx(1.0)
+    assert px03 is not None and px03.alive and px03.hull_ratio == pytest.approx(0.85)  # 敌唯一命中（三名册最近位）
     px01_stats = px01.pilot.skill_stats[PilotSkill.GUNNERY]
     px02_stats = px02.pilot.skill_stats[PilotSkill.GUNNERY]
+    px03_stats = px03.pilot.skill_stats[PilotSkill.GUNNERY]
     assert (px01_stats.uses, px01_stats.successes) == (1, 1)  # StaticRng 恒命中
     assert (px02_stats.uses, px02_stats.successes) == (1, 1)
+    assert (px03_stats.uses, px03_stats.successes) == (1, 1)
 
     # 结算：指针推进 + salvage 入账 + 战损/幸存者携带 + 战利品（D7 结算单一入口，
     # rng 注入；complete_mission 组合根路径）
@@ -296,8 +301,8 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     assert result1.rp_reward == 25 and result1.rp_salvage == salvage1
     assert state.requisition_points == STARTING_REQUISITION_POINTS + result1.rp_reward + result1.rp_salvage
     assert state.mission_index == 1 and chain.has_next(state)
-    assert result1.survivor_ids == ["px-01", "px-02"] and result1.lost_unit_ids == []
-    assert state.roster[1].id == "px-02" and state.roster[1].hull_ratio == pytest.approx(0.85)  # 战损入册携带
+    assert result1.survivor_ids == ["px-01", "px-02", "px-03"] and result1.lost_unit_ids == []
+    assert state.roster[2].id == "px-03" and state.roster[2].hull_ratio == pytest.approx(0.85)  # 战损入册携带
 
     # 经济闭环·战利品：结算入口集中收集 → inventory（序列化往返）
     assert LOOT_DROP_CHANCE == 0.3
@@ -318,11 +323,11 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     _assert_settlement_overlay_bytes(screen, game1, pre1, title1, lines1)
     save_screenshot(game1.screen, "phase4_2_settlement.png")
 
-    # 经济闭环·修理：修复度恢复 + C-Bills 消费（账本算术）
-    repair_cost = refit.repair_cost(state.roster[1])
+    # 经济闭环·修理：修复度恢复 + C-Bills 消费（账本算术）——修理对象 px-03（m1 战损位）
+    repair_cost = refit.repair_cost(state.roster[2])
     rp_before = state.requisition_points
-    assert repair_cost > 0 and refit.repair(state, "px-02") is True
-    assert state.roster[1].hull_ratio == pytest.approx(1.0)
+    assert repair_cost > 0 and refit.repair(state, "px-03") is True
+    assert state.roster[2].hull_ratio == pytest.approx(1.0)
     assert state.requisition_points == rp_before - repair_cost
 
     # 整备屏（L 键真实路径：mech_lab 全屏分派，战局状态不变）
@@ -351,11 +356,14 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     _center_mouse()
     px01 = battle2.get("px-01")
     px02 = battle2.get("px-02")
-    assert px01 is not None and px02 is not None
-    assert px01.hull_ratio == pytest.approx(1.0) and px02.hull_ratio == pytest.approx(1.0)  # 修理后开局
+    px03 = battle2.get("px-03")
+    assert px01 is not None and px02 is not None and px03 is not None
+    assert px01.hull_ratio == pytest.approx(1.0) and px02.hull_ratio == pytest.approx(1.0)  # 未损开局
+    assert px03.hull_ratio == pytest.approx(1.0)  # m1 战损修理后开局
     assert px01.pilot.skill_stats[PilotSkill.GUNNERY].uses == 1  # m1 交战记录跨任务携带
-    px02.fire_mode = FireMode.HOLD  # 火力纪律（iso 出生位画外不可点选：服务级设置，E2/E3 直构先例）
-    main_module.run_frame(game2, FRAME_DT)  # 简报底图（iso 战局一帧；出生位距敌 448px 超射程零开火）
+    px02.fire_mode = FireMode.HOLD  # 简报静默（px-02 ppc 420 出生位 384px 在射程内会开火）
+    px03.fire_mode = FireMode.HOLD  # px-03 ac10 320px 同理静默
+    main_module.run_frame(game2, FRAME_DT)  # 简报底图（iso 战局一帧；全员静默零开火）
     main_module._open_briefing(game2, chain.current_def(state), None, state.requisition_points)
     main_module.run_frame(game2, FRAME_DT)
     assert game2.briefing is not None and game2.briefing.c_bills == state.requisition_points
@@ -366,12 +374,17 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     _post_key(pygame.K_SPACE)
     main_module.run_frame(game2, FRAME_DT)
     assert game2.screen_state == "battle"
+    px01.fire_mode = FireMode.FREE
+    px02.fire_mode = FireMode.FREE
+    px03.fire_mode = FireMode.FREE
 
     # 推进指令（iso 出生位画外 → 生产 MOVE_TO_POINT 指令路径；W9 E2/E3 直构先例）：
-    # px-02 西撤出敌射界（mover 不硬阻 mover）；px-01 东进 (11,10) 入 [360,420] 安全射界。
+    # R12-A 编排换位——px-01（llaser 420 出生位 448px 超射程）西撤出敌射界；
+    # px-02（ppc 420 同旧 px-01 口径）东进 (11,10) 接管推进位；px-03 原地火力自由
+    # （ac10 400 覆盖 320px）——距敌最近，承接「敌唯一命中」。
     withdraw = main_module.TacticalOrder(
         order_type=main_module.OrderType.MOVE_TO_POINT,
-        unit_ids=("px-02",),
+        unit_ids=("px-01",),
         origin=main_module.OrderOrigin.PLAYER,
         target_tile=(2, 10),
         target_unit_id=None,
@@ -379,18 +392,19 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     assert game2.dispatcher.dispatch(withdraw, battle2) is True
     advance = main_module.TacticalOrder(
         order_type=main_module.OrderType.MOVE_TO_POINT,
-        unit_ids=("px-01",),
+        unit_ids=("px-02",),
         origin=main_module.OrderOrigin.PLAYER,
         target_tile=(11, 10),
         target_unit_id=None,
     )
     assert game2.dispatcher.dispatch(advance, battle2) is True
     assert run_until(game2, lambda: (u := battle2.get("ex-01")) is not None and not u.alive)
-    assert px01.hull_ratio == pytest.approx(0.85)  # 敌唯一命中（ex-01 换损）
-    assert px02.hull_ratio == pytest.approx(1.0)  # 西撤 + HOLD：零受击
+    assert px03.hull_ratio == pytest.approx(0.85)  # 敌唯一命中（px-03 最近位承接）
+    assert px01.hull_ratio == pytest.approx(1.0)  # 西撤出射界：零受击零开火
+    assert px02.hull_ratio == pytest.approx(1.0)  # 东进推进行列：击杀先于敌第二冷却
 
     def _kill_window() -> bool:
-        """捕获窗：ex-01 已毁、ex-02 尚存、弹丸在途（volley3 飞行段）。"""
+        """捕获窗：ex-01 已毁、ex-02 尚存、弹丸在途（volley 飞行段）。"""
         dead = battle2.get("ex-01")
         alive = battle2.get("ex-02")
         fired = bool(battle2.projectiles)
@@ -402,7 +416,8 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     _assert_wreck_pixel(screen, game2, wreck.x, wreck.y)  # 战利品掉落源残骸（destroy 爆炸标记后终态）
     save_screenshot(game2.screen, "phase4_5_combat_iso.png")
     assert run_until(game2, lambda: (u := battle2.get("ex-02")) is not None and not u.alive)
-    assert px01.hull_ratio == pytest.approx(0.85)  # 安全射界：ex-02 永不还击
+    assert px03.hull_ratio == pytest.approx(0.85)  # ex-02 396px 出敌射界：受击止于一次
+    assert px01.hull_ratio == pytest.approx(1.0) and px02.hull_ratio == pytest.approx(1.0)
 
     result2 = chain.complete_mission(state, battle2, rng=_FixedRng(0.2))  # D7 结算单一入口
     salvage2 = sum(
@@ -411,25 +426,25 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
         if unit.faction is Faction.ENEMY and not unit.alive
     )
     assert result2.victory is True and result2.mission_id == "m2_ridge_ambush"
-    assert result2.rp_salvage == salvage2 and result2.survivor_ids == ["px-01", "px-02"]
+    assert result2.rp_salvage == salvage2 and result2.survivor_ids == ["px-01", "px-02", "px-03"]
     assert state.mission_index == 2 and chain.has_next(state)
-    assert state.roster[0].hull_ratio == pytest.approx(0.85)  # m2 战损入册携带
+    assert state.roster[2].hull_ratio == pytest.approx(0.85)  # m2 战损入册携带
     assert result2.loot == ["mlaser", "mlaser"] and state.inventory == ["mlaser"] * 3  # 双敌均掉落
 
     # 经济闭环·装备替换/库存扣减（D7 库存消费服务生产路径）：战利品加装名册机甲——
-    # 同件存在则扣、不存在拒绝（测试侧账本模拟退役）；加装对象 px-02（m3 零击发位，
+    # 同件存在则扣、不存在拒绝（测试侧账本模拟退役）；加装对象 px-01（m2/m3 零击发位，
     # 副武器跨任务延续的 D8 断言载体）。
-    repair_cost2 = refit.repair_cost(state.roster[0])
+    repair_cost2 = refit.repair_cost(state.roster[2])
     rp_before = state.requisition_points
-    assert refit.repair(state, "px-01") is True and state.roster[0].hull_ratio == pytest.approx(1.0)
+    assert refit.repair(state, "px-03") is True and state.roster[2].hull_ratio == pytest.approx(1.0)
     assert state.requisition_points == rp_before - repair_cost2
     item = state.inventory[0]
     assert item == "mlaser"
-    assert refit.install_item(state, "px-02", item) is True  # 库存消费：扣一件 + 挂载副武器
-    roster02 = state.roster[1]
-    assert len(roster02.weapons) == 2 and roster02.weapon.name == "mlaser"  # 主武器不变，加装战利品
+    assert refit.install_item(state, "px-01", item) is True  # 库存消费：扣一件 + 挂载副武器
+    roster01 = state.roster[0]
+    assert len(roster01.weapons) == 2 and roster01.weapon.name == "llaser"  # 主武器不变，加装战利品
     assert state.inventory == ["mlaser", "mlaser"]
-    assert refit.install_item(state, "px-02", "gauss") is False  # 库存缺件 → 拒绝（账本零副作用）
+    assert refit.install_item(state, "px-01", "gauss") is False  # 库存缺件 → 拒绝（账本零副作用）
     assert state.inventory == ["mlaser", "mlaser"]
 
     # ---------------- m3（top，真实点击路径）：清场 → 终局 + 快存快读回归
@@ -445,9 +460,9 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     game3.campaign = state
     game3.renderer.fall_enabled = True
     _center_mouse()
-    assert battle3.get("px-01").hull_ratio == pytest.approx(1.0)  # 修理后开局
-    assert len(battle3.get("px-01").weapons) == 1  # px-01 无加装 → 单武器（D8 slots 入档不动未改装机甲）
-    assert len(battle3.get("px-02").weapons) == 2  # D8：m2 加装副武器跨任务延续（名册快照 slots 参战）
+    assert battle3.get("px-01").hull_ratio == pytest.approx(1.0)
+    assert len(battle3.get("px-01").weapons) == 2  # D8：m2 加装副武器跨任务延续（名册快照 slots 参战）
+    assert len(battle3.get("px-02").weapons) == 1  # px-02 无加装 → 单武器
     assert state.inventory == ["mlaser", "mlaser"]  # 库存跨任务携带
     main_module._open_briefing(game3, chain.current_def(state), None, state.requisition_points)
     for _ in range(30):  # R5 防误触冷却（24 帧）
@@ -456,37 +471,44 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     main_module.run_frame(game3, FRAME_DT)
     assert game3.screen_state == "battle"
 
-    # 真实用户点击路径（top 全图在镜）：px-02 西撤 → px-01 推进清场（零受击）
-    _click(game3, 272, 336, 1)  # 单选 px-02
-    assert game3.service.selected_ids == ["px-02"]
-    _right_click(game3, 80, 336)  # tile (2,10) 西撤
+    # 真实用户点击路径（top 全图在镜）：R12-A 编排换位——px-01 西撤；px-02（ppc 同旧
+    # px-01 口径）接管推进清场；px-03 原地（448px 超双方射程，全程被动）。
     _click(game3, 208, 336, 1)  # 单选 px-01
     assert game3.service.selected_ids == ["px-01"]
-    _right_click(game3, 400, 336)  # tile (12,10)：ex-01 400px ∈ [360,420] 安全射界
+    _right_click(game3, 80, 336)  # tile (2,10) 西撤
+    _click(game3, 272, 336, 1)  # 单选 px-02
+    assert game3.service.selected_ids == ["px-02"]
+    _right_click(game3, 400, 336)  # tile (12,10)：ex-01 384px ∈ (360,420] 安全射界
     assert run_until(game3, lambda: (u := battle3.get("ex-01")) is not None and not u.alive)
-    assert battle3.get("px-01").hull_ratio == pytest.approx(1.0)  # 敌 360 射界外：零受击
-    _right_click(game3, 464, 336)  # tile (14,10)：ex-02/ex-03 405px 同环带
+    assert battle3.get("px-02").hull_ratio == pytest.approx(1.0)  # 敌 360 射界外：零受击
+    _right_click(game3, 464, 336)  # tile (14,10)：ex-02/ex-03 390px 同环带
 
     def _m3_clear() -> bool:
-        """ex-02 与 ex-03 双双全毁（六发齐清）。"""
+        """ex-02 与 ex-03 双双全毁。"""
         left = battle3.get("ex-02")
         right = battle3.get("ex-03")
         return left is not None and not left.alive and right is not None and not right.alive
 
     assert run_until(game3, _m3_clear)
-    assert battle3.get("px-01").hull_ratio == pytest.approx(1.0)
-    # 击发记账（确定性，R10-③ 49px/s 行军时间线重推演）：m1 1 + m2 5 + m3 5 = 11 发
-    # 全命中——行军放缓后接敌窗口收窄，旧 13 发口径中的热惩罚临界弹与浪费弹不再出现。
+    assert battle3.get("px-02").hull_ratio == pytest.approx(1.0)
+    # 击发记账（确定性重推演）：m1 1 + m2 2 + m3 6 = 9 发全命中（px-02 推进位累计；
+    # llaser/acf 编队分工——px-01 m1 1 发后西撤，px-03 m1/m2 各 1/2 发原地火力自由）。
     px01_stats = battle3.get("px-01").pilot.skill_stats[PilotSkill.GUNNERY]
-    assert (px01_stats.uses, px01_stats.successes) == (11, 11)
+    assert (px01_stats.uses, px01_stats.successes) == (1, 1)  # m1 齐射后西撤：零追加击发
     px02_stats = battle3.get("px-02").pilot.skill_stats[PilotSkill.GUNNERY]
-    assert (px02_stats.uses, px02_stats.successes) == (1, 1)  # HOLD 纪律：m1 后零击发
+    assert (px02_stats.uses, px02_stats.successes) == (9, 9)  # 推进位全量击杀
+    px03_stats = battle3.get("px-03").pilot.skill_stats[PilotSkill.GUNNERY]
+    assert (px03_stats.uses, px03_stats.successes) == (3, 3)  # 原地火力自由（448px 超射程后静默）
 
     result3 = chain.complete_mission(state, battle3, rng=_FixedRng(0.5))  # D7 结算单一入口
     assert result3.victory is True and result3.mission_id == "m3_final_assault"
     assert state.mission_index == 3 and not chain.has_next(state)  # 三任务指针推进收口
-    assert result3.survivor_ids == ["px-01", "px-02"]
-    assert state.roster[0].hull_ratio == pytest.approx(1.0) and state.roster[1].hull_ratio == pytest.approx(1.0)
+    assert result3.survivor_ids == ["px-01", "px-02", "px-03"]
+    assert (
+        state.roster[0].hull_ratio == pytest.approx(1.0)
+        and state.roster[1].hull_ratio == pytest.approx(1.0)
+        and state.roster[2].hull_ratio == pytest.approx(1.0)
+    )
     assert result3.loot == [] and state.inventory == ["mlaser", "mlaser"]  # 0.5 ≥ 30%：不掉落路径
 
     # 终局战役图（三任务进度 + 终局账本，结算遮罩重建比对）
@@ -506,7 +528,7 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     # 编队（会话级字段）→ 快存 → 快读（全流程存档回归：inventory/编队/crater/road_tiles 全字段）
     _post_key(pygame.K_1, mod=pygame.KMOD_CTRL)
     main_module.run_frame(game3, FRAME_DT)
-    assert game3.formations[1] == ["px-01"]
+    assert game3.formations[1] == ["px-02"]  # R12-A 编排：推进位 px-02 为末次选中集
     monkeypatch.setattr(main_module, "_SAVE_SERVICE", SaveService(root=tmp_path))
     _post_key(main_module.SAVE_KEY)
     main_module.run_frame(game3, FRAME_DT)
@@ -528,7 +550,7 @@ def test_phase4_chain_economy_loop(screen: pygame.Surface, tmp_path: Path, monke
     assert game3.campaign is not None
     assert game3.campaign.inventory == ["mlaser", "mlaser"] and game3.campaign.mission_index == 3  # 库存/指针随档
     assert game3.campaign.requisition_points == state.requisition_points  # C-Bills 随档
-    assert game3.formations[1] == ["px-01"]  # 会话级编队跨读档保留
+    assert game3.formations[1] == ["px-02"]  # 会话级编队跨读档保留
     restored_px01 = restored.get("px-01")
     assert restored_px01 is not None and restored_px01.hull_ratio == pytest.approx(1.0)
     for _ in range(10):

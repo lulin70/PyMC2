@@ -65,7 +65,7 @@ def _tile_center(tile: tuple[int, int]) -> tuple[float, float]:
 
 
 def _move_battle(*, east: bool = False) -> BattleService:
-    """px-01（madcat）+ 敌 ex-01（urbanmech）构局：玩家下达东向移动指令。
+    """px-01（R12-A 官方映射 werewolf）+ 敌 ex-01（urbanmech）构局：玩家下达东向移动指令。
 
     east=True：tile 东移入 iso 视界（cam(0,0) 东半带先例，W9 E4 同款）。"""
     home, foe, goal = ((16, 9), (23, 9), (22, 9)) if east else ((6, 8), (20, 8), (18, 8))
@@ -97,7 +97,7 @@ class TestOfficialFramesRealSession:
         game = main_module.create_game(screen, service=battle, asset_pack=real_pack, projection="top")
         _center_mouse()
         main_module.run_frame(game, FRAME_DT)
-        assert "madcatwalk" in real_pack._walk_stems_baked  # 预热 bake 落位（组合根接线生效）
+        assert "werewolfwalk" in real_pack._walk_stems_baked  # 预热 bake 落位（R12-A 映射 + 组合根接线生效）
         px01 = battle.get("px-01")
         assert px01 is not None
         walk = real_pack.scaled_mech_walk_sprite(px01.id, px01.heading, 0, 64)
@@ -139,7 +139,7 @@ class TestPreheatFirstFrameBudget:
 
     def test_first_frame_within_budget(self, screen: pygame.Surface, real_pack: MC2AssetPack, tmp_path: Path) -> None:
         battle = BattleService()
-        for i in range(1, 41):  # px-01..px-40：px-01→madcat / px-02→thor / 其余 px→madcat
+        for i in range(1, 41):  # px-01..px-40：px-01→werewolf / px-02·03→bushwacker / 其余 px→madcat（R12-A 映射）
             tile = ((i - 1) % 20 + 2, (i - 1) // 20 + 5)
             battle.add_mech(
                 Mech(
@@ -155,4 +155,4 @@ class TestPreheatFirstFrameBudget:
         main_module.run_frame(game, FRAME_DT)
         first_ms = (time.perf_counter() - t0) * 1000
         assert first_ms <= 33.0, f"预热后首帧 {first_ms:.1f}ms 超预算"
-        assert "madcatwalk" in real_pack._walk_stems_baked and "thorwalk" in real_pack._walk_stems_baked
+        assert "werewolfwalk" in real_pack._walk_stems_baked and "bushwackerwalk" in real_pack._walk_stems_baked

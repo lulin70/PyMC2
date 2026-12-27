@@ -125,7 +125,7 @@ def test_e1_roster_panel_cards_and_dual_counts(screen: pygame.Surface) -> None:
     # 三技能×五档卡片在屏：驾驶员卡片 + 机甲槽位矩形全部落屏内；rank 全部在 0-4 五档内
     screen_rect = pygame.Rect(0, 0, *SCREEN_SIZE)
     pilots = state.pilots()
-    assert len(pilots) == len(game.campaign.roster) == 2
+    assert len(pilots) == len(game.campaign.roster) == 3  # R12-A 官方起始名册 3 台
     for index in range(len(pilots)):
         assert screen_rect.contains(_card_rect(index)), index
     for index in range(len(state.units)):

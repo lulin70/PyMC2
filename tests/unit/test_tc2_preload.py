@@ -47,10 +47,10 @@ class TestPreloadMechFrames:
     def test_preload_warms_cache_first_call_fast(self, tmp_path: Path) -> None:
         """FR-1：预热后首调用 ≤5ms（未预热首 bake ~200ms，≫33ms 帧预算）。"""
         pack = _pack_with_madcat(tmp_path)
-        pack.preload_mech_frames(["px-01"], _SIZE)  # id 语义：映射表 px-01→madcat
+        pack.preload_mech_frames(["px-04"], _SIZE)  # id 语义：hire 编号剥尾回退 px→madcat
         t0 = time.perf_counter()
-        walk = pack.scaled_mech_walk_sprite("px-01", 0, 0, _SIZE)
-        heading = pack.scaled_mech_heading_sprite("px-01", 0, _SIZE)
+        walk = pack.scaled_mech_walk_sprite("px-04", 0, 0, _SIZE)
+        heading = pack.scaled_mech_heading_sprite("px-04", 0, _SIZE)
         dt_ms = (time.perf_counter() - t0) * 1000
         assert walk is not None and heading is not None
         assert walk.get_size() == (_SIZE, _SIZE) and heading.get_size() == (_SIZE, _SIZE)
@@ -59,10 +59,10 @@ class TestPreloadMechFrames:
     def test_preload_full_phase_heading_matrix_hit(self, tmp_path: Path) -> None:
         """预热一次 bake 全量（16 桶 × 8 相位）→ 全矩阵查询恒非 None（无缺桶回退）。"""
         pack = _pack_with_madcat(tmp_path)
-        pack.preload_mech_frames(["px-01"], _SIZE)
+        pack.preload_mech_frames(["px-04"], _SIZE)
         for phase in range(_WALK_PHASE_COUNT):
             for heading in range(_HEADING_STEPS):
-                assert pack.scaled_mech_walk_sprite("px-01", heading, phase, _SIZE) is not None
+                assert pack.scaled_mech_walk_sprite("px-04", heading, phase, _SIZE) is not None
 
     def test_preload_missing_assets_noop(self, tmp_path: Path) -> None:
         """资产缺失环境（有 tga 无 ase）：预热不抛错，帧查询恒 None（程序化回退路径输出不变）。"""
@@ -86,10 +86,10 @@ class TestRendererPreloadDelegate:
     def test_delegates_to_pack(self, screen: pygame.Surface, tmp_path: Path) -> None:
         renderer = Renderer(screen, asset_pack=_pack_with_madcat(tmp_path))
         renderer.preload_mech_frames(
-            ["px-01"],
+            ["px-04"],
         )
         assert renderer._assets is not None
-        assert renderer._assets.scaled_mech_heading_sprite("px-01", 0, MECH_SPRITE_PX) is not None
+        assert renderer._assets.scaled_mech_heading_sprite("px-04", 0, MECH_SPRITE_PX) is not None
 
 
 @pytest.mark.skipif(

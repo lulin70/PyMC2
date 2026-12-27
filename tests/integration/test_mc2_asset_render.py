@@ -66,9 +66,9 @@ def make_battle_with_unknown_kinds() -> BattleService:
 
 class TestSpriteHitRender:
     def test_hit_mech_blits_scaled_sprite(self, screen: pygame.Surface, tmp_path: Path) -> None:
-        """px-01 命中 madcat：中心像素为精灵色（非阵营色块），格子尺寸 32x32。"""
+        """px-04 命中 madcat：中心像素为精灵色（非阵营色块），格子尺寸 32x32。"""
         service = BattleService()
-        service.add_mech(Mech("px-01", Faction.PLAYER, 300.0, 300.0, weapon=Weapon("ppc", 25, 420.0, 2.0)))
+        service.add_mech(Mech("px-04", Faction.PLAYER, 300.0, 300.0, weapon=Weapon("ppc", 25, 420.0, 2.0)))
         renderer = Renderer(screen, asset_pack=make_pack(tmp_path))
         renderer.render(service, 0.0, 0.0)
         assert screen.get_at((300, 300))[:3] == MADCAT_COLOR[:3]
@@ -76,8 +76,8 @@ class TestSpriteHitRender:
     def test_procedural_overlays_survive_sprite_hit(self, screen: pygame.Surface, tmp_path: Path) -> None:
         """选中框仍程序化绘制：精灵外扩 4px 处出现黄色选中描边。"""
         service = BattleService()
-        service.add_mech(Mech("px-01", Faction.PLAYER, 300.0, 300.0, weapon=Weapon("ppc", 25, 420.0, 2.0)))
-        service.selected_ids = ["px-01"]
+        service.add_mech(Mech("px-04", Faction.PLAYER, 300.0, 300.0, weapon=Weapon("ppc", 25, 420.0, 2.0)))
+        service.selected_ids = ["px-04"]
         renderer = Renderer(screen, asset_pack=make_pack(tmp_path))
         renderer.render(service, 0.0, 0.0)
         # 精灵 64px（W5R MECH_SPRITE_PX，M2 二轮校准）居中 (300,300) → 选中框为
@@ -224,9 +224,9 @@ def make_damaged_pack(tmp_path: Path, *, with_dam_variant: bool = True) -> MC2As
 
 
 def make_single_mech_battle() -> BattleService:
-    """单台玩家机甲战局（px-01 → madcat，默认 hull=100 便于按阈值压血）。"""
+    """单台玩家机甲战局（px-04 → px 回退 madcat，默认 hull=100 便于按阈值压血）。"""
     service = BattleService()
-    service.add_mech(Mech("px-01", Faction.PLAYER, 300.0, 300.0, weapon=Weapon("ppc", 25, 420.0, 2.0)))
+    service.add_mech(Mech("px-04", Faction.PLAYER, 300.0, 300.0, weapon=Weapon("ppc", 25, 420.0, 2.0)))
     return service
 
 
@@ -242,7 +242,7 @@ class TestDamagedSpriteSwitch:
     def test_ratio_at_threshold_uses_damaged_sprite(self, screen: pygame.Surface, tmp_path: Path) -> None:
         """边界：hull_ratio == 阈值（≤0.5）即切受损变体。"""
         service = make_single_mech_battle()
-        mech = service.mechs["px-01"]
+        mech = service.mechs["px-04"]
         mech.take_damage((1 - MECH_DAMAGED_HULL_RATIO) * mech.max_hull)
         assert mech.hull_ratio == MECH_DAMAGED_HULL_RATIO
         renderer = Renderer(screen, asset_pack=make_damaged_pack(tmp_path))
@@ -251,7 +251,7 @@ class TestDamagedSpriteSwitch:
 
     def test_ratio_above_threshold_uses_base_sprite(self, screen: pygame.Surface, tmp_path: Path) -> None:
         service = make_single_mech_battle()
-        mech = service.mechs["px-01"]
+        mech = service.mechs["px-04"]
         mech.take_damage(mech.max_hull * 0.49)  # ratio 0.51 > 0.5
         assert mech.hull_ratio > MECH_DAMAGED_HULL_RATIO
         renderer = Renderer(screen, asset_pack=make_damaged_pack(tmp_path))
@@ -261,7 +261,7 @@ class TestDamagedSpriteSwitch:
     def test_damaged_without_variant_falls_back_to_base(self, screen: pygame.Surface, tmp_path: Path) -> None:
         """包内无变体文件：受损机甲回退基名精灵（输出与现状一致）。"""
         service = make_single_mech_battle()
-        service.mechs["px-01"].take_damage(60)
+        service.mechs["px-04"].take_damage(60)
         renderer = Renderer(screen, asset_pack=make_damaged_pack(tmp_path, with_dam_variant=False))
         renderer.render(service, 0.0, 0.0)
         assert screen.get_at((300, 300))[:3] == MADCAT_COLOR[:3]
@@ -269,7 +269,7 @@ class TestDamagedSpriteSwitch:
     def test_no_pack_damaged_mech_stays_procedural(self, screen: pygame.Surface) -> None:
         """无资产包：受损机甲保持阵营色块（V2 阈值路径不触碰程序化降级）。"""
         service = make_single_mech_battle()
-        service.mechs["px-01"].take_damage(60)
+        service.mechs["px-04"].take_damage(60)
         renderer = Renderer(screen)
         renderer.render(service, 0.0, 0.0)
         assert screen.get_at((300, 300))[:3] == PLAYER_COLOR
@@ -297,7 +297,7 @@ class TestHeadingFrameRender:
     """P4 朝向帧渲染链：.ase 命中按 heading 选帧 + 脚影；未命中回退静态卡。"""
 
     def test_mech_with_ase_uses_heading_frame(self, screen: pygame.Surface, tmp_path: Path) -> None:
-        """px-01 命中 .ase 朝向帧：精灵区出现箭头纹理色（非静态卡色）。"""
+        """px-04 命中 .ase 朝向帧：精灵区出现箭头纹理色（非静态卡色）。"""
         service = make_single_mech_battle()
         renderer = Renderer(screen, asset_pack=make_heading_pack(tmp_path))
         renderer.render(service, 0.0, 0.0)
@@ -311,11 +311,11 @@ class TestHeadingFrameRender:
         service = make_single_mech_battle()
         pack = make_heading_pack(tmp_path)
         renderer = Renderer(screen, asset_pack=pack)
-        service.mechs["px-01"].heading = 0
+        service.mechs["px-04"].heading = 0
         renderer.render(service, 0.0, 0.0)
         north = pygame.image.tobytes(screen, "RGB")
         screen.fill((0, 0, 0))
-        service.mechs["px-01"].heading = 2
+        service.mechs["px-04"].heading = 2
         renderer.render(service, 0.0, 0.0)
         east = pygame.image.tobytes(screen, "RGB")
         assert north != east
@@ -343,7 +343,7 @@ class TestHeadingFrameRender:
         service = make_single_mech_battle()
         pack = make_damaged_pack(tmp_path)
         renderer = Renderer(screen, asset_pack=pack)
-        mech = service.mechs["px-01"]
+        mech = service.mechs["px-04"]
         sprite = renderer._unit_sprite(mech)
         assert sprite is not None
         assert sprite.get_at((16, 16))[:3] == MADCAT_COLOR[:3]
@@ -352,7 +352,7 @@ class TestHeadingFrameRender:
     def test_damaged_variant_not_used_on_heading_path(self, screen: pygame.Surface, tmp_path: Path) -> None:
         """ase 帧路径不接 damaged 变体（P4 §8 偏离 2）：压血后仍为朝向帧（箭头色）。"""
         service = make_single_mech_battle()
-        service.mechs["px-01"].take_damage(60)  # hull_ratio 0.4 ≤ 0.5
+        service.mechs["px-04"].take_damage(60)  # hull_ratio 0.4 ≤ 0.5
         renderer = Renderer(screen, asset_pack=make_heading_pack(tmp_path))
         renderer.render(service, 0.0, 0.0)
         pixels = mech_sprite_pixels(screen, (300, 300))

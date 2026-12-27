@@ -225,7 +225,7 @@ class TestMissionChainThreeMissions:
             assert result.mission_id == mission.mission_id
             assert state.mission_index == index + 1  # 指针串行推进
         assert not chain.has_next(state)
-        assert len(state.roster) == 2  # 幸存者携带回写（零损失名册原样）
+        assert len(state.roster) == 3  # 幸存者携带回写（零损失名册原样——R12-A 官方 3 台）
 
 
 class TestSettlementLootCentralization:

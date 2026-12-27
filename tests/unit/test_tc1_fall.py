@@ -34,17 +34,17 @@ class TestFallSprite:
 
     def test_fall_progress_endpoints_hit(self, tmp_path: Path) -> None:
         pack = _pack_with_madcat_fall(tmp_path)
-        start = pack.scaled_mech_fall_sprite("px-01", 0, 0.0, _SIZE)
-        mid = pack.scaled_mech_fall_sprite("px-01", 0, 0.5, _SIZE)
-        end = pack.scaled_mech_fall_sprite("px-01", 0, 1.0, _SIZE)
+        start = pack.scaled_mech_fall_sprite("px-04", 0, 0.0, _SIZE)
+        mid = pack.scaled_mech_fall_sprite("px-04", 0, 0.5, _SIZE)
+        end = pack.scaled_mech_fall_sprite("px-04", 0, 1.0, _SIZE)
         assert start is not None and mid is not None and end is not None
         assert start.get_size() == (_SIZE, _SIZE)
         assert len(pack._ase_gesture_phase_set("madcatfallforward", "fallforward") or ()) == _WALK_PHASE_COUNT
 
     def test_fall_progress_out_of_range_none(self, tmp_path: Path) -> None:
         pack = _pack_with_madcat_fall(tmp_path)
-        assert pack.scaled_mech_fall_sprite("px-01", 0, -0.1, _SIZE) is None
-        assert pack.scaled_mech_fall_sprite("px-01", 0, 1.1, _SIZE) is None
+        assert pack.scaled_mech_fall_sprite("px-04", 0, -0.1, _SIZE) is None
+        assert pack.scaled_mech_fall_sprite("px-04", 0, 1.1, _SIZE) is None
 
     def test_fall_missing_fallback_none(self, tmp_path: Path) -> None:
         """无 FallForward 文件 → None（渲染层回退程序化倾倒，W9 现行为恒等）。"""
@@ -53,11 +53,11 @@ class TestFallSprite:
         write_arrow_texture(root / "Data" / "TGL" / "128" / "MadcatRGB.tga")
         pack = MC2AssetPack.load(root)
         assert pack is not None
-        assert pack.scaled_mech_fall_sprite("px-01", 0, 0.5, _SIZE) is None
+        assert pack.scaled_mech_fall_sprite("px-04", 0, 0.5, _SIZE) is None
 
     def test_preload_warms_fall_stem(self, tmp_path: Path) -> None:
         pack = _pack_with_madcat_fall(tmp_path)
-        pack.preload_mech_frames(["px-01"], _SIZE)
+        pack.preload_mech_frames(["px-04"], _SIZE)
         assert "madcatfallforward" in pack._gesture_stems_baked
 
 
@@ -82,5 +82,5 @@ class TestRealFallAsset:
         assert _REAL_ROOT is not None
         pack = MC2AssetPack.load(_REAL_ROOT)
         for progress in (0.0, 0.25, 0.5, 0.75, 1.0):
-            frame = pack.scaled_mech_fall_sprite("px-01", 0, progress, _SIZE)
+            frame = pack.scaled_mech_fall_sprite("px-04", 0, progress, _SIZE)
             assert frame is not None and frame.get_size() == (_SIZE, _SIZE)

@@ -44,6 +44,7 @@ class EnemyUnitSpec:
     weapon_cooldown_s: float = 2.5
     pilot_name: str | None = None
     is_vehicle: bool = False
+    squad: int = 0  # R12-B `ul SquadNum` 直源——0=未编组（单机独立激活）
 
 
 @dataclass(frozen=True)
@@ -201,6 +202,7 @@ class MissionChain:
                     tile=part.tile,
                     hull=hull,
                     is_vehicle=part.is_vehicle,
+                    squad=part.squad,
                 )
             )
         return tuple(specs)

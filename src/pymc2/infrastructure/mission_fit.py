@@ -35,6 +35,7 @@ class MissionPart:
     rotation: float
     damage: float
     team_id: int
+    squad: int = 0  # R12-B `ul SquadNum` 直源（mc2_01.fit:116=2 等）——ABL 分波组号
 
     @property
     def is_vehicle(self) -> bool:
@@ -118,6 +119,7 @@ def parse_mission_fit(path: Path, *, tile_domain: tuple[int, int] = TILE_DOMAIN)
             rotation=_float(part.get("Rotation"), 0.0),
             damage=min(max(_float(part.get("Damage"), 0.0), 0.0), 1.0),
             team_id=team,
+            squad=_int(part.get("SquadNum"), 0),
         )
         if team == 0:
             allies.append(entry)

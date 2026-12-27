@@ -22,19 +22,19 @@ def _pack(tmp_path: object, names: tuple[str, ...]) -> MC2AssetPack:
 
 
 class TestMechArtwork:
-    """mech_artwork：候选链精确索引（px-01→madcat / ex→urbanmech）。"""
+    """mech_artwork：候选链精确索引（R12-A 官方口径 px-01→werewolf / ex→urbanmech）。"""
 
     def test_a_pose_preferred(self, tmp_path: object) -> None:
         """A/B 齐备 → 取 A 姿态（官方 statics 50 待机口径）。"""
-        pack = _pack(tmp_path, ("mcl_mc_madcat_a", "mcl_mc_madcat_b"))
+        pack = _pack(tmp_path, ("mcl_mc_werewolf_a", "mcl_mc_werewolf_b"))
         artwork = pack.mech_artwork("px-01")
-        assert artwork is not None and artwork is pack._sprites["mcl_mc_madcat_a"]
+        assert artwork is not None and artwork is pack._sprites["mcl_mc_werewolf_a"]
 
     def test_b_pose_fallback(self, tmp_path: object) -> None:
         """仅 B → 兜底取 B（缺 A 不回退 None）。"""
-        pack = _pack(tmp_path, ("mcl_mc_madcat_b",))
+        pack = _pack(tmp_path, ("mcl_mc_werewolf_b",))
         artwork = pack.mech_artwork("px-01")
-        assert artwork is pack._sprites["mcl_mc_madcat_b"]
+        assert artwork is pack._sprites["mcl_mc_werewolf_b"]
 
     def test_candidate_chain_suffix_strip(self, tmp_path: object) -> None:
         """hire 产出 px-03+ 剥编号回退 px → madcat；ex → urbanmech。"""
@@ -57,6 +57,6 @@ class TestMechArtwork:
 
     def test_cache_stable_identity(self, tmp_path: object) -> None:
         """重复查询走缓存：同一 Surface 对象（identity 断言）。"""
-        pack = _pack(tmp_path, ("mcl_mc_madcat_a",))
+        pack = _pack(tmp_path, ("mcl_mc_werewolf_a",))
         first = pack.mech_artwork("px-01")
         assert first is not None and first is pack.mech_artwork("px-01")
