@@ -322,12 +322,7 @@ class Mech:
     def begin_knockdown(self) -> None:
         """W5 官方掷骰击倒入口（battle 层 roll≥skill 失败后调用——mech.cpp:4820-4830
         fall 直源）：存活且空闲（非击倒/跳跃期）→ 翻倒状态机启动。击毁走 Fall 不变。"""
-        if (
-            not self.alive
-            or self.falling
-            or self.knock_state != "none"
-            or self.jump_phase is not JumpPhase.NONE
-        ):
+        if not self.alive or self.falling or self.knock_state != "none" or self.jump_phase is not JumpPhase.NONE:
             return
         self.knock_state = "falling"
         self.knock_elapsed_s = 0.0
