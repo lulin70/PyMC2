@@ -517,6 +517,17 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   - 遗留留痕：弹丸/粒子插值（60Hz 逻辑步进感——高刷下可辨）；2D 渲染器
     插值（经典路径存量红线）；--fps 0 无 vsync 时 CPU 全速（SDL vsync
     控制留痕 W14）。
+* 2026-12-27 波 P2-W14（Metal/wgpu 评估 spike——推迟裁决，零代码改动）：
+  - S1 考证（docs/W14_METAL_WGPU_ASSESSMENT_20261227.md 全量留痕）：
+    ①生态——wgpu-py 0.33.0（2026-11 活跃）+ Metal 后端 10.13+ 可用 +
+    GUI canvas 无 pygame 后端；②迁移面——17 个 GLSL shader + ≈3000 行
+    GL 管线代码 + 52 个测试文件 read_pixels 回归防线。
+  - S2 裁决：**推迟实施**——观感收益已被 W11 SCALED/W12 后处理/W13 固定
+    步长+插值覆盖（P2 三波收口）；唯一实质收益（MSAA 与 post 互斥解除，
+    W12 留痕）影响面有界（MSAA 缺省关）；API 未冻结 + CI 双栈（Vulkan
+    软驱）改造风险。Reopening 条件四条留痕（MSAA 观感不达/API 冻结/
+    OpenGL 弃用信号/超 GL4.1 特性需求）。
+
 
 
 
