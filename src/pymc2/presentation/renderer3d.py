@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
@@ -149,6 +150,12 @@ class Renderer3D:
         # standalone 离屏 FBO + 帧尾读回 blit（render 尾 _present；CI/e2e readback
         # 路径不变，read_pixels 恒可用）。
         self._gl = GLScene.create(self.size, surface=None)
+        if self._gl is not None:
+            # W12 后处理开关（env 缺省关——存量渲染逐字节恒等；PYMC2_POSTPROCESS=1
+            # 开 bloom+Reinhard，PYMC2_MSAA=1 开 4x MSAA，软渲不支持自动回 0）。
+            gl_post = os.environ.get("PYMC2_POSTPROCESS") == "1"
+            gl_msaa = 4 if os.environ.get("PYMC2_MSAA") == "1" else 0
+            self._gl.set_postprocess(gl_post, msaa_samples=gl_msaa)
         self._camera = Camera3D(self.size)
         self._keys = CameraKeys()
         self._walk_clock_ms = 0.0
@@ -370,6 +377,7 @@ class Renderer3D:
             gl.render_decorations(self._camera)
             self._render_mechs(gl, service, selected)
             self._render_particles(gl)
+            gl.render_post()  # W12 后处理链（A2 开关化——缺省关零操作）
         else:
             self._render_fallback(service)
         self._render_overlays(

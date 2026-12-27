@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 import os
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -167,6 +168,67 @@ void main() {
         discard;
     }
     frag_color = vec4(tex.rgb * u_ambient, tex.a);
+}
+"""
+
+# W12 后处理链（A2：全屏 pass 开关化——缺省关，存量渲染逐字节恒等）。
+# 全屏 quad 顶点（三 pass 共用——HUD NDC quad 同构造式，UV 顶行对齐 v=1）。
+_POST_VERTEX_SHADER = """
+#version 330
+in vec2 in_position;
+in vec2 in_uv;
+out vec2 v_uv;
+void main() {
+    v_uv = in_uv;
+    gl_Position = vec4(in_position, 0.0, 1.0);
+}
+"""
+
+# pass1 亮部提取：luma 阈值 0.7（scene 亮源——弹丸 bolt/爆炸粒子/雪原高光）。
+_POST_BRIGHT_SHADER = """
+#version 330
+in vec2 v_uv;
+uniform sampler2D u_scene;
+out vec4 frag_color;
+void main() {
+    vec3 c = texture(u_scene, v_uv).rgb;
+    float luma = dot(c, vec3(0.299, 0.587, 0.114));
+    frag_color = vec4(c * step(0.7, luma), 1.0);
+}
+"""
+
+# pass2 高斯 9-tap（u_direction = (1/w, 0) 水平 / (0, 1/h) 垂直——单 program 双向复用）。
+_POST_BLUR_SHADER = """
+#version 330
+in vec2 v_uv;
+uniform sampler2D u_scene;
+uniform vec2 u_direction;
+out vec4 frag_color;
+void main() {
+    float weights[5] = float[](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
+    vec3 acc = texture(u_scene, v_uv).rgb * weights[0];
+    for (int i = 1; i < 5; i++) {
+        vec2 off = u_direction * float(i);
+        acc += texture(u_scene, v_uv + off).rgb * weights[i];
+        acc += texture(u_scene, v_uv - off).rgb * weights[i];
+    }
+    frag_color = vec4(acc, 1.0);
+}
+"""
+
+# pass3 合成：scene + bloom×strength → Reinhard 截断式 tone mapping（c/(1+c)——
+# RGBA8 域内近似 HDR 压制高光断层；gamma 2.2 往返零改动 = 原色域近似直通）。
+_POST_COMPOSITE_SHADER = """
+#version 330
+in vec2 v_uv;
+uniform sampler2D u_scene;
+uniform sampler2D u_bloom;
+uniform float u_strength;
+out vec4 frag_color;
+void main() {
+    vec3 c = texture(u_scene, v_uv).rgb + texture(u_bloom, v_uv).rgb * u_strength;
+    c = c / (1.0 + c);
+    frag_color = vec4(c, 1.0);
 }
 """
 
@@ -380,6 +442,37 @@ class _ShadowPass:
             self.road_vao = None
 
 
+@dataclass
+class _PostChain:
+    """W12 后处理链（A2）：scene → 亮部提取 → 双向高斯模糊 → Reinhard 合成。
+
+    bloom 双半分辨率 FBO（宽高各 ÷2）ping-pong；fullscreen quad VAO 三 pass
+    共用（HUD NDC quad 同构造式）。缺省 None = 关（render_post 零操作）。"""
+
+    bright_program: _moderngl.Program
+    blur_program: _moderngl.Program
+    composite_program: _moderngl.Program
+    vao: _moderngl.VertexArray
+    bloom_a: _moderngl.Framebuffer
+    bloom_b: _moderngl.Framebuffer
+    out_fbo: _moderngl.Framebuffer
+
+    def release(self) -> None:
+        self.bloom_a.release()
+        self.bloom_b.release()
+        self.out_fbo.release()
+
+
+def _color_texture(fbo: _moderngl.Framebuffer) -> _moderngl.Texture:
+    """post 链采样源取色附件（texture 附件构造——Renderbuffer 不可 use/采样，
+    mypy union 收窄守卫）。"""
+    import moderngl
+
+    texture = fbo.color_attachments[0]
+    assert isinstance(texture, moderngl.Texture)
+    return texture
+
+
 class GLScene:
     """moderngl 上下文持有者：T3-0 骨架（清屏 + 尺寸管理），后续阶段挂载管线。"""
 
@@ -414,7 +507,43 @@ class GLScene:
         ctx.viewport = (0, 0, size[0], size[1])
         # standalone（CI/无头）无 screen 默认帧缓冲 → 离屏 FBO 承载渲染与 readback；
         # 真实窗口路径直绘 screen（moderngl 5.13 无 Framebuffer.blit——API 实测留痕）。
-        self._fbo = ctx.simple_framebuffer(size, components=4)
+        # W12：texture 附件（simple_framebuffer 的 Renderbuffer 附件不可采样——
+        # post 链 composite pass 需采样 scene 色，实测留痕）。
+        self._fbo = self._build_scene_fbo(size, 0)
+        # W12 后处理链（A2，缺省关——存量渲染逐字节恒等）：set_postprocess 开启。
+        self.postprocess_enabled = False
+        self._post: _PostChain | None = None
+        self._blur_vao: _moderngl.VertexArray | None = None
+        self._composite_vao: _moderngl.VertexArray | None = None
+        self._bloom_strength = 0.35
+        self.msaa_samples = 0  # 0 = 关；4 = MSAA（scene FBO samples，创建失败回 0 留痕）
+
+    def _build_scene_fbo(self, size: tuple[int, int], samples: int) -> _moderngl.Framebuffer:
+        """scene 离屏 FBO（texture 色附件可采样 + 深度 renderbuffer）。
+
+        samples>0 → MSAA texture（moderngl Texture samples 参数）；创建失败
+        → samples=0 回退（软渲/旧驱动常态——功能零损失）。"""
+        try:
+            texture = self.ctx.texture(size, 4, samples=samples) if samples > 0 else self.ctx.texture(size, 4)
+            texture.filter = (0x2601, 0x2601)  # GL_LINEAR/GL_LINEAR（post 采样平滑）
+            depth = (
+                self.ctx.depth_renderbuffer(size, samples=samples) if samples > 0 else self.ctx.depth_renderbuffer(size)
+            )
+            return self.ctx.framebuffer(color_attachments=[texture], depth_attachment=depth)
+        except Exception:  # noqa: BLE001 - samples 不支持 → 关档回退
+            self.msaa_samples = 0
+            texture = self.ctx.texture(size, 4)
+            texture.filter = (0x2601, 0x2601)
+            return self.ctx.framebuffer(color_attachments=[texture], depth_attachment=self.ctx.depth_renderbuffer(size))
+
+    def _build_post_fbo(self, size: tuple[int, int]) -> _moderngl.Framebuffer:
+        """post 链中间/输出 FBO（texture 色附件，无深度——全屏 quad 不做深度测试）。
+
+        simple_framebuffer 的 Renderbuffer 附件不可 use()/采样（实测留痕
+        2026-12-27）——blur 循环与 composite 输入均需 texture 绑定。"""
+        texture = self.ctx.texture(size, 4)
+        texture.filter = (0x2601, 0x2601)
+        return self.ctx.framebuffer(color_attachments=[texture])
 
     @classmethod
     def create(cls, size: tuple[int, int], *, surface: pygame.Surface | None = None) -> GLScene | None:
@@ -1348,15 +1477,148 @@ class GLScene:
         u_shadow_on.value = 1.0
         pass_.texture.use(1)
 
+    def set_postprocess(self, enabled: bool, *, bloom_strength: float = 0.35, msaa_samples: int = 0) -> None:
+        """W12 后处理开关（缺省关——存量渲染逐字节恒等）。
+
+        enabled=True 惰性建 _PostChain（scene _fbo 复用 + bloom 双半分辨率 FBO
+        + 合成输出 FBO）；False 释放。msaa_samples>0 → scene _fbo 以 samples=4
+        重建（moderngl 内部自动 resolve；软渲/驱动不支持 → 创建失败回 samples=0
+        留痕——功能零损失）。bloom_strength 合成叠加强度（0.35 缺省观感锚点）。"""
+        self.postprocess_enabled = enabled
+        if enabled and self._post is None:
+            import numpy as np
+
+            width, height = self.size
+            half = (max(1, width // 2), max(1, height // 2))
+            bright_program = self.ctx.program(vertex_shader=_POST_VERTEX_SHADER, fragment_shader=_POST_BRIGHT_SHADER)
+            blur_program = self.ctx.program(vertex_shader=_POST_VERTEX_SHADER, fragment_shader=_POST_BLUR_SHADER)
+            composite_program = self.ctx.program(
+                vertex_shader=_POST_VERTEX_SHADER, fragment_shader=_POST_COMPOSITE_SHADER
+            )
+            quad = np.asarray(
+                [
+                    (-1.0, 1.0, 0.0, 1.0),
+                    (1.0, 1.0, 1.0, 1.0),
+                    (1.0, -1.0, 1.0, 0.0),
+                    (-1.0, 1.0, 0.0, 1.0),
+                    (1.0, -1.0, 1.0, 0.0),
+                    (-1.0, -1.0, 0.0, 0.0),
+                ],
+                dtype=np.float32,
+            )
+            pos_buffer = self.ctx.buffer(np.ascontiguousarray(quad[:, 0:2]))
+            uv_buffer = self.ctx.buffer(np.ascontiguousarray(quad[:, 2:4]))
+
+            def _quad_vao(program: _moderngl.Program) -> _moderngl.VertexArray:
+                # 同布局 VAO per program（moderngl VAO 绑定创建 program——三 shader
+                # in_position/in_uv 布局一致，buffer 对象跨 VAO 复用）。
+                return self.ctx.vertex_array(
+                    program,
+                    [
+                        (pos_buffer, "2f", "in_position"),
+                        (uv_buffer, "2f", "in_uv"),
+                    ],
+                )
+
+            self._post = _PostChain(
+                bright_program=bright_program,
+                blur_program=blur_program,
+                composite_program=composite_program,
+                vao=_quad_vao(bright_program),
+                bloom_a=self._build_post_fbo(half),
+                bloom_b=self._build_post_fbo(half),
+                out_fbo=self._build_post_fbo(self.size),
+            )
+            self._blur_vao = _quad_vao(blur_program)
+            self._composite_vao = _quad_vao(composite_program)
+        if not enabled and self._post is not None:
+            self._post.release()
+            self._post = None
+        self._bloom_strength = bloom_strength
+        self._apply_msaa(msaa_samples)
+
+    def _apply_msaa(self, samples: int) -> None:
+        """scene _fbo MSAA 重建（samples>0；创建失败 → 0 留痕——软渲不支持常态）。
+
+        约束留痕：MSAA 与 post 链互斥（moderngl 5.13 无 Framebuffer.blit——
+        ms 纹理无 resolve 路径，post 采样不可行；待 W14 wgpu/Metal 波裁决）。
+        post 开启时 msaa 强制回 0。"""
+        if samples == self.msaa_samples:
+            return
+        if samples > 0 and self.postprocess_enabled:
+            self.msaa_samples = 0
+            return
+        try:
+            new_fbo = self._build_scene_fbo(self.size, samples)
+        except Exception:  # noqa: BLE001 - samples 不支持（OSMesa/旧驱动）→ 关留痕
+            self.msaa_samples = 0
+            return
+        self._fbo.release()
+        self._fbo = new_fbo
+        self.msaa_samples = samples
+
+    def render_post(self) -> None:
+        """W12 后处理链执行（_fbo → bright → blur×2 → composite → out_fbo）。
+
+        缺省关零操作（存量渲染逐字节恒等）。各 pass 深度/混合全关（全屏 quad
+        语义——HUD render_hud 同款状态切换口径）。"""
+        post = self._post
+        if post is None or not self.postprocess_enabled:
+            return
+        import moderngl
+
+        ctx = self.ctx
+        ctx.disable(moderngl.DEPTH_TEST | moderngl.BLEND)
+        ctx.viewport = (0, 0, *post.bloom_a.size)
+        self._fbo.use()
+        _color_texture(self._fbo).use(0)
+        post.vao.render(ctx.TRIANGLES, vertices=6)  # bright → bloom_a
+        for source, target, direction in (
+            (post.bloom_a, post.bloom_b, (1.0 / post.bloom_a.size[0], 0.0)),
+            (post.bloom_b, post.bloom_a, (0.0, 1.0 / post.bloom_a.size[1])),
+        ):
+            target.use()
+            u_direction = post.blur_program["u_direction"]
+            assert isinstance(u_direction, moderngl.Uniform)
+            u_direction.value = direction
+            _color_texture(source).use(0)
+            ctx.viewport = (0, 0, *target.size)
+            # blur pass 用 blur_program 的同布局 VAO（set_postprocess 建档）
+            assert self._blur_vao is not None
+            self._blur_vao.render(ctx.TRIANGLES, vertices=6)
+        ctx.viewport = (0, 0, *self.size)
+        post.out_fbo.use()
+        u_bloom = post.composite_program["u_bloom"]
+        assert isinstance(u_bloom, moderngl.Uniform)
+        u_bloom.value = 1
+        u_strength = post.composite_program["u_strength"]
+        assert isinstance(u_strength, moderngl.Uniform)
+        u_strength.value = self._bloom_strength
+        _color_texture(self._fbo).use(0)
+        _color_texture(post.bloom_a).use(1)
+        assert self._composite_vao is not None
+        self._composite_vao.render(ctx.TRIANGLES, vertices=6)
+        ctx.viewport = (0, 0, self.size[0], self.size[1])
+
     def read_pixels(self, components: int = 3) -> bytes:
-        """离屏 FBO readback（断言/截图消费；standalone 路径，T3-1 起像素钉沿用）。"""
+        """离屏 FBO readback（断言/截图消费；standalone 路径，T3-1 起像素钉沿用）。
+
+        W12：后处理开启 → 读合成输出 FBO（out_fbo）；关 → 读 _fbo（恒等）。"""
+        post = self._post
+        if post is not None and self.postprocess_enabled:
+            return post.out_fbo.read(components=components)
         return self._fbo.read(components=components)
 
     def resize(self, size: tuple[int, int]) -> None:
         self.size = size
         self.ctx.viewport = (0, 0, size[0], size[1])
+        samples = self.msaa_samples
         self._fbo.release()
-        self._fbo = self.ctx.simple_framebuffer(size, components=4)
+        self._fbo = self._build_scene_fbo(size, samples)
+        if self._post is not None:
+            self._post.release()
+            self._post = None
+            self.postprocess_enabled = False  # 尺寸变更 → 链重建（下帧 set_postprocess 再开）
 
 
 class TerrainMesh:

@@ -457,6 +457,33 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     90 文件 0 error、全量回归（见 CI）。
   - 遗留留痕：菜单循环 Alt+Enter 未挂（战斗屏 MVP）；ResolutionX/Y 档位
     消费待 P4 终审裁决（SCALED 已覆盖物理清晰度第一感知）。
+* 2026-12-27 波 P2-W12（后处理管线 A2——bloom + Reinhard tone mapping + MSAA，开关化缺省关）：
+  - S1 考证：GLScene moderngl 管线为 standalone 离屏 FBO 渲染 + readback 呈现
+    （R3 架构）；HUD NDC quad 构造式可复用为全屏 pass；simple_framebuffer
+    附件为 Renderbuffer——不可 use()/采样（moderngl 5.13 实测留痕）。
+  - S2 裁决：①开关化缺省关（env PYMC2_POSTPROCESS=1 / PYMC2_MSAA=1）——
+    存量渲染逐字节恒等红线；②bloom 三 pass 链：亮部提取（luma step 0.7）
+    → 9-tap 高斯双向（半分辨率 ping-pong，weights [0.227027,...]）→
+    Reinhard c/(1+c) 合成（RGBA8 域内近似 HDR，strength 0.35 缺省）；③
+    MSAA 与 post 链互斥（moderngl 5.13 无 Framebuffer.blit——ms 纹理无
+    resolve 路径，post 开启时 msaa 强制回 0 留痕，待 W14 wgpu/Metal 裁决）。
+  - W12 实现：①scene3d.py——_build_scene_fbo 重构 texture 色附件 + 深度
+    renderbuffer（samples>0 → MSAA texture，失败回 0）；_build_post_fbo
+    （post 链中间/输出 FBO——texture 附件无深度）；_PostChain dataclass
+    （三 program + 三 VAO + bloom_a/bloom_b 半分辨率 + out_fbo）；set_
+    postprocess/_apply_msaa/render_post/read_pixels 分派/resize 分派；
+    _color_texture 守卫（mypy union 收窄——运行时 isinstance moderngl.
+    Texture）。②renderer3d.py——__post_init__ env 读取注入 set_postprocess；
+    render() 粒子后插 render_post()。
+  - 钉测：test_w12_postprocess 新建 10 例（缺省态恒等 0.5→128/开启建档+
+    半分辨率 160×120/Reinhard 0.9→121±3 vs 关态 230±2/释放/开关重建/
+    MSAA 建档或回退/零档恒等/resize 保留档位）+ t41 回归 25 passed。
+  - 教训留痕：①simple_framebuffer 的 Renderbuffer 附件不可采样——post 链
+    所有 FBO（含 bloom 中间缓冲）必须 texture 附件；②TYPE_CHECKING 别名
+    （_moderngl）不能进运行时 isinstance——守卫内局部 import moderngl；
+    ③ruff format 对三元组/循环多行有既定折行口径——手写格式需先过
+    --check。
+  - 门禁：ruff format/check 过、mypy 90 文件 0 error、全量回归（见 CI）。
 
 
 
