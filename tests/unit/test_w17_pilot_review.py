@@ -142,7 +142,8 @@ class TestPhaseWiring:
         """真资产实证（本地）：PilotReviewRect0 29,75-586,569 官方位直源。"""
         from pymc2.infrastructure.mc2_assets import MC2AssetPack, default_pack_root
 
-        pack = MC2AssetPack.load(default_pack_root())
+        root = default_pack_root()
+        pack = MC2AssetPack.load(root) if root is not None else None
         if pack is None:
             pytest.skip("真资产环境缺省（CI 跳过）")
         rect = pack.pilot_review_list_rect
