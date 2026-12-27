@@ -142,15 +142,23 @@ class TestTabStateR2:
             pygame.quit()
 
     def test_volume_keys_gated_to_audio_tab(self) -> None:
-        """←→ 音量调节仅音频页生效（非音频页 → None 零扰动）。"""
+        """←→ 音量调节仅音频页生效；画质页 W11 有真控件（←→ 切全屏开关——
+        display_changed；音量零扰动）；玩法页 None 零扰动。"""
         pygame.init()
         try:
             state = OptionsMenuState(0.5, 0.5)
-            state.selected_tab = 0  # 画质页
-            assert handle_options_event(state, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT)) is None
-            assert state.music_volume == 0.5  # 零扰动
+            state.full_screen = False
+            state.selected_tab = 0  # 画质页（W11 全屏开关）
+            assert handle_options_event(state, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT)) == (
+                "display_changed"
+            )
+            assert state.music_volume == 0.5  # 音量零扰动
+            assert state.full_screen is True
             state.selected_tab = 1  # 音频页
             assert handle_options_event(state, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT)) == "changed"
+            assert state.music_volume == 0.6
+            state.selected_tab = 2  # 玩法页（说明面，无控件）
+            assert handle_options_event(state, pygame.event.Event(pygame.KEYDOWN, key=pygame.K_RIGHT)) is None
             assert state.music_volume == 0.6
         finally:
             pygame.quit()

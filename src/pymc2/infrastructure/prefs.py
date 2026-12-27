@@ -104,3 +104,37 @@ def _save_prefs(payload: dict[str, object], path: Path | None) -> None:
     target = path or PREFS_PATH
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+
+# W11 窗口偏好（官方 prefs.cpp:183-191 键名直源：ResolutionX/ResolutionY/
+# FullScreen）。MVP 逻辑分辨率固定 1280×720（布局硬编码零扰动），本节当前
+# 只承载 FullScreen 布尔 + 分辨率档位（SCALED 物理上屏）；档位键存档备用。
+WINDOW_WIDTH_PX = 1280
+WINDOW_HEIGHT_PX = 720
+DEFAULT_FULL_SCREEN = False
+_RESOLUTION_CHOICES = (960, 540), (1280, 720), (1600, 900)  # ui_scale 0.75/1.0/1.25 档
+
+
+def load_window_prefs(path: Path | None = None) -> tuple[int, int, bool]:
+    """读窗口偏好 (width, height, full_screen)——官方键名直源；键缺/损坏逐键
+    回缺省（readIdInt/readIdBoolean 独立 fallback 语义同款）。分辨率钳官方
+    三档内（非法值 → 1280×720）。"""
+    data = _read_prefs(path)
+    width = data.get("ResolutionX")
+    height = data.get("ResolutionY")
+    full_screen = data.get("FullScreen")
+    w = int(width) if isinstance(width, (int, float)) and not isinstance(width, bool) else WINDOW_WIDTH_PX
+    h = int(height) if isinstance(height, (int, float)) and not isinstance(height, bool) else WINDOW_HEIGHT_PX
+    if (w, h) not in _RESOLUTION_CHOICES:
+        w, h = WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX
+    return (w, h, bool(full_screen)) if isinstance(full_screen, bool) else (w, h, DEFAULT_FULL_SCREEN)
+
+
+def save_window_prefs(width: int, height: int, full_screen: bool, path: Path | None = None) -> None:
+    """写窗口偏好（官方键名原样；读改写并存——不覆盖音量/键位等既有键）。"""
+    target = path or PREFS_PATH
+    payload = _read_prefs(target)
+    payload["ResolutionX"] = int(width)
+    payload["ResolutionY"] = int(height)
+    payload["FullScreen"] = bool(full_screen)
+    _save_prefs(payload, target)

@@ -420,6 +420,43 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     （:526-527 注入/:1032/:1390 消费）+ tests/unit/test_a4_screen_transition.py。
   - S2 裁决：W10 内容已提前完成，无剩余缺口 → 如实跳过（同 W7 口径）。
     P1 波次（W1-W10）至此全部收口，推进 P2-W11。
+* 2026-12-27 波 P2-W11（Mac 画面包——高 DPI 上屏 + 全屏切换 + 键位重映射）：
+  - S1 考证：①官方 prefs 键（prefs.cpp:183-191）ResolutionX/ResolutionY/
+    FullScreen 直源面；官方键位为源码固定常量（keydefinitions.h），无用户
+    重绑档。②PyMC2 现状——set_mode 固定 1280×720 无 flags；键位已集中
+    main.py:142-225 常量区（FIRE_MODE/AUTO_COMMAND/MOVE_KEY_DIRECTIONS
+    八键 dict）；选项屏四页签骨架在册（画质页占位说明「全屏切换未开放」、
+    热键页只读键位表——W11 正是收这两页的口）。
+  - S2 裁决：①逻辑分辨率恒 1280×720（布局硬编码零扰动）+ pygame.SCALED
+    物理上屏（Retina 2x 渲染——第一感知项）；SCALED 不支持环境（dummy/
+    旧 SDL）回退普通窗口功能零损失。分辨率三档留痕（官方 ResolutionX/Y
+    键存档备用、非法值钳缺省——SCALED 负责物理清晰度，不做假档位）。
+    ②键位重映射收窄 6 动作（WASD 四向 + F 开火 + Q 托管——main.py 现行
+    缺省直源）：箭头组固定保留（防失联）、武姿 S/M/A/D 与暂停 SPACE 官方
+    固定语义不开放；BINDINGS 单例原地更新（重绑即时生效，模块级快照
+    MOVE_KEY_DIRECTIONS 存量钉测兼容）；prefs "KeyBindings" 节同文件并存。
+  - W11 实现：①infrastructure/keymap.py 新建——DEFAULT_BINDINGS/BINDINGS
+    单例/key_name↔key_by_name 往返（字母域）/load_key_bindings 容错 merge/
+    set_binding 冲突检测（arrow/invalid/占用动作名三分支——箭头检查先于
+    字母域）。②prefs.py load/save_window_prefs（官方键直源 + 三档钳制）。
+    ③main.py——main() 入口 load_key_bindings；set_mode SCALED|FULLSCREEN
+    容错路径；Alt+Enter 全屏切换 _toggle_fullscreen（prefs 翻转落盘 +
+    set_mode 重建）；战斗键消费点查表化（BINDINGS["fire_mode"/"auto_
+    command"] + _move_key_directions() 每帧派生——重绑即时生效）；_run_
+    options display_changed 分支（开关翻转落盘 + 重建 screen）。
+    ④options_menu.py——OptionsMenuState 增 full_screen/hotkey_selected/
+    rebinding/bind_message；画质页真控件（全屏开关行）；热键页六动作重绑
+    列表（↑↓ 选择 + ENTER 监听 + ESC 取消 + 冲突提示）+ 官方键位表下移
+    共存；handle_options_click 画质/热键页点击行直源。
+  - 钉测：test_w11_keymap_window 新建 17 例（缺省锚点/往返/容错 merge/
+    冲突三分支/单例即时生效/窗口键往返钳制/画质页开关/热键页四流程/SCALED
+    容错回退）+ test_r1_options_click 画质页口径更新（K_RIGHT → display_
+    changed 新语义）——合计 53 passed；门禁波及 main_keyboard/存量子集
+    72 passed。
+  - 门禁：ruff format/check 过（SIM105 三处 contextlib.suppress）、mypy
+    90 文件 0 error、全量回归（见 CI）。
+  - 遗留留痕：菜单循环 Alt+Enter 未挂（战斗屏 MVP）；ResolutionX/Y 档位
+    消费待 P4 终审裁决（SCALED 已覆盖物理清晰度第一感知）。
 
 
 

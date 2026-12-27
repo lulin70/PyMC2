@@ -27,6 +27,7 @@ MC2 资产默认自动发现（env ``PYMC2_MC2_ASSETS`` → ``~/.pymc2/mc2-asset
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 import os
 import random
@@ -52,6 +53,7 @@ from pymc2.domain.scripting.mission_script import (
     load_mission_script,
 )
 from pymc2.domain.terrain_rules import default_road_tiles
+from pymc2.infrastructure.keymap import BINDINGS, load_key_bindings  # W11 键位重映射
 from pymc2.infrastructure.mc2_assets import ButtonLayout, MC2AssetPack, default_pack_root
 from pymc2.infrastructure.mission_pak import (
     MissionTerrain,
@@ -64,8 +66,10 @@ from pymc2.infrastructure.prefs import DEFAULT_VIEW as DEFAULT_CAMERA_VIEW
 from pymc2.infrastructure.prefs import (
     load_camera_views,
     load_volumes,
+    load_window_prefs,
     save_camera_views,
     save_volumes,
+    save_window_prefs,
 )
 from pymc2.presentation.audio import AudioBus
 from pymc2.presentation.briefing import (
@@ -139,8 +143,8 @@ _SAVE_SERVICE = SaveService()
 # setCameraView(0-3) + cameraAssign0-3 直源；键位空闲已核：F2-F5 未绑定）。
 CAMERA_VIEW_KEYS = (pygame.K_F2, pygame.K_F3, pygame.K_F4, pygame.K_F5)
 
-FIRE_MODE_KEY = pygame.K_f
-AUTO_COMMAND_KEY = pygame.K_q  # 托管开关（用户反馈：Q 键，A 回归左移；交互模式专属；--demo 双侧 AI 已就位，无效）
+FIRE_MODE_KEY = pygame.K_f  # W11 缺省显示值；消费点走 BINDINGS 查表（重绑即时生效）
+AUTO_COMMAND_KEY = pygame.K_q  # 托管开关（用户反馈：Q 键，A 回归左移；消费点同上走 BINDINGS）
 PAUSE_KEY = pygame.K_SPACE  # 2.16 暂停切换（结算 overlay 独立循环先消费空格=继续，互斥）
 PANEL_TAB_KEY = pygame.K_TAB  # H5 底栏页签循环（原版 buttons 12-14 点击切页——Mac 键位重排 TAB）
 JUMP_KEY = pygame.K_j  # 2.29 JumpJet（原版按钮 ID=4 语义；键位空闲已核：J 未绑定）
@@ -199,16 +203,27 @@ FORMATION_INDEX_LAST = 9
 # 键盘移动键位（用户反馈：Mac 上鼠标移动操作不便）：方向键四方向全支持；
 # WASD 全向（Q 键托管让出 A 后四键齐备）。KEYDOWN 触发单击一段；
 # 长按由 run_frame 每帧轮询续段（_poll_held_move）。
-MOVE_KEY_DIRECTIONS: dict[int, tuple[int, int]] = {
+# W11：箭头组固定保留（防重绑失联）+ WASD 四向走 BINDINGS 查表（重绑即时生效）。
+MOVE_ARROW_DIRECTIONS: dict[int, tuple[int, int]] = {
     pygame.K_UP: (0, -1),
     pygame.K_DOWN: (0, 1),
     pygame.K_LEFT: (-1, 0),
     pygame.K_RIGHT: (1, 0),
-    pygame.K_w: (0, -1),
-    pygame.K_s: (0, 1),
-    pygame.K_a: (-1, 0),
-    pygame.K_d: (1, 0),
 }
+
+
+def _move_key_directions() -> dict[int, tuple[int, int]]:
+    """箭头组 + BINDINGS 四向（WASD 缺省）合成查表——keymap 重绑后即时生效。"""
+    return {
+        **MOVE_ARROW_DIRECTIONS,
+        BINDINGS["move_up"]: (0, -1),
+        BINDINGS["move_down"]: (0, 1),
+        BINDINGS["move_left"]: (-1, 0),
+        BINDINGS["move_right"]: (1, 0),
+    }
+
+
+MOVE_KEY_DIRECTIONS: dict[int, tuple[int, int]] = _move_key_directions()  # 模块级缺省快照（存量引用兼容）
 KEYBOARD_MOVE_TILES = 5  # 单次按键沿方向移动的格数（模块常量，可调）
 MAX_FRAME_DT_S = 0.1
 CLICK_MAX_DRAG_PX = 4.0  # 拖拽位移低于该阈值视为单击（保留 M1 单击选中路径）
@@ -1192,7 +1207,7 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
         zoom_keys = (pygame.K_KP_PLUS, pygame.K_EQUALS, pygame.K_KP_MINUS, pygame.K_MINUS)
         if (
             isinstance(game.renderer, Renderer3D)
-            and ((shift and event.key in MOVE_KEY_DIRECTIONS) or event.key in zoom_keys)
+            and ((shift and event.key in _move_key_directions()) or event.key in zoom_keys)
             and game.renderer.handle_key(event.key, shift)
         ):
             return
@@ -1210,14 +1225,16 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
             _quicksave(game)  # W4 存档（FR-4.1）
         elif event.key == LOAD_KEY and not game.demo_mode:
             _quickload(game)  # W4 读档（FR-4.1）
-        elif event.key == FIRE_MODE_KEY:
+        elif event.key == BINDINGS["fire_mode"]:
             _cycle_fire_mode(game)
-        elif event.key == AUTO_COMMAND_KEY:
+        elif event.key == BINDINGS["auto_command"]:
             _toggle_auto_command(game)
         elif event.key == JUMP_KEY:
             _issue_jump_order(game)  # 2.29 JumpJet（J 键；互斥路由经 dispatcher/jump_mech）
         elif event.key == pygame.K_m:
             game.audio.toggle_mute()  # W7 静音开关（FR-3.4，键位空闲已核）
+        elif event.key == pygame.K_RETURN and event.mod & pygame.KMOD_ALT:
+            _toggle_fullscreen(game)  # W11 全屏切换（Alt+Enter——官方 FullScreen prefs 键同构）
         elif event.key == TIME_SCALE_DOWN_KEY:
             _shift_time_scale(game, -1)  # T6-3 减速
         elif event.key == TIME_SCALE_UP_KEY:
@@ -1245,8 +1262,8 @@ def handle_event(game: Game, event: pygame.event.Event) -> None:
                 _create_formation(game, index)  # 2.14 创建（Ctrl 态不清框选）
             else:
                 _recall_formation(game, index)  # 2.14 召回全选
-        elif event.key in MOVE_KEY_DIRECTIONS:
-            dx, dy = MOVE_KEY_DIRECTIONS[event.key]
+        elif event.key in _move_key_directions():
+            dx, dy = _move_key_directions()[event.key]
             if game.paused:
                 # 2.16：暂停期键盘移动同样入缓冲（sink 收集，恢复逐帧出队）。
                 _dispatch_formation_move(
@@ -1372,7 +1389,7 @@ def _poll_held_move(game: Game) -> None:
     if primary is None or primary.move_target is not None:
         return
     pressed = pygame.key.get_pressed()
-    for key, (dx, dy) in MOVE_KEY_DIRECTIONS.items():
+    for key, (dx, dy) in _move_key_directions().items():
         if pressed[key]:
             _dispatch_formation_move(
                 game.service,
@@ -1382,6 +1399,18 @@ def _poll_held_move(game: Game) -> None:
                 radio_hook=lambda uid: game.service.systems.call_radio("acknowledge", uid),
             )
             return
+
+
+def _toggle_fullscreen(game: Game) -> None:
+    """W11 Alt+Enter 全屏切换：prefs FullScreen 翻转落盘 + set_mode 重建
+    （SCALED 保留——逻辑 1280×720 不变，全屏物理拉伸）。dummy/不支持环境
+    静默（探针容错，功能零损失）。"""
+    _, _, full_screen = load_window_prefs()
+    full_screen = not full_screen
+    save_window_prefs(WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX, full_screen)
+    flags = pygame.SCALED | (pygame.FULLSCREEN if full_screen else 0)
+    with contextlib.suppress(pygame.error):
+        game.screen = pygame.display.set_mode((WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX), flags)
 
 
 def _request_screen(game: Game, state: str, apply: Callable[[Game], None] | None = None) -> None:
@@ -1782,6 +1811,7 @@ def _run_options(
     程序化回退）；画布 800×600 居中偏移（240,60）。
     ESC 返回主菜单；QUIT 返回 False（菜单层收口退出）。"""
     state = OptionsMenuState(*load_volumes())
+    state.full_screen = load_window_prefs()[2]  # W11 画质页全屏开关（prefs 官方键直源）
     offset = SHELL_OFFSET if layout is not None else (0, 0)
     while True:
         for event in pygame.event.get():
@@ -1802,6 +1832,11 @@ def _run_options(
                     if audio is not None:
                         audio.set_volumes(state.music_volume, state.betty_volume)
                     save_volumes(state.music_volume, state.betty_volume)
+                if click_action == "display_changed":  # W11：全屏开关翻转 → 重建 set_mode
+                    save_window_prefs(WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX, bool(state.full_screen))
+                    flags = pygame.SCALED | (pygame.FULLSCREEN if state.full_screen else 0)
+                    with contextlib.suppress(pygame.error):
+                        screen = pygame.display.set_mode((WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX), flags)
                 continue
             action = handle_options_event(state, event)
             if action == "back":
@@ -1810,6 +1845,11 @@ def _run_options(
                 if audio is not None:
                     audio.set_volumes(state.music_volume, state.betty_volume)
                 save_volumes(state.music_volume, state.betty_volume)
+            if action == "display_changed":  # W11：同点击路径（ENTER/←→ 切换）
+                save_window_prefs(WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX, bool(state.full_screen))
+                flags = pygame.SCALED | (pygame.FULLSCREEN if state.full_screen else 0)
+                with contextlib.suppress(pygame.error):
+                    screen = pygame.display.set_mode((WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX), flags)
         draw_options_menu(screen, state, layout, offset)
         pygame.display.flip()
         clock.tick(60)
@@ -2181,8 +2221,18 @@ def main(argv: Sequence[str] = ()) -> int:
     args = parse_args(argv)
     asset_pack = _load_asset_pack(args.mc2_assets)
     pygame.init()
+    load_key_bindings()  # W11：键位重映射档（prefs KeyBindings 节——缺省=现行常量）
     try:
-        screen = pygame.display.set_mode((WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX))
+        # W11 高 DPI 路径：逻辑分辨率恒 1280×720（布局硬编码零扰动）+ SCALED
+        # 物理上屏（Retina 2x 渲染——文字/精灵清晰度第一感知项）+ prefs
+        # FullScreen（prefs.cpp:191 官方键直源）。SCALED 不支持环境（dummy/
+        # 旧 SDL）回退普通窗口——功能零损失。
+        _, _, full_screen = load_window_prefs()
+        flags = pygame.SCALED | (pygame.FULLSCREEN if full_screen else 0)
+        try:
+            screen = pygame.display.set_mode((WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX), flags)
+        except pygame.error:
+            screen = pygame.display.set_mode((WINDOW_WIDTH_PX, WINDOW_HEIGHT_PX))
         clock = pygame.time.Clock()
         if args.mission_pak is not None:  # P3 内容驱动试玩（缺省关闭，存量路径不变）
             return _run_mission_pak_session(args, screen, asset_pack, clock)
