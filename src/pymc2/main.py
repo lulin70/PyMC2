@@ -115,6 +115,12 @@ from pymc2.presentation.options_menu import (
 )
 from pymc2.presentation.particles import FXDirector
 from pymc2.presentation.pilot_panel import PilotPanelState, draw_pilot_panel, handle_pilot_event
+from pymc2.presentation.pilot_review import (
+    PILOT_REVIEW_CONFIRM,
+    PilotReviewEntry,
+    PilotReviewState,
+    draw_pilot_review_screen,
+)
 from pymc2.presentation.renderer import WINDOW_HEIGHT_PX, WINDOW_WIDTH_PX, Renderer, plan_decorations
 from pymc2.presentation.renderer3d import Renderer3D
 from pymc2.presentation.salvage_screen import SALVAGE_CONFIRM, SalvageItem, SalvageMechState, draw_salvage_screen
@@ -2032,6 +2038,57 @@ def _run_salvage_phase(
                 return set(salvage.checked)
 
 
+def _run_pilot_review_phase(
+    screen: pygame.Surface,
+    clock: pygame.time.Clock,
+    state: CampaignState,
+    battle: BattleService,
+    result: MissionResult,
+    layout: ButtonLayout | None,  # W17：PilotReviewStatic/Button 官方布局（None=程序化面板）
+    list_rect: pygame.Rect | None,  # W17：PilotReviewRect0 官方列表区
+) -> None:
+    """W17 驾驶员检阅屏（PilotReviewScreen 官方语义）：结算流打捞屏后第二屏。
+
+    条目 = 幸存（roster 序——carryover 回写后名册即参战幸存序）+ 阵亡
+    （result.lost_unit_ids → battle.mechs 取 pilot 名——官方 DeadPilotListItem
+    KIA 框语义）；rank 徽标 = gunnery_rank 派生展示口径（promotePilot 显式
+    晋级留痕）。QUIT 由 game.running 收口（调用方 while running 域）。"""
+    lost_names: dict[str, str] = {}
+    for unit_id in result.lost_unit_ids:
+        mech = battle.mechs.get(unit_id)
+        if mech is not None and mech.pilot is not None:
+            lost_names[unit_id] = mech.pilot.name
+    entries: list[PilotReviewEntry] = []
+    for mech in state.roster:  # 幸存序（官方 ActivePilotListItem 语义）
+        if mech.pilot is not None:
+            rank = int(mech.pilot.gunnery_rank)
+            entries.append(
+                PilotReviewEntry(
+                    name=mech.pilot.name,
+                    kills=mech.pilot.kills,
+                    rank_label=f"Rank {rank + 1}",
+                    dead=False,
+                    mech_id=mech.id,
+                )
+            )
+    for unit_id, pilot_name in lost_names.items():  # 阵亡（官方 DeadPilotListItem KIA 框语义）
+        entries.append(PilotReviewEntry(name=pilot_name, kills=0, rank_label="", dead=True, mech_id=unit_id))
+    review = PilotReviewState(entries=entries)
+    offset = (0, 0)
+    if layout is not None:
+        width, height = layout.canvas_size
+        offset = (max(0, (WINDOW_WIDTH_PX - width) // 2), max(0, (WINDOW_HEIGHT_PX - height) // 2))
+    while True:
+        origin = draw_pilot_review_screen(screen, review, layout, list_rect, offset)
+        pygame.display.flip()
+        clock.tick(60)
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                return
+            if review.handle(event, origin, 36, 557) == PILOT_REVIEW_CONFIRM:
+                return
+
+
 def _run_refit_phase(
     state: CampaignState,
     refit: RefitService,
@@ -2457,6 +2514,18 @@ def main(argv: Sequence[str] = ()) -> int:
                     return False
                 if result.victory:
                     failed_mission_id = None  # B2：胜后重进 Operation 选择屏（组内多线时）
+                    # W17：驾驶员检阅屏（官方 MissionResults 结算流——打捞后第二屏；
+                    # demo 跳过——官方 skipPilotReview 同款门控语义，布局缺 → 程序化面板）
+                    if not args.demo and asset_pack is not None:
+                        _run_pilot_review_phase(
+                            screen,
+                            clock,
+                            state,
+                            battle,
+                            result,
+                            asset_pack.pilot_review_layout,
+                            asset_pack.pilot_review_list_rect,
+                        )
                     refit_shell = (
                         (screen, clock, (refit_bay, refit_purchase, refit_pilot)) if asset_pack is not None else None
                     )

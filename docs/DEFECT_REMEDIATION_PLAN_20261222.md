@@ -527,6 +527,42 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     W12 留痕）影响面有界（MSAA 缺省关）；API 未冻结 + CI 双栈（Vulkan
     软驱）改造风险。Reopening 条件四条留痕（MSAA 观感不达/API 冻结/
     OpenGL 弃用信号/超 GL4.1 特性需求）。
+* 2026-12-27 波 P3 内容深度盘点（W15-W20——五波提前收口确认 + W17 缺口收口）：
+  - S1 盘点（GAP_CLOSURE_PLAN 阶段 B 对照实仓）：①W15/B1 campaign.fit
+    战役树解析 ✓（infrastructure/campaign_fit.py + test_b1 13 组战役树
+    取证）；②W16/B2 Operation 选择屏 ✓（presentation/operation_select.py
+    + test_b2_operation_e2e）；③W18/B4 C-Bills 单货币 ✓（C_BILLS 单点
+    映射——面板槽位/结算/简报/修复/雇佣五处同源）；④W19/B5 驾驶员雇佣
+    市场 ✓（pilot_pool + refit.hire + test_b5_pilot_market_e2e）；⑤W20/B6
+    购买屏机甲立绘 ✓（artwork 注入 + test_b6_purchase_artwork_e2e）。
+    五波如实跳波（roadmap 成文时点早于 B 阶段收口——W7/W10 同口径）。
+  - S1 缺口考证（W17/B3）：打捞屏 ✓（salvage_screen + MCUI_MR_Layout
+    SalvageArea 前缀族）已收口；**PilotReview 驾驶员检阅屏未消费**——官方
+    MissionResults.cpp:71-91 结算流双屏序（打捞 → PilotReview 同 fit），
+    PilotReviewScreen.cpp:125-126 四前缀族（Static/Text/Rect/Button）+
+    :138 rects[0] 列表区 + DeadPilotListItem.cpp:375-381 KIA 框。官方无
+    独立「结算位图屏」——B3 结算位图化语义 = 本双屏序（裁决修正留痕）。
+  - S2 裁决（W17）：①MVP 范围 = 官方布局渲染（Static 铺底 + Rect0 列表
+    29,75-586,569 直源 + Button0 DONE @641,512）+ 条目双态（幸存 = 名/
+    kills/rank 徽标；阵亡 = KIA 前缀深红行）+ 确认收口；②晋级（promotePilot
+    /SkillTypeIcon/SkillMeter）留痕——PyMC2 无技能选择系统，rank 徽标 =
+    gunnery_rank 派生展示口径；③任务数（官方 ActivePilotListItem）留痕
+    ——Pilot 模型无 missions 计数；④skipPilotReview 门控 = demo 跳过
+    （官方开关语义同构）。
+  - W17 实现：①mc2_assets——pilot_review_layout/pilot_review_list_rect/
+    pilot_review_kia_rect 三属性（_read_fit_rect 泛化）+ 缓存哨兵；②
+    presentation/pilot_review.py 新建——PilotReviewEntry/PilotReviewState/
+    draw_pilot_review_screen 双路径（官方铺底/程序化回退）；③main.py——
+    _run_pilot_review_phase（幸存 roster 序 + 阵亡 lost_ids 取 pilot 名）
+    + 战役链接线（complete_mission 后 victory 分支、refit 前——官方结算
+    流时序）。
+  - 钉测：test_w17_pilot_review 10 例（确认/选择/空表/双路径绘制/KIA
+    分行/接线条目构建/源码 pin/真资产 Rect0+KIABox 官方位实证）。
+  - uat：scripts/test_w17_pilot_review_screenshot.py → docs/assets/
+    uat_w17/w17_pilot_review.png（官方金属铺底 + 四条目 + KIA 深红 +
+    DONE 完成按钮目检通过）。
+  - 门禁：ruff format/check 过、mypy 91 文件 0 error、全量回归（见 CI）。
+
 
 
 

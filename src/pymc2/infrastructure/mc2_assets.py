@@ -800,6 +800,10 @@ class MC2AssetPack:
         self._mission_title_cache: dict[str, str] = {}
         # B3 打捞列表区缓存（_FIT_UNPARSED 哨兵区分「已解析为 None」与「未解析」）。
         self._salvage_list_rect: pygame.Rect | None | object = _FIT_UNPARSED
+        # W17 PilotReview 屏解析缓存（同 fit 承载——MissionResults.cpp:71-91 双屏序）。
+        self._pilot_review_layout: ButtonLayout | None | object = _FIT_UNPARSED
+        self._pilot_review_list_rect: pygame.Rect | None | object = _FIT_UNPARSED
+        self._pilot_review_kia_rect: pygame.Rect | None | object = _FIT_UNPARSED
         # W1 任务 1：pak texture_id → Textures/64/*.tga 路径索引（triple fallback）
         self._texture_index: dict[int, Path] = {}
         self._undefined_tga_path: Path | None = None  # undefined.tga fallback sprite
@@ -1735,6 +1739,52 @@ class MC2AssetPack:
                     )
             self._salvage_list_rect = rect
         return cast("pygame.Rect | None", self._salvage_list_rect)
+
+    @property
+    def pilot_review_layout(self) -> ButtonLayout | None:
+        """W17 PilotReview 屏官方布局（lazy 缓存）：MCUI_MR_Layout.fit 同 fit 双屏
+        （MissionResults.cpp:71-91 直源——打捞屏后驾驶员检阅屏）。
+
+        PilotReviewScreen.cpp:125-126 LogisticsScreen::init 四前缀族直源——
+        PilotReviewStatic0..18 铺底 + PilotReviewButton0（DONE @641,512）。
+        缺失/零解析 → None（渲染层程序化面板回退）。"""
+        return self._fit_button_layout(
+            SALVAGE_FIT_RELPATH, static_prefix="PilotReviewStatic", button_prefix="PilotReviewButton"
+        )
+
+    @property
+    def pilot_review_list_rect(self) -> pygame.Rect | None:
+        """PilotReviewRect0 列表区（lazy 缓存）：PilotReviewArea.cpp:138 pilotListBox
+        .init(rects[0]) 直源——fit 实证 29,75 → 586,569。缺失/键不全 → None。"""
+        if self._pilot_review_list_rect is _FIT_UNPARSED:
+            self._pilot_review_list_rect = self._read_fit_rect("PilotReviewRect0")
+        return cast("pygame.Rect | None", self._pilot_review_list_rect)
+
+    @property
+    def pilot_review_kia_rect(self) -> pygame.Rect | None:
+        """PilotReviewKIABox 首条 KIA 条目框（lazy 缓存）：DeadPilotListItem.cpp:375
+        s_area->init(file, "PilotReviewKIABox") 直源——fit 实证 26,0 226×87
+        （相对列表区滚动域坐标）。缺失/键不全 → None。"""
+        if self._pilot_review_kia_rect is _FIT_UNPARSED:
+            self._pilot_review_kia_rect = self._read_fit_rect("PilotReviewKIABox")
+        return cast("pygame.Rect | None", self._pilot_review_kia_rect)
+
+    def _read_fit_rect(self, section: str) -> pygame.Rect | None:
+        """SALVAGE_FIT_RELPATH 单节 Rect 读取（left/right/top/bottom 小写键——
+        salvage_list_rect 同构泛化）。缺失/键不全 → None。"""
+        fit_path = self.root / "Data" / SALVAGE_FIT_RELPATH
+        if not fit_path.is_file():
+            return None
+        sections = parse_fit_sections(fit_path.read_text(encoding="utf-8", errors="replace"))
+        area = sections.get(section)
+        if area is None or not {"left", "right", "top", "bottom"} <= area.keys():
+            return None
+        return pygame.Rect(
+            int(area["left"]),
+            int(area["top"]),
+            int(area["right"]) - int(area["left"]),
+            int(area["bottom"]) - int(area["top"]),
+        )
 
     @property
     def loading_screen_layout(self) -> ButtonLayout | None:
