@@ -373,6 +373,45 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
   - 教训留痕：官方 d3f 无空格字形（CHAR_RANGE 33 起、code 32 空槽不入表）
     ——宽度直算须 `if c in official.glyphs` 防 KeyError。
   - 门禁：ruff format/check 过、mypy 89 文件 0 error、全量回归（见 CI）。
+* 2026-12-27 波 P1-W9（Betty 全量直源 + 数字音乐 DMS 直源接线）：
+  - S1 考证：①Betty——mclib/sounds.h:170-226 BETTY_0..53 枚举（MAX=54）
+    × betty.rsp 行序（soundsys.cpp:829-847 playBettySample → seekPacket(id)
+    packet 序 = rsp 直序；单通道占先 :831 bettySoundBite==NULL 门）；官方
+    触发点全景（objective.cpp:1919/1932 目标完成/不可成、controlgui.cpp
+    :381/386 部署倒计时、missionresults/mechcmd2:2162-2164 结算、promo
+    四档 pilotreviewarea:1504-1520 等）。②音乐——SOUND.SND [DigitalMusic]
+    NumDMS=34（st DMS{i}=music{NN} + DMSLoop{i} + DMSVolume{i} 官方值
+    0.8/0.7/1.0）；主菜单 mcl_mm.fit:26 [Tunes] TuneId=27（mainmenu.cpp
+    :102/:476 直源）；结算 mission.cpp:684-688 WIN/LOSE_TUNE_0=DMS8/9；
+    任务曲链 mission fit `uc scenarioTuneNum`（mc2_01.fit:1620=0 实证）→
+    abl playDigitalMusic(MissionStartTune) → DMS{id}。
+  - S2 裁决：①Betty 池全量 54 条（key=stem），play_betty(id) 官方单通道
+    占先（pygame reserved 0 号通道 get_busy 门——老 play_voice 统一走门）；
+    ②事件挂接只做 PyMC2 已有对应点：objective 完成（MissionScript._update_
+    objectives 状态翻转 → betty_requests 队列 → main.py drain——objective
+    .cpp:1932 官方同构；CANNOT_COMP_OBJ/SECOND_OBJ_NO_COMP 无 FAILED 写入
+    点不挂接留痕）、部署倒计时 30s/2min 不挂接（PyMC2 DEPLOY_FREEZE_S=3s
+    ≠ 官方分钟级摆位窗口——阈值永不触发，留痕）；③音乐三 API 替换旧
+    start_bgm(mc2_XX)（mc2_XX.wav 非官方 DigitalMusic 块内容——DMS 直源
+    退役旧链）：start_menu_music(27 loop)/start_mission_tune(scenarioTune
+    Num)/play_result_tune(win→8/lose→9)；音量 = music_volume × DMSVolume
+    （soundsys.cpp:529 直源乘积）。
+  - W9 实现：①audio.py——_BETTY_SAMPLES 54 stem（枚举注释对照）+ _DIGITAL_
+    MUSIC 34 三元组 + MENU/WIN/LOSE/BETTY_* 常量 + play_betty/_play_betty_
+    stem 占先 + _play_dms 统一出口 + 三 API；_load_voices 全量；set_volumes
+    保留 DMSVolume 乘积；start_bgm 退役。②mission_script.py——ScriptEngine
+    .betty_requests + _update_objectives 完成翻转 append（BETTY_OBJECTIVE_
+    COMPLETE=4 本地常量，不反向依赖 presentation）。③mission_pak.py——
+    scenario_tune_from_fit 正则读取（缺文件/无字段 → None）。④main.py——
+    菜单进 start_menu_music + 两出口 stop_bgm（mixer 全局实例丢弃不停音）、
+    任务曲 start_mission_tune(pack fit 读取缺省 0)、结算 stop_bgm +
+    play_result_tune + play_voice、战斗循环 betty_requests drain。
+  - 钉测：test_fc_bgm_voice 重写（DMS 三 API 6 例 + TestBettyDirectSource
+    直序锚点/越界静默 4 例 + TestScenarioTuneFit 2 例）+ test_mission_script
+    betty_requests 2 断言（完成入队/不可逆不重复）——43 passed。
+  - 探针实证（真资产）：DMS 曲在册 34/34、Betty 在册 54/54、mc2_01
+    scenarioTuneNum=0、占先门过、menu stem=music27、result stem=music08。
+  - 门禁：ruff format/check 过、mypy 89 文件 0 error、全量回归（见 CI）。
 
 
 

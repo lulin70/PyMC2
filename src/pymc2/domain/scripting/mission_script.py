@@ -37,6 +37,12 @@ if TYPE_CHECKING:
     from pymc2.services.battle_service import BattleService
     from pymc2.services.campaign_state import CampaignState
 
+# W9 Betty 目标语音（官方 objective.cpp:1932 setObjectiveStatus 内播直源；
+# sounds.h:174 枚举值——domain 层本地常量，audio 层同值消费不反向依赖）。
+# 官方 CANNOT_COMP_OBJ(3)/SECOND_OBJ_NO_COMP(37) 无 PyMC2 状态写入点
+# （W1 简化：FAILED 无触发路径）→ 不挂接留痕。
+BETTY_OBJECTIVE_COMPLETE = 4
+
 
 class MissionScriptError(ValueError):
     """任务脚本加载错误：JSON 语法 / 结构缺失 / 未知 kind / 必需参数缺失。"""
@@ -187,6 +193,9 @@ class ScriptEngine:
         self.tick_count = 0
         self._fire_counts: dict[str, int] = {}
         self._last_fire_ticks: dict[str, int] = {}
+        # W9 Betty 目标语音请求队列（objective.cpp:1919/1932 官方 setObjectiveStatus
+        # 内播同构）：状态翻转处 append，main.py 战斗循环 drain → AudioBus.play_betty。
+        self.betty_requests: list[int] = []
 
     def attach(self, battle: BattleService) -> None:
         """挂到战局：battle_service.tick 每帧末尾回调本引擎（触发器评估驱动点）。
@@ -252,6 +261,7 @@ class ScriptEngine:
             # W1 简化：obj.trigger_id 匹配同名 Trigger ID，Trigger 累计触发次数 >0 → Objective 完成
             if obj.trigger_id and self.fire_count(obj.trigger_id) > 0:
                 obj.status = ObjectiveStatus.COMPLETED
+                self.betty_requests.append(BETTY_OBJECTIVE_COMPLETE)  # W9 objective.cpp:1932 直源
 
         # 自动胜负判定（PRIMARY 目标驱动）
         if self.script.objectives.all_primary_completed():

@@ -301,6 +301,60 @@ class TestObjectiveEngineIntegration:
         assert "destroy_base" in fired
         assert objectives.objectives[0].status == ObjectiveStatus.COMPLETED
 
+    def test_objective_complete_requests_betty_voice(self) -> None:
+        """W9：目标完成 → betty_requests 队列入 BETTY_OBJECTIVE_COMPLETE(4)
+        （objective.cpp:1932 setObjectiveStatus 内播官方直源；drain 语义由
+        main.py 战斗循环消费）。"""
+        from pymc2.domain.scripting.mission_script import BETTY_OBJECTIVE_COMPLETE
+        from pymc2.domain.scripting.objective import (
+            Objective,
+            ObjectiveSet,
+            ObjectiveStatus,
+            ObjectiveType,
+        )
+
+        objectives = ObjectiveSet(
+            objectives=[
+                Objective(
+                    id="obj_01",
+                    type=ObjectiveType.PRIMARY,
+                    description="Destroy enemy base",
+                    trigger_id="destroy_base",
+                    status=ObjectiveStatus.PENDING,
+                ),
+            ]
+        )
+        script = mission_script_from_dict(
+            {
+                "script_id": "mission_01",
+                "triggers": [
+                    {
+                        "id": "destroy_base",
+                        "condition": {"kind": "enemy_destroyed"},
+                        "actions": [],
+                    }
+                ],
+            }
+        )
+        script = MissionScript(
+            script_id=script.script_id,
+            triggers=script.triggers,
+            elevation=script.elevation,
+            objectives=objectives,
+        )
+        context = ScriptContext(battle=_battle_with_player())
+        engine = ScriptEngine(script, context)
+        assert engine.betty_requests == []  # 初始空
+        battle = context.battle
+        battle.add_mech(Mech("ex-01", Faction.ENEMY, 0.0, 0.0))
+        ex = battle.get("ex-01")
+        assert ex is not None
+        ex.take_damage(ex.max_hull)
+        engine.tick(battle)
+        assert engine.betty_requests == [BETTY_OBJECTIVE_COMPLETE]  # W9：完成即请求播报
+        engine.tick(battle)  # 状态不可逆 → 不重复请求
+        assert engine.betty_requests == [BETTY_OBJECTIVE_COMPLETE]
+
     def test_all_primary_completed_sets_victory(self) -> None:
         """所有 PRIMARY 完成 → ScriptContext.outcome = \"victory\"。"""
         from pymc2.domain.scripting.objective import (

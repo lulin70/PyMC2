@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pymc2.infrastructure.mission_pak import scenario_tune_from_fit
 from pymc2.infrastructure.prefs import (
     DEFAULT_BETTY_VOLUME,
     DEFAULT_MUSIC_VOLUME,
@@ -23,7 +24,7 @@ from pymc2.infrastructure.prefs import (
     save_camera_views,
     save_volumes,
 )
-from pymc2.presentation.audio import VOICE_EVENT_FILES, AudioBus
+from pymc2.presentation.audio import BETTY_SAMPLES, DIGITAL_MUSIC, VOICE_EVENT_FILES, AudioBus
 
 if TYPE_CHECKING:
     pass
@@ -82,8 +83,9 @@ class TestVolumePrefs:
 class TestAudioBusBgmVoice:
     @pytest.fixture()
     def pack_root(self, tmp_path: Path) -> Path:
-        _write_wav(tmp_path / "mc2_01.wav")
         _write_wav(tmp_path / "sfx_ppc_fire_combo.wav")
+        for stem in ("music00", "music08", "music09", "music27"):  # W9 DMS 锚点曲（任务/胜/负/主菜单）
+            _write_wav(tmp_path / f"{stem}.wav")
         betty = tmp_path / "Betty"
         betty.mkdir()
         _write_wav(betty / "cmp_mis_obj.wav")
@@ -102,24 +104,37 @@ class TestAudioBusBgmVoice:
         assert VOICE_EVENT_FILES["defeat"] == "cmp_res_lose"
         assert VOICE_EVENT_FILES["mission_start"] == "cmp_mis_obj"
 
-    def test_start_bgm_plays_and_stops(self, bus: AudioBus) -> None:
-        bus.start_bgm("mc2_01")
-        assert bus._bgm is not None and bus._bgm_stem == "mc2_01"  # noqa: SLF001
+    def test_start_mission_tune_plays_and_stops(self, bus: AudioBus) -> None:
+        # W9：任务曲官方直源（scenarioTuneNum=0 → DMS0=music00 单发——mc2_01.fit:1620 实证）
+        bus.start_mission_tune(0)
+        assert bus._bgm is not None and bus._bgm_stem == "music00"  # noqa: SLF001
         bus.stop_bgm()
         assert bus._bgm is None and bus._bgm_stem is None  # noqa: SLF001
 
-    def test_start_bgm_missing_track_silent(self, bus: AudioBus) -> None:
-        bus.start_bgm("mc2_99")  # 官方无此曲 → 宁缺勿错静音
+    def test_start_mission_tune_missing_track_silent(self, bus: AudioBus) -> None:
+        bus.start_mission_tune(33)  # 官方无 music33 件（本包） → 宁缺勿错静音
         assert bus._bgm is None  # noqa: SLF001
 
-    def test_start_bgm_same_stem_no_restart(self, bus: AudioBus) -> None:
-        bus.start_bgm("mc2_01")
-        sound = bus._bgm  # noqa: SLF001
-        bus.start_bgm("mc2_01")
-        assert bus._bgm is sound  # noqa: SLF001 同曲不重播
+    def test_start_mission_tune_clamps_negative(self, bus: AudioBus) -> None:
+        bus.start_mission_tune(-3)  # 官方 uc 无符号语义 → 钳 0
+        assert bus._bgm_stem == "music00"  # noqa: SLF001
+
+    def test_start_menu_music_loops(self, bus: AudioBus) -> None:
+        # W9：主菜单曲（mcl_mm.fit:26 TuneId=27 → DMS27 loop）
+        bus.start_menu_music()
+        assert bus._bgm_stem == "music27"  # noqa: SLF001
+        bus.stop_bgm()
+
+    def test_play_result_tune_win_lose(self, bus: AudioBus) -> None:
+        # W9：结算曲官方直源（mission.cpp:684-688 WIN/LOSE_TUNE_0 = DMS8/9 单发）
+        bus.play_result_tune(True)
+        assert bus._bgm_stem == "music08"  # noqa: SLF001
+        bus.play_result_tune(False)  # 换曲先停旧曲（官方 STREAM1 单流）
+        assert bus._bgm_stem == "music09"  # noqa: SLF001
+        bus.stop_bgm()
 
     def test_mute_stops_bgm(self, bus: AudioBus) -> None:
-        bus.start_bgm("mc2_01")
+        bus.start_mission_tune(0)
         assert bus.toggle_mute() is True
         assert bus._bgm is None  # noqa: SLF001 静音即停循环音
 
@@ -131,11 +146,62 @@ class TestAudioBusBgmVoice:
         bus._ensure_ready()  # noqa: SLF001
         if not bus.enabled:  # dummy 驱动 mixer 不可用 → 全部静默（跳过断言不假绿）
             pytest.skip("mixer unavailable")
-        assert "victory" in bus._voices  # noqa: SLF001
+        assert "cmp_res_win" in bus._voices  # noqa: SLF001  W9 语音池 key=stem（betty.rsp 直序）
         assert bus._sounds["fire:ppc"] is not None  # noqa: SLF001
+
+    def test_play_betty_out_of_range_silent(self, bus: AudioBus) -> None:
+        # 官方 playBettySample 越界 return -1 同口径：静默不炸
+        bus.play_betty(-1)
+        bus.play_betty(54)
+        assert bus._betty_channel is None or not bus._betty_channel.get_busy()  # noqa: SLF001
 
     def test_payload_written_by_volume_save_readable(self, tmp_path: Path) -> None:
         path = tmp_path / "prefs.json"
         save_volumes(0.5, 0.5, path)
         payload = json.loads(path.read_text(encoding="utf-8"))
         assert payload["MusicVolume"] == 0.5 and payload["BettyVolume"] == 0.5
+
+
+class TestBettyDirectSource:
+    """W9 Betty 全量直源钉测（sounds.h:170-226 × betty.rsp 直序——防手滑改动）。"""
+
+    def test_betty_samples_count_and_order_anchors(self) -> None:
+        # MAX_BETTY_SAMPLES=54 官方直源（sounds.h:226）；首尾 + 关键锚点直序
+        assert len(BETTY_SAMPLES) == 54
+        assert BETTY_SAMPLES[0] == "cmp_log_weight"  # 0 DROP_WEIGHT_EXCEEDED
+        assert BETTY_SAMPLES[4] == "cmp_mis_obj"  # 4 OBJECTIVE_COMPLETE（objective.cpp:1932）
+        assert BETTY_SAMPLES[18] == "cmp_res_win"  # 18 MISSION_WON（mechcmd2.cpp:2164）
+        assert BETTY_SAMPLES[19] == "cmp_log_deploy"  # 19 DEPLOY_MSG
+        assert BETTY_SAMPLES[28] == "cmp_log_newstuff"  # 28 NEW_EQUIPMENT（战利品）
+        assert BETTY_SAMPLES[53] == "cmp_sensor_cap"  # 53 SENSOR_CAPTURED
+
+    def test_voice_event_files_align_with_samples(self) -> None:
+        # 老 F-C key 全部落入官方枚举序（同 stem 双入口一致性）
+        for stem in VOICE_EVENT_FILES.values():
+            assert stem in BETTY_SAMPLES
+
+    def test_digital_music_anchors(self) -> None:
+        # SOUND.SND [DigitalMusic] NumDMS=34 直源锚点（loop/音量官方值）
+        assert len(DIGITAL_MUSIC) == 34
+        assert DIGITAL_MUSIC[0] == ("music00", False, 0.8)  # Mission Start（mc2_01.fit:1620）
+        assert DIGITAL_MUSIC[8] == ("music08", False, 0.8)  # WIN_TUNE_0（mission.cpp:684）
+        assert DIGITAL_MUSIC[20] == ("music20", True, 0.8)  # Logistics（campaign.fit:134）
+        assert DIGITAL_MUSIC[21][2] == 0.7  # Ambient 官方 0.7 音量档
+        assert DIGITAL_MUSIC[27] == ("music27", True, 0.8)  # 主菜单（mcl_mm.fit:26 TuneId=27）
+        assert DIGITAL_MUSIC[28] == ("music28", True, 0.8)  # Results（missionresults.cpp:192）
+        assert DIGITAL_MUSIC[33] == ("music33", False, 1.0)  # EndCredits 官方 1.0 档
+
+
+class TestScenarioTuneFit:
+    """W9 任务曲 fit 读取钉测（mission fit `uc scenarioTuneNum` 全局变量直源）。"""
+
+    def test_parse_and_missing(self, tmp_path: Path) -> None:
+        fit = tmp_path / "mc2_01.fit"
+        fit.write_text("...\nuc scenarioTuneNum = 0\n...\n", encoding="utf-8")
+        assert scenario_tune_from_fit(fit) == 0
+        fit.write_text("uc scenarioTuneNum = 5\n", encoding="utf-8")
+        assert scenario_tune_from_fit(fit) == 5
+        empty = tmp_path / "mc2_02.fit"
+        empty.write_text("[Part1]\n", encoding="utf-8")
+        assert scenario_tune_from_fit(empty) is None  # 无字段 → None（调用方缺省 0）
+        assert scenario_tune_from_fit(tmp_path / "absent.fit") is None  # 文件缺失 → None

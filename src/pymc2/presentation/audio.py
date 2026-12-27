@@ -85,6 +85,122 @@ _VOICE_EVENT_FILES: dict[str, str] = {
 }
 VOICE_EVENT_FILES = _VOICE_EVENT_FILES  # 公开契约别名（测试消费）
 
+# W9 Betty 全量 54 条（官方双直源）：mclib/sounds.h:170-226 BETTY_0..53 枚举
+# × betty.rsp 行序（soundsys.cpp:847 playBettySample → seekPacket(id) packet
+# 序 = rsp 直序）——索引 i → rsp 第 i 行 stem。老 key（VOICE_EVENT_FILES）
+# 经官方枚举核对：mission_start=cmp_mis_obj(4 OBJECTIVE_COMPLETE)、
+# victory=cmp_res_win(18 MISSION_WON)、defeat=cmp_res_lose(11 MISSION_LOST)、
+# deploy=cmp_log_deploy(19 DEPLOY_MSG)、loot=cmp_log_newstuff(28 NEW_EQUIPMENT)。
+_BETTY_SAMPLES: tuple[str, ...] = (
+    "cmp_log_weight",  # 0 DROP_WEIGHT_EXCEEDED
+    "cmp_mis_air",  # 1 AIR_SUPERIORITY
+    "cmp_mis_compon",  # 2 COMPONENTS_CAPTURED
+    "cmp_mis_nogo",  # 3 CANNOT_COMP_OBJ（objective.cpp:1919）
+    "cmp_mis_obj",  # 4 OBJECTIVE_COMPLETE（objective.cpp:1932）
+    "cmp_mis_point",  # 5 NEW_LEADER
+    "cmp_mis_rp",  # 6 RESOURCE_CAPTURED
+    "cmp_mis_thirty",  # 7 THIRTY_LEFT（controlgui.cpp:386 部署倒计时 30s）
+    "cmp_mis_two",  # 8 TWO_MIN_LEFT（controlgui.cpp:381 部署倒计时 2min）
+    "cmp_mlt",  # 9 PERIMETER_BREACH
+    "cmp_res_bonus",  # 10 LOW_DROP_WEIGHT
+    "cmp_res_lose",  # 11 MISSION_LOST（mechcmd2.cpp:2162）
+    "cmp_res_obj_1",  # 12 PRI_OBJ_1_WON
+    "cmp_res_obj_2",  # 13 PRI_OBJ_2_WON
+    "cmp_res_obj_3",  # 14 PRI_OBJ_3_WON
+    "cmp_res_sec_obj_1",  # 15 SEC_OBJ_1_WON
+    "cmp_res_sec_obj_2",  # 16 SEC_OBJ_2_WON
+    "cmp_res_sec_obj_3",  # 17 SEC_OBJ_3_WON
+    "cmp_res_win",  # 18 MISSION_WON（mechcmd2.cpp:2164）
+    "cmp_log_deploy",  # 19 DEPLOY_MSG（mpparameterscreen.cpp:794）
+    "cmp_mis_repair",  # 20 REPAIR_COMPLETE
+    "cmp_mis_norepair",  # 21 REPAIR_INCOMPLETE
+    "cmp_mis_arty",  # 22 ARTILLERY_AVAILABLE
+    "cmp_mis_sensor",  # 23 SENSOR_PROBE_AVAIL
+    "cmp_mis_camera",  # 24 CAMERA_DRONE_AVAIL
+    "cmp_log_greet",  # 25 NEW_CAMPAIGN（logistics.cpp:841）
+    "cmp_log_vid",  # 26 OP_VIDEO
+    "cmp_log_param",  # 27 BAD_FORCE_SELECTION
+    "cmp_log_newstuff",  # 28 NEW_EQUIPMENT（战利品入账）
+    "cmp_log_newstuff_spec_comp",  # 29 NEW_COMPONENT
+    "cmp_log_newstuff_spec_mech",  # 30 NEW_MECH
+    "cmp_log_newstuff_spec_pilot",  # 31 NEW_PILOT
+    "cmp_log_newstuff_spec_mw",  # 32 NEW_MECHWARRIOR
+    "cmp_log_newstuff_spec_veh",  # 33 NEW_VEHICLE
+    "cmp_mlt_sensor",  # 34 SENS_TWR_CONTACT（bldng.cpp:952）
+    "cmp_mlt_sensor_dest",  # 35 SENS_TWR_DESTROYED
+    "cmp_mlt_perimeter_dest",  # 36 PERIMETER_ALARM_DEST
+    "cmp_mis_2nogo",  # 37 SECOND_OBJ_NO_COMP
+    "cmp_powerup",  # 38 POWERUP（mech.cpp:4833）
+    "cmp_resources",  # 39 RESOURCES（bldng.cpp:966-970）
+    "cmp_guardtowerattack",  # 40 GUARDATTACK
+    "cmp_guardtowerdestroyed",  # 41 GUARDDESSTROYED
+    "cmp_promo_reg",  # 42 PROMOREG（pilotreviewarea.cpp:1520）
+    "cmp_promo_vet",  # 43 PROMOVET（:1515）
+    "cmp_promo_eli",  # 44 PROMOELI（:1510）
+    "cmp_promo_ace",  # 45 PROMOACE（:1504）
+    "cmp_new_mech",  # 46 NEW_MECHS（mechpurchasescreen.cpp:225）
+    "cmp_new_pilot",  # 47 NEW_PILOTS（pilotreadyscreen.cpp:288）
+    "cmp_new_weapon",  # 48 NEW_WEAPONS（mechlabscreen.cpp:757）
+    "cmp_recap_build",  # 49 BUILDING_RECAPTURED（bldng.cpp:898）
+    "cmp_turrets_off",  # 50 GENERATOR_DESTROYED（turret.cpp:633）
+    "cmp_repair_deplete",  # 51 REPAIR_GONE（mover.cpp:6760）
+    "cmp_minelayer_deplete",  # 52 MINES_GONE（gvehicl.cpp:4452）
+    "cmp_sensor_cap",  # 53 SENSOR_CAPTURED（bldng.cpp:952 语义近邻）
+)
+BETTY_SAMPLES = _BETTY_SAMPLES  # 公开契约别名（测试消费）
+MAX_BETTY_SAMPLES = len(_BETTY_SAMPLES)  # sounds.h:226 直源同数（54 实证）
+
+# W9 数字音乐 34 曲（官方 SOUND.SND [DigitalMusic] 直源——soundsys.cpp:169-213
+# seekBlock("DigitalMusic") 读 st DMS{i}/b DMSLoop{i}/f DMSVolume{i}；sounds.h
+# :132-167 消费枚举锚点：MISSION_START 0-4/CONTACT 5-7/WIN 8/LOSE 9/COMBAT
+# 14-19/GAME_FINALE 20/BACKGROUND 21/LOGISTICS 22/CREDITS 23/RESULTS 28）：
+# (stem, loop, volume) 三元组。
+_DIGITAL_MUSIC: tuple[tuple[str, bool, float], ...] = (
+    ("music00", False, 0.8),  # 0 Mission Start（mc2_01.fit:1620 scenarioTuneNum=0 实证）
+    ("music01", False, 0.8),  # 1 Mission Start
+    ("music02", False, 0.8),  # 2 Mission Start
+    ("music03", False, 0.8),  # 3 Mission Start
+    ("music04", False, 0.8),  # 4 Mission Start
+    ("music05", False, 0.8),  # 5 Contact/Start
+    ("music06", False, 0.8),  # 6 Contact/Start
+    ("music07", False, 0.8),  # 7 Contact/Start
+    ("music08", False, 0.8),  # 8 Win Tune（mission.cpp:684 WIN_TUNE_0）
+    ("music09", False, 0.8),  # 9 Lose Tune（mission.cpp:688 LOSE_TUNE_0）
+    ("music10", False, 0.8),  # 10 Mission Start
+    ("music11", False, 0.8),  # 11 Mission Start
+    ("music12", False, 0.8),  # 12 Mission Start
+    ("music13", False, 0.8),  # 13 Mission Start
+    ("music14", True, 0.8),  # 14 Combat loop
+    ("music15", True, 0.8),  # 15 Combat loop
+    ("music16", True, 0.8),  # 16 Combat loop
+    ("music17", True, 0.8),  # 17 Combat loop
+    ("music18", True, 0.8),  # 18 Combat loop
+    ("music19", True, 0.8),  # 19 Combat loop
+    ("music20", True, 0.8),  # 20 Logistics（campaign.fit:134 Tune=20 直源）
+    ("music21", True, 0.7),  # 21 Ambient loop
+    ("music22", True, 0.8),  # 22 Logistics（campaign.fit:18 Tune=22 直源）
+    ("music23", True, 0.8),  # 23 Logistics（campaign.fit:207 Tune=23 直源）
+    ("music24", False, 0.8),  # 24 Sensor/LOS tune
+    ("music25", True, 0.7),  # 25 Ambient loop
+    ("music26", True, 0.7),  # 26 Ambient loop
+    ("music27", True, 0.8),  # 27 Splash loop（mcl_mm.fit:26 主菜单 TuneId=27 直源）
+    ("music28", True, 0.8),  # 28 Results loop（missionresults.cpp:192）
+    ("music29", False, 0.8),  # 29 Mission Cue
+    ("music30", False, 0.8),  # 30 Mission Cue
+    ("music31", True, 0.7),  # 31 Ambient loop
+    ("music32", False, 1.0),  # 32 Vista cue
+    ("music33", False, 1.0),  # 33 EndCredits
+)
+DIGITAL_MUSIC = _DIGITAL_MUSIC  # 公开契约别名（测试消费）
+MENU_MUSIC_ID = 27  # mcl_mm.fit [Tunes] TuneId=27（MainMenu::init mainmenu.cpp:102 直源）
+WIN_TUNE_ID = 8  # sounds.h:144 WIN_TUNE_0（mission.cpp:684）
+LOSE_TUNE_ID = 9  # sounds.h:145 LOSE_TUNE_0（mission.cpp:688）
+BETTY_THIRTY_LEFT = 7  # sounds.h:177（controlgui.cpp:386）
+BETTY_TWO_MIN_LEFT = 8  # sounds.h:178（controlgui.cpp:381）
+BETTY_OBJECTIVE_COMPLETE = 4  # sounds.h:174（objective.cpp:1932）
+BETTY_CANNOT_COMP_OBJ = 3  # sounds.h:173（objective.cpp:1919）
+BETTY_SECOND_OBJ_NO_COMP = 37  # sounds.h:207
+
 
 def synthesize_sfx(kind: str, sample_rate: int = SFX_SAMPLE_RATE) -> array.array[int]:
     """合成一类音效：16bit 有符号单声道采样序列（长度 = 时长×采样率，四类一致）。
@@ -143,6 +259,7 @@ class AudioBus:
         self.music_volume = 0.8  # 缺省档（官方滑条语义留痕：prefs.cpp writeIdLong）
         self.betty_volume = 0.9
         self._voices: dict[str, pygame.mixer.Sound] = {}
+        self._betty_channel: pygame.mixer.Channel | None = None  # W9 官方 Betty 单通道（soundsys.cpp:831 占先语义）
         self._bgm: pygame.mixer.Sound | None = None
         self._bgm_stem: str | None = None
         self._radio: dict[str, pygame.mixer.Sound] = {}  # G1：p{N}:{event} → 已加载语音
@@ -218,22 +335,27 @@ class AudioBus:
         return self.muted
 
     def set_volumes(self, music_volume: float, betty_volume: float) -> None:
-        """F-C 双音量注入（prefs 官方键语义；钳 0-1）。已加载 BGM 即时生效。"""
+        """F-C 双音量注入（prefs 官方键语义；钳 0-1）。已加载 BGM 即时生效
+        （W9：保留 DMSVolume 官方乘积——music_volume × digitalMusicVolume）。"""
         self.music_volume = max(0.0, min(1.0, music_volume))
         self.betty_volume = max(0.0, min(1.0, betty_volume))
-        if self._bgm is not None:
-            self._bgm.set_volume(self.music_volume)
+        if self._bgm is not None and self._bgm_stem is not None:
+            dms_volume = next((v for stem, _loop, v in _DIGITAL_MUSIC if stem == self._bgm_stem), 1.0)
+            self._bgm.set_volume(self.music_volume * dms_volume)
 
-    def start_bgm(self, stem: str) -> None:
-        """F-C 任务 BGM：官方曲 stem（sfx_index 根层，mc2_XX 任务曲命名）→
-        loops=-1 循环播放，music_volume 混音。缺曲/未启用 → 静默（宁缺勿错，
-        不复用他任务曲）。换曲先停旧曲（单 BGM 通道）。"""
+    def _play_dms(self, music_id: int, *, loops: int | None = None) -> None:
+        """W9 数字音乐统一出口（soundsys.cpp:690 digitalStream.init 直源同构）：
+        DMS{music_id} → (stem, loop, volume) → sfx_index 查件 → Sound。音量 =
+        music_volume × DMSVolume（soundsys.cpp:529 digitalMasterVolume ×
+        musicVolume × digitalMusicVolume[id] 直源乘积）；loops 缺省按 DMSLoop
+        直源（t → -1 循环、f → 单发）。换曲先停旧曲（官方 STREAM1 单流语义）。
+        缺曲/越界/未启用 → 静默（宁缺勿错）。"""
         self._ensure_ready()
         if not self.enabled or self.muted or self._pack is None:
             return
-        if self._bgm_stem == stem:
+        if not 0 <= music_id < len(_DIGITAL_MUSIC):
             return
-        self.stop_bgm()
+        stem, dms_loop, dms_volume = _DIGITAL_MUSIC[music_id]
         path = self._pack.sfx_index().get(stem)
         if path is None:
             return
@@ -241,10 +363,27 @@ class AudioBus:
             sound = pygame.mixer.Sound(file=str(path))
         except Exception:  # noqa: BLE001 - 损坏 wav 静默（增强层零阻塞）
             return
-        sound.set_volume(self.music_volume)
-        sound.play(loops=-1)
+        self.stop_bgm()
+        sound.set_volume(self.music_volume * dms_volume)
+        sound.play(loops=-1 if loops is None and dms_loop else (loops if loops is not None else 0))
         self._bgm = sound
         self._bgm_stem = stem
+
+    def start_menu_music(self) -> None:
+        """W9 主菜单曲（mcl_mm.fit:26 [Tunes] TuneId=27 直源 → DMS27 "Bandits"
+        splash loop——mainmenu.cpp:476 playDigitalMusic(tuneId) 同口径）。"""
+        self._play_dms(MENU_MUSIC_ID)
+
+    def start_mission_tune(self, tune_num: int) -> None:
+        """W9 任务曲（官方 scenarioTuneNum → DigitalMusic id 直源：mc2_01.fit
+        :1620 uc scenarioTuneNum=0 实证；abl playDigitalMusic(MissionStartTune)
+        → DMS{tune_num} = music{NN}.wav）。负值钳 0（官方 uc 无符号语义）。"""
+        self._play_dms(max(0, tune_num))
+
+    def play_result_tune(self, victory: bool) -> None:
+        """W9 结算曲（mission.cpp:684-688 直源）：胜 → DMS8（WIN_TUNE_0）、
+        负 → DMS9（LOSE_TUNE_0），单发（DMSLoop=f 官方直源）。"""
+        self._play_dms(WIN_TUNE_ID if victory else LOSE_TUNE_ID)
 
     def stop_bgm(self) -> None:
         """停止 BGM（任务结束/静音/换曲）。"""
@@ -254,14 +393,40 @@ class AudioBus:
             self._bgm_stem = None
 
     def play_voice(self, key: str) -> None:
-        """F-C Betty 语音（官方 cmp_* 语义映射表）：未列/缺失/未启用 → 静默。"""
+        """F-C Betty 语音（官方 cmp_* 语义映射表）：未列/缺失/未启用 → 静默。
+
+        W9 统一走 Betty 单通道占先门（soundsys.cpp:831 官方语义——播报中丢弃
+        新请求）。"""
         self._ensure_ready()
         if not self.enabled or self.muted:
             return
-        sound = self._voices.get(key)
-        if sound is not None:
-            sound.set_volume(self.betty_volume)
-            sound.play()
+        stem = _VOICE_EVENT_FILES.get(key)
+        if stem is not None:
+            self._play_betty_stem(stem)
+
+    def play_betty(self, betty_id: int) -> None:
+        """W9 官方 playBettySample 直源（soundsys.cpp:829-847）：枚举 id →
+        betty.rsp 直序 stem。越界静默（官方 return -1 同口径）；占先门同上。"""
+        self._ensure_ready()
+        if not self.enabled or self.muted:
+            return
+        if 0 <= betty_id < MAX_BETTY_SAMPLES:
+            self._play_betty_stem(_BETTY_SAMPLES[betty_id])
+
+    def _play_betty_stem(self, stem: str) -> None:
+        """Betty 单通道占先播报：通道忙 → 丢弃（官方 bettySoundBite != NULL
+        门直源）；通道未预留 → 预留 0 号（set_reserved）。"""
+        if self._betty_channel is None and pygame.mixer.get_init() is not None:
+            pygame.mixer.set_reserved(1)  # 0 号通道独占（BETTY_CHANNEL 官方固定通道同构）
+            self._betty_channel = pygame.mixer.Channel(0)
+        channel = self._betty_channel
+        if channel is None or channel.get_busy():
+            return  # 官方占先语义：播报中丢弃新请求
+        sound = self._voices.get(stem)
+        if sound is None:
+            return
+        sound.set_volume(self.betty_volume)
+        channel.play(sound)
 
     def play_radio(self, event: str, pilot: int) -> None:
         """G1 无线电语音（Pilots/plt{N}_{event} 真源）：频道优先指定 pilot，
@@ -348,16 +513,20 @@ class AudioBus:
                 continue
 
     def _load_voices(self) -> None:
-        """F-C：官方 Betty wav → 语音池（voice_index；损坏单条跳过）。"""
+        """F-C → W9：官方 Betty wav → 语音池全量 54 条（voice_index；key=stem
+        ——betty.rsp 直序；损坏单条跳过）。老 key 经 _VOICE_EVENT_FILES 映射
+        消费同一池。"""
         if self._pack is None:
             return
         index = self._pack.voice_index()
-        for key, stem in _VOICE_EVENT_FILES.items():
+        for stem in _BETTY_SAMPLES:
+            if stem in self._voices:
+                continue
             path = index.get(stem)
             if path is None:
                 continue
             try:
-                self._voices[key] = pygame.mixer.Sound(file=str(path))
+                self._voices[stem] = pygame.mixer.Sound(file=str(path))
             except Exception:  # noqa: BLE001 - 单个损坏 wav 跳过
                 continue
 

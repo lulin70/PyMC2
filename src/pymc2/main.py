@@ -53,7 +53,13 @@ from pymc2.domain.scripting.mission_script import (
 )
 from pymc2.domain.terrain_rules import default_road_tiles
 from pymc2.infrastructure.mc2_assets import ButtonLayout, MC2AssetPack, default_pack_root
-from pymc2.infrastructure.mission_pak import MissionTerrain, WaterParams, load_mission_pak, load_mission_water
+from pymc2.infrastructure.mission_pak import (
+    MissionTerrain,
+    WaterParams,
+    load_mission_pak,
+    load_mission_water,
+    scenario_tune_from_fit,  # W9 任务曲直源（mission fit scenarioTuneNum）
+)
 from pymc2.infrastructure.prefs import DEFAULT_VIEW as DEFAULT_CAMERA_VIEW
 from pymc2.infrastructure.prefs import (
     load_camera_views,
@@ -2111,6 +2117,8 @@ def _run_main_menu(
         width, height = layout.canvas_size
         offset = (max(0, (WINDOW_WIDTH_PX - width) // 2), max(0, (WINDOW_HEIGHT_PX - height) // 2))
         menu.official_rects = official_menu_rects(layout, offset)
+    if audio is not None:
+        audio.start_menu_music()  # W9 主菜单曲（mcl_mm.fit:26 TuneId=27 → DMS27 loop 直源）
     select: MissionSelectState | None = None
     select_origin, select_step, select_width = (0, 0), 36, 480
     select_offset = (0, 0)
@@ -2272,9 +2280,15 @@ def main(argv: Sequence[str] = ()) -> int:
                 game.renderer.fall_enabled = True  # 2.20 Fall 倒地动画（注入式激活，回归钉默认关口径）
                 game.campaign = state  # W4 存档引用（RP/名册/任务指针）
                 game.mission_id = mission.mission_id  # V3 面板任务名槽位
-                # F-C：任务 BGM（官方任务曲 mc2_XX 命名按任务序映射；缺曲静音）+
-                # Betty 目标简报语音（--demo 无人值守跳过防叠音）。
-                game.audio.start_bgm(f"mc2_{state.mission_index + 1:02d}")
+                # F-C → W9：任务曲官方直源（mission fit `uc scenarioTuneNum` →
+                # SOUND.SND [DigitalMusic] DMS{id}——abl MissionStartTune 链；
+                # fit 缺失/无字段/无资产包 → 官方缺省 0）。Betty 目标简报语音
+                # （--demo 无人值守跳过防叠音）。
+                tune_num = 0
+                if asset_pack is not None:
+                    mission_fit = asset_pack.root / "Data" / "missions" / f"{mission.mission_id}.fit"
+                    tune_num = scenario_tune_from_fit(mission_fit) or 0
+                game.audio.start_mission_tune(tune_num)
                 if not args.demo:
                     game.audio.play_voice("mission_start")
                 if not args.demo:  # 2.33 开局简报（交互模式；--demo 无人确认，跳过防阻塞）
@@ -2291,6 +2305,9 @@ def main(argv: Sequence[str] = ()) -> int:
                             player_ai.update(battle, game.dispatcher)
                         enemy_ai.update(battle, game.dispatcher)
                     game.requisition_points = state.requisition_points  # V3 面板 RP 槽位（每帧回写）
+                    for betty_id in engine.betty_requests:  # W9 目标语音（objective.cpp:1932 官方直源）
+                        game.audio.play_betty(betty_id)
+                    engine.betty_requests.clear()
                     dt = min(clock.tick(60) / 1000.0, MAX_FRAME_DT_S)
                     run_frame(game, dt)
                 if not game.running:
@@ -2325,8 +2342,11 @@ def main(argv: Sequence[str] = ()) -> int:
                 result = chain.complete_mission(
                     state, battle, rng=battle._rng, salvage_selected=salvage_selection
                 )  # 2.19+D7：战利品入结算单一入口；B3 勾选透传
-                # F-C：任务结束停 BGM + Betty 结果语音（胜/负官方 cmp_res_win/lose）。
+                # F-C → W9：任务结束停曲 + 结算曲官方直源（mission.cpp:684-688
+                # WIN/LOSE_TUNE_0 = DMS8/9 单发）+ Betty 结果语音（胜/负官方
+                # cmp_res_win/lose——官方 Betty 通道与音乐流并行，同序播放）。
                 game.audio.stop_bgm()
+                game.audio.play_result_tune(result.victory)
                 game.audio.play_voice("victory" if result.victory else "defeat")
                 if result.loot:
                     print(f"   战利品入库：{'、'.join(result.loot)}")
@@ -2383,7 +2403,9 @@ def main(argv: Sequence[str] = ()) -> int:
                     splash_logo=splash_logo,
                 )
                 if menu_state is None:
+                    menu_audio.stop_bgm()  # W9：退出收口停菜单曲（mixer 全局——实例丢弃不停音）
                     return 0
+                menu_audio.stop_bgm()  # W9：进战斗前停菜单曲（任务曲新实例接管——官方 STREAM1 单流语义）
                 state = menu_state
             if not _campaign_session(state) or args.demo:
                 return 0  # QUIT 收口；--demo 单轮语义不变（终局即退）

@@ -55,6 +55,7 @@ _OBJECT_TYPE_NUM_RE = re.compile(r"l\s+ObjectTypeNum\s*=\s*(-?\d+)")
 _NAME_RE = re.compile(r"st\s+Name\s*=\s*\"([^\"]*)\"")
 _APPEARANCE_RE = re.compile(r"st\s+AppearanceName\s*=\s*\"([^\"]*)\"")
 _PART_SECTION_RE = re.compile(r"^part(\d+)$")
+_SCENARIO_TUNE_RE = re.compile(r"\bscenarioTuneNum\s*=\s*(\d+)")  # W9 任务曲（fit 全局变量）
 
 
 class MissionPakError(ValueError):
@@ -305,6 +306,23 @@ def load_mission_fit(path: Path) -> tuple[FitPart, ...]:
         )
     parts.sort(key=lambda part: part.part_index)
     return tuple(parts)
+
+
+def scenario_tune_from_fit(path: Path) -> int | None:
+    """W9 任务曲直源（官方 mission fit `uc scenarioTuneNum = N` 全局变量）：
+    首个匹配值 → DigitalMusic 块 id（mc2_01.fit:1620 实证 0；官方 abl
+    playDigitalMusic(MissionStartTune) → SOUND.SND [DigitalMusic] DMS{id}）。
+    文件缺失/无字段/解析失败 → None（调用方官方缺省 0）。"""
+    try:
+        match = _SCENARIO_TUNE_RE.search(path.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return None
+    if match is None:
+        return None
+    try:
+        return int(match.group(1))
+    except ValueError:
+        return None
 
 
 def _alpha_u8(raw: str | None, default: int) -> int:
