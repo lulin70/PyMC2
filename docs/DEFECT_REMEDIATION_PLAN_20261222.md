@@ -323,6 +323,27 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     倒地视觉幅度有限，A3 轨迹帧真资产模式命中）。
   - 门禁波及：fd_knockdown_e2e 旧语义（register_hit 直接触发击倒）→ 新口径
     register_hit+begin_knockdown 修复；ruff 过、mypy 0 error、全量回归（见 CI）。
+* 2026-12-27 波 P1-W6（昼夜循环时钟 + renderer3d 光照联动）：
+  - S1 考证：天气/雷暴/雪/静态昼夜天光 A5/H6/G1 已收口（WEATHER_MODES/闪电链/
+    night+sunset 因数 camera.cpp 直源式）；剩余缺口 = ①light_pitch 静态（无循环
+    演化）②renderer3d 全管线零昼夜/闪电消费（shader u_ambient/u_light_dir 静态
+    官方标定）。官方昼夜演化参数不公开（updateDaylight 注释态 gamecam.cpp:402、
+    day2NightTransitionTime 概念实证 :566）→ 同构近似裁决。
+  - W6 实现：①mission_systems 昼夜循环时钟——set_day_cycle(period_s,
+    start_pitch) + _tick_day_cycle 太阳弧 pitch(t)=90·(1+cos(2πt/T))/2（t=0 正午
+    → T/2 午夜，平滑无尖点；None=静态存量零改动）②trigger set_day_cycle 动作
+    ③renderer3d._apply_day_light 帧级派生注入——环境光缩放 (1-0.6×night)×
+    (1+1.2×flash)（夜暗 60% 与 2D 天光同量级 + H6 闪电白升）+ 光向 z=sin(仰角)
+    （TERRAIN_LIGHT_DIR pitch=22.5 标定同公式；掠射下限 0.05；shadow map 光向
+    保持静态留痕）④GLScene.set_light_params + 7 处上传点接入（terrain grass/
+    road 两 pass/water/mech/decal/decorations）。
+  - 钉测：TestDayCycle 4 例（缺省关零改动/T-半全夜/T-四午夜过渡+红晕/周期校验）+
+    TestDayLight 3 例（恒等守卫/夜暗 ambient+光向 z/闪电白升 2.2）+ trigger
+    动作 1 例——67 passed。
+  - uat：scripts/test_w6_daycycle_screenshots.py → docs/assets/uat_w6/ 3 帧
+    （正午恒等/日落向掠射/午夜近黑目检——ambient 0.4 硬断言）。
+  - 门禁：ruff format/check 过、mypy 89 文件 0 error、全量回归（见 CI）。
+
 
 
 

@@ -189,6 +189,19 @@ class TestTriggerG1Actions:
         apply_action(TriggerAction("set_weather", {"mode": "rain"}), ScriptContext(battle=battle))
         assert battle.systems.weather == "rain"
 
+    def test_set_day_cycle_action(self) -> None:
+        """W6：昼夜循环动作（缺省 start_pitch 90 正午；可覆盖）。"""
+        battle = _service()
+        apply_action(TriggerAction("set_day_cycle", {"period_s": 300}), ScriptContext(battle=battle))
+        assert battle.systems.day_cycle_period_s == 300.0
+        assert battle.systems.light_pitch == 90.0
+        apply_action(
+            TriggerAction("set_day_cycle", {"period_s": 600, "start_pitch": 45}),
+            ScriptContext(battle=battle),
+        )
+        assert battle.systems.day_cycle_period_s == 600.0
+        assert battle.systems.light_pitch == 45.0
+
     def test_add_minefield_rect_closed_interval(self) -> None:
         battle = _service()
         apply_action(TriggerAction("add_minefield", {"rect": [2, 3, 4, 4]}), ScriptContext(battle=battle))

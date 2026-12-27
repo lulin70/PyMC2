@@ -21,6 +21,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, cast
 
@@ -359,6 +360,7 @@ class Renderer3D:
         gl = self._gl
         selected = set(service.selected_ids)
         if gl is not None and self._mesh is not None:
+            self._apply_day_light(gl, service)  # W6：昼夜因数 → 光向/环境光帧级注入
             gl.render_frame()
             gl.render_shadow_map()  # A1：地形高度场 → 方向光深度图（主 pass 前置）
             gl.render_terrain(self._camera)
@@ -374,6 +376,26 @@ class Renderer3D:
             service, cam_x, cam_y, drag_rect, selected, show_hints, mission_id, requisition_points, paused
         )
         self._present()
+
+    def _apply_day_light(self, gl: GLScene, service: BattleService) -> None:
+        """W6 昼夜光照联动（恒等守卫——存量任务渲染逐字节一致）：
+        - 环境光缩放 = (1 - 0.6×night) × (1 + 1.2×flash)：夜暗 60%（与 2D 天光联动
+          同量级口径留痕——A5 夜 ambient 32/255≈0.13 相对昼 0.48）+ 闪电白升（H6
+          lighteningLevel 0..255 直源刻度）；
+        - 光向 z = sin(太阳仰角)（TERRAIN_LIGHT_DIR 标定 pitch=22.5 → z=0.3827 同
+          公式；掠射下限 0.05 防全夜影子消失）；水平分量保持官方 yaw 标定。
+        夜/闪/仰角演化全缺省时不注入（官方标定恒等）。"""
+        systems = getattr(service, "systems", None)
+        if systems is None:
+            return
+        night = float(getattr(systems, "night_factor", 0.0))
+        flash = float(getattr(systems, "lightening_level", 0.0)) / 255.0
+        pitch = float(getattr(systems, "light_pitch", 90.0))
+        if night <= 0.0 and flash <= 0.0 and pitch == 90.0:
+            return
+        altitude = min(pitch, 180.0 - pitch)
+        light_z = max(0.05, math.sin(math.radians(altitude)))
+        gl.set_light_params((0.9601, -0.2798, light_z), (1.0 - 0.6 * night) * (1.0 + 1.2 * flash))
 
     def _present(self) -> None:
         """R3 帧尾呈现：standalone FBO → 2D 窗口 blit（交互模式唯一呈现路径——

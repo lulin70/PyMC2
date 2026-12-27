@@ -99,6 +99,46 @@ class TestKeyRouting:
         assert camera.altitude < before
 
 
+class TestDayLight:
+    """W6 昼夜光照联动（_apply_day_light——恒等守卫 + 夜暗/闪电白升派生）。"""
+
+    class _RecordingGL:
+        def __init__(self) -> None:
+            self.calls: list[tuple[tuple[float, float, float], float]] = []
+
+        def set_light_params(self, light_dir: tuple[float, float, float], ambient_scale: float) -> None:
+            self.calls.append((light_dir, ambient_scale))
+
+    def test_identity_guard_default(self, gl_screen: object) -> None:
+        renderer = Renderer3D(gl_screen)  # type: ignore[arg-type]
+        gl = self._RecordingGL()
+        renderer._apply_day_light(gl, create_m2_battle())  # 缺省 systems：90°/夜 0/闪 0
+        assert gl.calls == []  # 恒等守卫——官方标定不注入
+
+    def test_night_dims_ambient_and_light_z(self, gl_screen: object) -> None:
+        import math as _math
+
+        renderer = Renderer3D(gl_screen)  # type: ignore[arg-type]
+        gl = self._RecordingGL()
+        service = create_m2_battle()
+        service.systems.set_light_pitch(5.0)  # 全夜（<10°）
+        renderer._apply_day_light(gl, service)
+        ((light_dir, ambient),) = gl.calls
+        assert ambient == pytest.approx(0.4)  # 1 - 0.6×1.0 夜暗 60%
+        assert light_dir[2] == pytest.approx(_math.sin(_math.radians(5.0)))  # z=仰角正弦
+
+    def test_flash_brightens_ambient(self, gl_screen: object) -> None:
+
+        renderer = Renderer3D(gl_screen)  # type: ignore[arg-type]
+        gl = self._RecordingGL()
+        service = create_m2_battle()
+        service.systems.weather = "storm"
+        service.systems.lightening_level = 255.0  # 闪白满档
+        renderer._apply_day_light(gl, service)
+        ((_light_dir, ambient),) = gl.calls
+        assert ambient == pytest.approx(2.2)  # (1-0)×(1+1.2) 白升
+
+
 class TestAdvanceAnimation:
     """advance_animation 双时钟推进：walk 相位 + 水面帧（测试锚同 2D AnimationClock）。"""
 

@@ -46,6 +46,7 @@ ACTION_KINDS: frozenset[str] = frozenset(
         # G1 任务内容系统（docs/G123_MISSION_SYSTEMS_PLAN_20261217.md §2 G1）——
         # 脚本动作为主触发路径（非孤儿契约：触发即调用）。
         "set_weather",  # weather.cpp 语义 MVP（clear/rain）
+        "set_day_cycle",  # W6 昼夜循环（gamecam.cpp:566 day2Night 概念同构——演化参数不公开）
         "add_minefield",  # 布雷场（tile 武装）
         "artillery_strike",  # artlry.cpp 弹幕召唤
         "spawn_gate",  # gate.cpp 建筑门
@@ -67,6 +68,7 @@ REQUIRED_ACTION_PARAMS: dict[str, tuple[str, ...]] = {
     "show_message": ("text",),
     # G1：必需/可选参数（可选走 .get 缺省——loader 只校验必需）。
     "set_weather": ("mode",),
+    "set_day_cycle": ("period_s",),
     "add_minefield": ("rect",),
     "artillery_strike": ("x", "y"),
     "spawn_gate": ("tiles",),
@@ -177,6 +179,11 @@ def apply_action(action: TriggerAction, context: ScriptContext) -> None:
         return
     if kind == "set_light":  # A5：昼夜太阳仰角（camera.cpp DayLightPitch 键语义）
         context.battle.systems.set_light_pitch(float(params["pitch"]))
+        return
+    if kind == "set_day_cycle":  # W6：昼夜循环开启（可选 start_pitch；周期缺省 600s）
+        context.battle.systems.set_day_cycle(
+            float(params["period_s"]), start_pitch=float(params.get("start_pitch", 90.0))
+        )
         return
     if kind == "add_minefield":  # G1：布雷场（rect = [x0, y0, x1, y1] tile 闭区间）
         x0, y0, x1, y1 = (int(v) for v in params["rect"])

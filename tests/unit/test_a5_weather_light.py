@@ -132,6 +132,47 @@ class TestDayNightLight:
         assert systems.light_pitch == 0.0
 
 
+class TestDayCycle:
+    """W6 昼夜循环时钟（同构近似——官方 day2NightTransitionTime 概念实证
+    gamecam.cpp:566，演化参数不公开留痕）。"""
+
+    def test_default_off_keeps_pitch_static(self) -> None:
+        systems = MissionSystems()
+        systems.tick_systems(10.0, [], lambda kind, payload: None)
+        assert systems.day_cycle_period_s is None
+        assert systems.light_pitch == 90.0  # 缺省关 → 存量任务零改动
+
+    def test_arc_noon_to_midnight(self) -> None:
+        systems = MissionSystems()
+        systems.set_day_cycle(600.0)
+        assert systems.light_pitch == 90.0  # t=0 正午
+        systems.tick_systems(300.0, [], lambda kind, payload: None)  # T/2 午夜
+        assert systems.light_pitch == pytest.approx(0.0, abs=1e-6)
+        assert systems.night_factor == 1.0  # 全夜因数（camera.cpp 公式消费）
+        systems.tick_systems(300.0, [], lambda kind, payload: None)  # T 正午回环
+        assert systems.light_pitch == pytest.approx(90.0, abs=1e-6)
+
+    def test_arc_midpoint_dusk(self) -> None:
+        systems = MissionSystems()
+        systems.set_day_cycle(600.0)
+        systems.tick_systems(150.0, [], lambda kind, payload: None)  # T/4 → pitch 45°
+        assert systems.light_pitch == pytest.approx(45.0)
+        assert systems.night_factor == 0.0  # 45° > 25° 全昼界内
+        assert systems.sunset_factor == 0.0  # 距地平 45° > 35° 无红晕
+        systems.tick_systems(50.0, [], lambda kind, payload: None)
+        # 200s → pitch = 90·(1+cos(2π·200/600))/2 = 22.5°（日落向）
+        assert systems.light_pitch == pytest.approx(22.5, abs=0.5)
+        assert systems.sunset_factor > 0.0  # 距地平 22.5 < 35 红晕渐显
+        assert 0.0 < systems.night_factor < 1.0  # 22.5 < 25 夜因数过渡
+
+    def test_period_must_be_positive(self) -> None:
+        systems = MissionSystems()
+        with pytest.raises(ValueError):
+            systems.set_day_cycle(0.0)
+        with pytest.raises(ValueError):
+            systems.set_day_cycle(-1.0)
+
+
 class TestThunderSynth:
     def test_thunder_tiers_distinct_pcm(self) -> None:
         """四档雷声样本互异且长度一致（1.2s×22050；程序化近似留痕）。"""

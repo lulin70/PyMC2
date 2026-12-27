@@ -406,6 +406,11 @@ class GLScene:
         self._terrain_shadow_sampling = True  # A1 地形 fragment 采样开关（upload_terrain 注入）
         # A3 纹理超分场景级开关（env PYMC2_TEXTURE_SUPERSAMPLE=0 回退对照）
         self.texture_supersample = os.environ.get("PYMC2_TEXTURE_SUPERSAMPLE", "1") != "0"
+        # W6 昼夜光照参数（set_light_params 帧级注入；缺省官方标定恒等——存量零改动）：
+        # ambient_scale 乘到各 batch u_ambient（夜暗/闪电白升）；light_dir 随太阳仰角
+        # 演化（z=sin(altitude)——影子方向/lambert 联动；shadow map 光向保持静态留痕）。
+        self._light_dir: tuple[float, float, float] = TERRAIN_LIGHT_DIR
+        self._ambient_scale = 1.0
         ctx.viewport = (0, 0, size[0], size[1])
         # standalone（CI/无头）无 screen 默认帧缓冲 → 离屏 FBO 承载渲染与 readback；
         # 真实窗口路径直绘 screen（moderngl 5.13 无 Framebuffer.blit——API 实测留痕）。
@@ -665,8 +670,8 @@ class GLScene:
         u_mvp.write(mvp.T.astype(np.float32).tobytes())
         for name, value in (
             ("u_wave_z", plane_z + wave_z),
-            ("u_light_dir", TERRAIN_LIGHT_DIR),
-            ("u_ambient", TERRAIN_AMBIENT),
+            ("u_light_dir", self._light_dir),
+            ("u_ambient", TERRAIN_AMBIENT * self._ambient_scale),
             ("u_diffuse", TERRAIN_DIFFUSE),
             ("u_alpha", batch.alpha),
         ):
@@ -775,8 +780,8 @@ class GLScene:
         assert isinstance(u_mvp, moderngl.Uniform)
         u_mvp.write(mvp.T.astype(np.float32).tobytes())
         for name, value in (
-            ("u_light_dir", TERRAIN_LIGHT_DIR),
-            ("u_ambient", MECH_AMBIENT),  # R3：机甲独立环境光（地形 0.12 背光面近黑）
+            ("u_light_dir", self._light_dir),
+            ("u_ambient", MECH_AMBIENT * self._ambient_scale),  # R3 机甲环境光 × 昼夜因子
             ("u_diffuse", TERRAIN_DIFFUSE),
         ):
             uniform = batch.program[name]
@@ -946,7 +951,7 @@ class GLScene:
             u_mvp.write(payload)
             u_ambient = batch.program["u_ambient"]
             assert isinstance(u_ambient, moderngl.Uniform)
-            u_ambient.value = 1.0  # 原色直出（官方 sprite 预烘焙光照）
+            u_ambient.value = 1.0 * self._ambient_scale  # 原色直出（官方 sprite 预烘焙）× 昼夜因子
             batch.texture.use(0)
             batch.vao.render(self.ctx.TRIANGLES, vertices=batch.face_count * 3)
 
@@ -1014,8 +1019,8 @@ class GLScene:
             assert isinstance(u_mvp, moderngl.Uniform)
             u_mvp.write(mvp.T.astype(np.float32).tobytes())
             for name, value in (
-                ("u_light_dir", TERRAIN_LIGHT_DIR),
-                ("u_ambient", TERRAIN_AMBIENT),
+                ("u_light_dir", self._light_dir),
+                ("u_ambient", TERRAIN_AMBIENT * self._ambient_scale),
                 ("u_diffuse", TERRAIN_DIFFUSE),
             ):
                 uniform = batch.program[name]
@@ -1220,8 +1225,8 @@ class GLScene:
         assert isinstance(u_mvp, moderngl.Uniform)
         u_mvp.write(mvp.T.astype(np.float32).tobytes())  # column-major 上传口径
         for name, value in (
-            ("u_light_dir", TERRAIN_LIGHT_DIR),
-            ("u_ambient", TERRAIN_AMBIENT),
+            ("u_light_dir", self._light_dir),
+            ("u_ambient", TERRAIN_AMBIENT * self._ambient_scale),
             ("u_diffuse", TERRAIN_DIFFUSE),
         ):
             uniform = batch.program[name]
@@ -1246,7 +1251,7 @@ class GLScene:
                 self.ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA
                 u_ambient = batch.program["u_ambient"]
                 assert isinstance(u_ambient, moderngl.Uniform)
-                u_ambient.value = 1.0
+                u_ambient.value = 1.0 * self._ambient_scale
                 u_diffuse = batch.program["u_diffuse"]
                 assert isinstance(u_diffuse, moderngl.Uniform)
                 u_diffuse.value = 0.0
@@ -1258,10 +1263,16 @@ class GLScene:
                 self.ctx.depth_func = "<"  # type: ignore[assignment]  # moderngl str 口径
                 u_ambient = batch.program["u_ambient"]
                 assert isinstance(u_ambient, moderngl.Uniform)
-                u_ambient.value = TERRAIN_AMBIENT
+                u_ambient.value = TERRAIN_AMBIENT * self._ambient_scale
                 u_diffuse = batch.program["u_diffuse"]
                 assert isinstance(u_diffuse, moderngl.Uniform)
                 u_diffuse.value = TERRAIN_DIFFUSE
+
+    def set_light_params(self, light_dir: tuple[float, float, float], ambient_scale: float) -> None:
+        """W6 帧级光照参数注入（renderer3d.render 从 systems 昼夜因数派生）。
+        缺省（恒等调用不发生）= 官方标定——存量任务渲染逐字节一致。"""
+        self._light_dir = light_dir
+        self._ambient_scale = ambient_scale
 
     def render_frame(self) -> None:
         """T3-0 清屏帧（T3-1 起挂载相机/地形管线；耗时钉 <16ms/帧 @60fps 预算）。

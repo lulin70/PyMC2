@@ -58,6 +58,13 @@ LIGHTENING_FLASH_CHANCE = 0.5  # MVP 常量退役（A5 官方式 BASE_LIGHTENING
 BASE_LIGHTENING_CHANCE = 0.03  # weather.h:31 官方直源（闪概率 = 0.03 × rainLevel，:285）
 LIGHTENING_LEVEL_MIN = 64.0  # weather.cpp:291 lighteningLevel = 64.0 + RandomNumber(192)
 LIGHTENING_LEVEL_SPAN = 192.0
+
+# W6 昼夜循环时钟（同构近似留痕：官方 day2NightTransitionTime 概念实证
+# gamecam.cpp:566 注释 + updateDaylight 调用点 :402——演化参数不公开）。太阳弧
+# 公式 pitch(t) = 90·(1+cos(2πt/T))/2：t=0 正午全昼（90）、t=T/2 午夜全夜（0）、
+# 平滑无尖点；night/sunset 因数复用既有 camera.cpp 公式（A5 直源）。缺省关
+# （None=静态 pitch——存量任务输出零改动）。
+DAY_CYCLE_DEFAULT_PERIOD_S = 600.0  # 缺省昼夜周期（10 分钟任务 = 一整天弧）
 # 电平硬上限 255：官方 RandomNumber(192) 是整数 0..191（64+191=255）——Python
 # uniform/浮点递增路径一律钳到 255（CI Python 3.12 浮点顺序曾让 flicker 升至 255.32）。
 LIGHTENING_LEVEL_MAX = LIGHTENING_LEVEL_MIN + LIGHTENING_LEVEL_SPAN - 1.0
@@ -180,6 +187,9 @@ class MissionSystems:
     # A5 昼夜天光（camera.cpp:1177-1197 直源）：太阳仰角（90=正午全昼；缺省白昼恒定
     # ——存量输出零改动）。
     light_pitch: float = 90.0
+    # W6 昼夜循环时钟：None = 静态仰角（存量零改动）；周期 S 内太阳弧演化。
+    day_cycle_period_s: float | None = None
+    day_cycle_elapsed_s: float = 0.0
     # H6 闪电状态（weather.h:69-73 字段直源）：level 0..255（64+RandomNumber(192)），
     # check 间隔 BASE_LIGHTENING_FLASH_CHECK 官方缺省 1.0s。
     lightening_level: float = 0.0
@@ -202,6 +212,16 @@ class MissionSystems:
     def set_light_pitch(self, pitch: float) -> None:
         """A5 昼夜太阳仰角（camera.cpp DayLightPitch 键语义）：0-180 度，90=正午。"""
         self.light_pitch = min(max(pitch, 0.0), 180.0)
+
+    def set_day_cycle(self, period_s: float, *, start_pitch: float = 90.0) -> None:
+        """W6 开启昼夜循环（同构近似——官方演化参数不公开，gamecam.cpp:566 概念留痕）：
+        period_s = 全弧周期（正午→午夜→正午）；start_pitch = 起始仰角（弧相位对齐
+        t=0 正午缺省）。周期 ≤0 显式报错（不静默吞）。"""
+        if period_s <= 0.0:
+            raise ValueError(f"day cycle period must be positive: {period_s}")
+        self.day_cycle_period_s = period_s
+        self.day_cycle_elapsed_s = 0.0
+        self.light_pitch = min(max(start_pitch, 0.0), 180.0)
 
     @property
     def night_factor(self) -> float:
@@ -286,6 +306,7 @@ class MissionSystems:
                 )
         self.strikes = [s for s in self.strikes if not s.done]
         self._tick_weather(dt)
+        self._tick_day_cycle(dt)
         self._tick_lightening(dt)
         for gate in self.gates:
             gate.update([(u.x, u.y, u.faction.value) for u in units if u.alive])
@@ -332,6 +353,17 @@ class MissionSystems:
                 )
             else:
                 self.lightening_level = max(0.0, self.lightening_level - LIGHTENING_FALLOFF_PER_S * dt)
+
+    def _tick_day_cycle(self, dt: float) -> None:
+        """W6 昼夜循环时钟（同构近似——官方 day2NightTransitionTime 概念实证
+        gamecam.cpp:566，演化参数不公开）：周期 S 内太阳弧 pitch(t) =
+        90·(1+cos(2πt/T))/2（t=0 正午 90 → T/2 午夜 0 → 平滑无尖点）。
+        None = 静态仰角（存量任务零改动）。"""
+        if self.day_cycle_period_s is None:
+            return
+        self.day_cycle_elapsed_s += dt
+        phase = 2.0 * math.pi * (self.day_cycle_elapsed_s % self.day_cycle_period_s) / self.day_cycle_period_s
+        self.light_pitch = 90.0 * (1.0 + math.cos(phase)) / 2.0
 
     def _tick_weather(self, dt: float) -> None:
         """A5 雨量光动态（weather.cpp:257-272 直源）：rain_light_level 以官方速率
