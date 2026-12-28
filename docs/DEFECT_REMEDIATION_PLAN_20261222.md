@@ -596,6 +596,39 @@ uat 截图目检 + e2e 旅程 → S5 commit+push+CI success。全程：官方资
     px-03 原地火力自由承接敌唯一命中、px-01 西撤）逐值重钉。
   - 门禁：ruff check/format 过、mypy 91 文件 0 error、全量回归（unit 1767 +
     e2e 见 CI）。
+* 2026-12-28 波 R13（用户指令「按源代码做复刻，不要想当然」——R12 差分审计
+  三缺陷修正 + 架构/代码/测试想当然全面排查）：
+  - S1 直源考证：①敌方型号数值——Data/Objects/*.csv 机甲档案（行键
+    BaseInternalStructure/BaseArmorPoints 部位求和；werewolf 131/starslayer 195）
+    + {Name}.fit 载具/步兵（部位段 CurInternalStructure/MaxArmorPoints；
+    Infantry 装甲 1 点/部）+ compbas.csv 武器主表（PPC dmg 7/recycle 6.67/
+    medium；列名带注释后缀须前缀匹配）——旧口径敌方 26 台全员 100 血
+    mlaser 同质化 = 想当然，非官方。②分波——官方 abl mc2_01.abl:237-241
+    patrol 区域触发器（进区 patrol1/2/3 同时置 True）+ fit SquadNum 每台唯一
+    （8..106 无分组信息）→ R12-B 组级 latch 在真实数据退化单机（缺陷实证）。
+  - 架构/测试审计（双路 Explore）：代码侧想当然点 = create_m2/m3/m4_battle
+    硬编码、Vehicle 缺省 autocannon、assets_scripts/mc2_01.py _ENEMY_WEAPON、
+    射程换算无钉测；测试侧 = 钉测自证式占绝对多数（仅 test_r12_balance 有
+    官方依据注释）——R13-C 差分审计钉测入 CI 防复发。
+  - R13-B 实现：infrastructure/official_units.py 新建——compbas 前缀匹配解析
+    + 机甲 csv/载具 fit 双解析器 + 换算刻度锚点（HULL_SCALE=100/131、
+    DAMAGE_SCALE=25/7、COOLDOWN_SCALE=2.5/6.67 下限 1s、RANGE_BY_LABEL
+    short 300/medium 420/long 600——long 无官方数字直源按 1.43×medium
+    语义近似留痕）；mission_chain._official_enemies 逐型号直源消费（缺档案
+    回退旧口径留痕）；LRMC→LRMCarrier 别名（fit CSVFile 短名）。
+  - R13-A 实现：mission_fit.MissionPart.world_pos 官方世界坐标直读 +
+    cluster_enemy_waves 并查集单链聚类（WAVE_CLUSTER_RADIUS_UNITS=1024
+    = 8 tile，与 CONTACT_RADIUS_PX 300 同量级）→ 波次号 1 起编替代 SquadNum
+    透传——真实 mc2_01 实证波次 {1:8, 2:4, 3:6, 4:8}。
+  - R13-C 钉测：test_r13_official_source 16 例（合成 compbas 前缀匹配/坏行/
+    非武器过滤/刻度锚点/mech+fit 双解析/聚类单链传递/断链/边界 1024 严格
+    小于/首遇序 + 真实资产差分：Infantry hull≤10/LRMC 600 远程/26 台 6 型号
+    构成/Starslayer 中坚/波次≥2）；test_r12_balance squad→wave 语义同步。
+  - 排查中三 bug 修正（探针发现）：compbas Damage 列名后缀取值失败 → 前缀
+    匹配；结构键驼峰比对永不命中 → 小写常量；LRMC 短名缺档案 → 别名表。
+  - 范围外留痕（排查发现不动）：Warrior Brain AI 档、ABL 胜负条件（占区/
+    防守）、经济 500× 尺度、assets_scripts/mc2_01.py 增援武器硬编码。
+  - 门禁：ruff format/check 过、mypy 92 文件 0 error、全量回归（见 CI）。
 
 
 

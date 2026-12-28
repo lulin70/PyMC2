@@ -109,20 +109,24 @@ class TestSquadNumPassthrough:
     def test_enemy_unit_spec_squad_default_zero(self) -> None:
         assert EnemyUnitSpec("ex-01", (10, 10)).squad == 0
 
-    def test_official_enemies_carry_squad(self, tmp_path: Path) -> None:
-        """MissionChain._official_enemies 透传 fit squad → EnemyUnitSpec。"""
+    def test_official_enemies_carry_wave(self, tmp_path: Path) -> None:
+        """MissionChain._official_enemies 分波 = 官方世界坐标聚类波次号（R13-A——
+        官方 SquadNum 每台唯一无分组信息，mc2_01 实测；abl patrol 区域触发近似）。"""
         fit = tmp_path / "mc2_x1.fit"
         fit.write_text(_FIT_TEXT, encoding="ascii")
         parsed = parse_mission_fit(fit)
         assert parsed is not None
 
         class _StubAssets:
+            root = None  # 无 Objects 档案 → profile 回退缺省口径
+
             def mission_fit(self, _name: str) -> object:
                 return parsed
 
         specs = MissionChain(assets=_StubAssets())._official_enemies("mc2_x1")
         assert specs is not None
-        assert [spec.squad for spec in specs] == [8, 0]  # 敌方两项：编组 8 + 未编组
+        # 两台敌方坐标 (1000,2000)/(3000,4000) 距离 2828 > 1024 → 两簇
+        assert [spec.squad for spec in specs] == [1, 2]
 
 
 # ------------------------------------------------------------------ R12-B 组级激活 latch

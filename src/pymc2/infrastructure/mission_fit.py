@@ -36,6 +36,7 @@ class MissionPart:
     damage: float
     team_id: int
     squad: int = 0  # R12-B `ul SquadNum` 直源（mc2_01.fit:116=2 等）——ABL 分波组号
+    world_pos: tuple[float, float] = (0.0, 0.0)  # R13-A 官方世界坐标（分波聚类源——tile 已归一化不可逆）
 
     @property
     def is_vehicle(self) -> bool:
@@ -120,6 +121,7 @@ def parse_mission_fit(path: Path, *, tile_domain: tuple[int, int] = TILE_DOMAIN)
             damage=min(max(_float(part.get("Damage"), 0.0), 0.0), 1.0),
             team_id=team,
             squad=_int(part.get("SquadNum"), 0),
+            world_pos=(float(part["PositionX"]), float(part["PositionY"])),  # type: ignore[arg-type]
         )
         if team == 0:
             allies.append(entry)
@@ -166,3 +168,43 @@ def parse_mission_fit(path: Path, *, tile_domain: tuple[int, int] = TILE_DOMAIN)
         enemies=tuple(enemies),
         lighting=lighting,
     )
+
+
+# R13-A 分波聚类半径（官方世界单位）：官方 mc2_01.abl patrol1/2/3 由区域事件一次性
+# 同时激活（:237-241 patrols_Area_Trigger——玩家进目标区域 → 三组全醒），官方数据无
+# 逐组区域边界直源。忠实近似 = 官方世界坐标单链聚类：近邻（< 半径）归同簇，簇内任一
+# 接触 → 全簇激活（AiCommander 组键）。半径 1024 units = 8 MC2 tile（128 units/tile）
+# ≈ PyMC2 256px——与 CONTACT_RADIUS_PX 300px 同量级（锚定官方接触区间尺度）。
+WAVE_CLUSTER_RADIUS_UNITS = 1024.0
+
+
+def cluster_enemy_waves(parts: tuple[MissionPart, ...]) -> tuple[int, ...]:
+    """敌方官方世界坐标单链聚类 → 波次号元组（与 parts 同序；1 起编——0 = 未编组）。
+
+    近邻距离 < WAVE_CLUSTER_RADIUS_UNITS 归同簇（并查集单链传递——官方 patrol 簇
+    连片分布语义）；簇号按首遇序稳定编号。``ul SquadNum`` 每台唯一（mc2_01 实测
+    26 台 26 个组号，无分组信息），故分波语义由位置聚类近似——留痕 R12-B 失效根因。
+    """
+    count = len(parts)
+    parent = list(range(count))
+
+    def find(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for first in range(count):
+        for second in range(first + 1, count):
+            fx, fy = parts[first].world_pos
+            sx, sy = parts[second].world_pos
+            if ((sx - fx) ** 2 + (sy - fy) ** 2) ** 0.5 < WAVE_CLUSTER_RADIUS_UNITS:
+                parent[find(second)] = find(first)
+    wave_by_root: dict[int, int] = {}
+    waves: list[int] = []
+    for index in range(count):
+        root = find(index)
+        if root not in wave_by_root:
+            wave_by_root[root] = len(wave_by_root) + 1
+        waves.append(wave_by_root[root])
+    return tuple(waves)

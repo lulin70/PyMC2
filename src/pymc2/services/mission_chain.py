@@ -11,11 +11,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from pymc2.domain.entities.mech import TILE_SIZE_PX, Faction, Mech, Weapon
 from pymc2.domain.entities.pilot import Pilot
 from pymc2.domain.entities.vehicle import Vehicle
 from pymc2.infrastructure.campaign_fit import CampaignDef, GroupDef, advance_after_complete, available_missions
+from pymc2.infrastructure.mission_fit import MissionPart, cluster_enemy_waves
+from pymc2.infrastructure.official_units import OfficialUnitProfile, load_official_unit_profile
 from pymc2.services.battle_service import BattleService, ShotRng
 from pymc2.services.campaign_state import CampaignState, mech_from_dict, mech_to_dict
 from pymc2.services.loot_service import collect_loot
@@ -44,7 +47,8 @@ class EnemyUnitSpec:
     weapon_cooldown_s: float = 2.5
     pilot_name: str | None = None
     is_vehicle: bool = False
-    squad: int = 0  # R12-B `ul SquadNum` 直源——0=未编组（单机独立激活）
+    squad: int = 0  # R13-A 官方世界坐标聚类波次号（0=未编组——单机独立激活）
+    weapon_name: str | None = None  # R13-B 官方直源武器名（None = 缺省 mlaser 口径）
 
 
 @dataclass(frozen=True)
@@ -185,27 +189,65 @@ class MissionChain:
         )
 
     def _official_enemies(self, mission_name: str) -> tuple[EnemyUnitSpec, ...] | None:
-        """官方任务敌方编制 → EnemyUnitSpec 元组（波5）：CSVFile=官方机甲/载具名
-        （unit_id 官方名显形——HUD/百科直读）、Damage 比例 → hull 扣减、
-        ObjectProfile pv* → Vehicle。无资产/缺件/敌方空 → None 回退。"""
+        """官方任务敌方编制 → EnemyUnitSpec 元组：CSVFile=官方机甲/载具名（unit_id
+        官方名显形——HUD/百科直读）、Damage 比例 → hull 扣减、ObjectProfile pv* →
+        Vehicle；R13-B 型号数值直源（官方 Objects 档案 + compbas——hull/武器逐型号
+        换算，缺档案回退缺省口径留痕）；R13-A 分波 = 官方世界坐标聚类波次号
+        （官方 abl patrol 区域触发语义近似——SquadNum 每台唯一无分组信息）。无资产/
+        缺件/敌方空 → None 回退。"""
         if self._assets is None:
             return None
         fit = self._assets.mission_fit(mission_name)  # type: ignore[attr-defined]
         if fit is None or not getattr(fit, "enemies", None):
             return None
+        profiles = self._official_unit_profiles(fit.enemies)  # type: ignore[union-attr]
+        waves = cluster_enemy_waves(fit.enemies)  # type: ignore[arg-type]
         specs: list[EnemyUnitSpec] = []
-        for i, part in enumerate(fit.enemies, 1):  # type: ignore[union-attr]
-            hull = max(1, round(100 * (1.0 - part.damage)))
+        for i, (part, wave) in enumerate(zip(fit.enemies, waves, strict=False), 1):  # type: ignore[union-attr]
+            profile = profiles.get(part.csv_name.lower())
+            weapon = profile.primary_weapon if profile is not None else None
+            if profile is not None and weapon is not None:
+                base_hull = profile.hull
+                weapon_name: str | None = weapon.name
+                weapon_damage = weapon.damage
+                weapon_range = weapon.range_px
+                weapon_cooldown = weapon.cooldown_s
+            else:  # 官方档案缺件 → 缺省口径（hull 100 / mlaser——R12 前口径留痕）
+                base_hull = 100
+                weapon_name = None
+                weapon_damage = ENEMY_WEAPON_DAMAGE
+                weapon_range = 360.0
+                weapon_cooldown = 2.5
+            hull = max(1, round(base_hull * (1.0 - part.damage)))
             specs.append(
                 EnemyUnitSpec(
                     unit_id=f"{part.csv_name.lower()}-{i:02d}",
                     tile=part.tile,
                     hull=hull,
                     is_vehicle=part.is_vehicle,
-                    squad=part.squad,
+                    squad=wave,
+                    weapon_name=weapon_name,
+                    weapon_damage=weapon_damage,
+                    weapon_range_px=weapon_range,
+                    weapon_cooldown_s=weapon_cooldown,
                 )
             )
         return tuple(specs)
+
+    def _official_unit_profiles(self, enemies: tuple[MissionPart, ...]) -> dict[str, OfficialUnitProfile | None]:
+        """敌方型号 → OfficialUnitProfile（官方 Objects 档案直源；资产缺失 → 空表回退）。"""
+        root = getattr(self._assets, "root", None)  # type: ignore[attr-defined]
+        if root is None:
+            return {}
+        objects_dir = Path(root) / "Data" / "Objects"
+        if not objects_dir.is_dir():
+            return {}
+        profiles: dict[str, OfficialUnitProfile | None] = {}
+        for part in enemies:
+            name = part.csv_name.lower()
+            if name and name not in profiles:
+                profiles[name] = load_official_unit_profile(part.csv_name, objects_dir)
+        return profiles
 
     # ------------------------------------------------------------------ 开局
 
@@ -221,18 +263,15 @@ class MissionChain:
             service.add_mech(combat_mech)
         for spec in mission.enemies:
             x, y = _tile_center(*spec.tile)
+            weapon = Weapon(
+                spec.weapon_name or "mlaser",
+                spec.weapon_damage,
+                spec.weapon_range_px,
+                spec.weapon_cooldown_s,
+            )
             if spec.is_vehicle:
-                # 波5：官方 pv* 载具入场（整体 HP/无热量——Vehicle 缺省 autocannon 口径）
-                service.add_mech(
-                    Vehicle(
-                        spec.unit_id,
-                        Faction.ENEMY,
-                        x,
-                        y,
-                        hp=spec.hull,
-                        weapon=Weapon("autocannon", spec.weapon_damage, spec.weapon_range_px, spec.weapon_cooldown_s),
-                    )
-                )
+                # 波5：官方 pv* 载具入场（整体 HP/无热量——R13-B 武器直源挂载）
+                service.add_mech(Vehicle(spec.unit_id, Faction.ENEMY, x, y, hp=spec.hull, weapon=weapon))
             else:
                 service.add_mech(
                     Mech(
@@ -241,7 +280,7 @@ class MissionChain:
                         x,
                         y,
                         hull=spec.hull,
-                        weapon=Weapon("mlaser", spec.weapon_damage, spec.weapon_range_px, spec.weapon_cooldown_s),
+                        weapon=weapon,
                         pilot=Pilot(spec.pilot_name) if spec.pilot_name is not None else None,
                     )
                 )
